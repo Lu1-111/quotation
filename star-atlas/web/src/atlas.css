@@ -1493,3 +1493,385 @@ body.galaxy-open .atlas-form textarea {
     grid-template-columns: 1fr;
   }
 }
+
+/* ========== 宇宙星际转场引擎 & 新增模块宇宙视觉美化（严格不改原版封面/galaxy.js 样式） ========== */
+
+/* 1. 全屏宇宙星际转场层（替代枯燥加载页，兼顾跨页面、子星图切换、跃迁与开拓破境） */
+.cosmic-transition {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  pointer-events: auto;
+  opacity: 0;
+  clip-path: circle(0% at 50% 50%);
+  transition:
+    opacity 0.36s var(--ease),
+    clip-path 0.52s var(--ease);
+}
+.cosmic-transition.instant {
+  transition: none;
+}
+.cosmic-transition.on {
+  opacity: 1;
+  clip-path: circle(145vmax at 50% 50%);
+}
+.cosmic-transition.leaving {
+  opacity: 0;
+  clip-path: circle(145vmax at 50% 50%);
+  pointer-events: none;
+  transition: opacity 0.42s var(--ease);
+}
+.cosmic-transition-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.cosmic-transition-center {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 24px 32px;
+  max-width: min(520px, calc(100vw - 40px));
+  animation: cosmic-center-in 0.45s var(--ease) both;
+}
+@keyframes cosmic-center-in {
+  from { opacity: 0; transform: scale(0.94) translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* 天文星盘旋转核心（呼应封面星球 .orbit -13deg 轨道美学） */
+.cosmic-astrolabe {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  margin-bottom: 20px;
+  display: grid;
+  place-items: center;
+}
+.cosmic-ring {
+  position: absolute;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 210, 122, 0.32);
+}
+.cosmic-ring.r1 {
+  inset: 0;
+  border-style: solid;
+  border-top-color: rgba(255, 210, 122, 0.92);
+  border-right-color: rgba(255, 210, 122, 0.16);
+  animation: cosmic-spin 3.2s linear infinite;
+}
+.cosmic-ring.r2 {
+  inset: 12px;
+  transform: rotate(-13deg) scaleY(0.46);
+  border-color: rgba(255, 230, 184, 0.42);
+  animation: cosmic-orbit-tilt 4.6s ease-in-out infinite alternate;
+}
+.cosmic-ring.r3 {
+  inset: 22px;
+  border-color: rgba(140, 202, 255, 0.34);
+  border-bottom-color: rgba(255, 210, 122, 0.78);
+  animation: cosmic-spin-rev 2.3s linear infinite;
+}
+.cosmic-core {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #ffffff 0%, #ffe6b8 48%, #d99a2b 100%);
+  box-shadow:
+    0 0 16px rgba(255, 210, 122, 0.85),
+    0 0 42px rgba(255, 210, 122, 0.4);
+  animation: cosmic-core-pulse 1.8s ease-in-out infinite;
+}
+.cosmic-transition[data-mode="warp"] .cosmic-ring.r1 {
+  animation-duration: 1.4s;
+}
+.cosmic-transition[data-mode="frontier"] .cosmic-core {
+  box-shadow:
+    0 0 22px rgba(255, 210, 122, 0.95),
+    0 0 58px rgba(255, 210, 122, 0.5);
+}
+@keyframes cosmic-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes cosmic-spin-rev {
+  to { transform: rotate(-360deg); }
+}
+@keyframes cosmic-orbit-tilt {
+  from { transform: rotate(-18deg) scaleY(0.44); opacity: 0.65; }
+  to { transform: rotate(-8deg) scaleY(0.52); opacity: 1; }
+}
+@keyframes cosmic-core-pulse {
+  0%, 100% { transform: scale(0.92); opacity: 0.86; }
+  50% { transform: scale(1.16); opacity: 1; }
+}
+
+.cosmic-kicker {
+  margin: 0 0 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.28em;
+  color: rgba(255, 210, 122, 0.78);
+}
+.cosmic-title {
+  margin: 0 0 8px;
+  font-family: var(--font-serif);
+  font-weight: 500;
+  font-size: clamp(20px, 2.6vw, 26px);
+  letter-spacing: 0.06em;
+  color: #ffe6b8;
+}
+.cosmic-sub {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: rgba(232, 236, 244, 0.68);
+}
+
+/* 白天跨页转场配色适配（浅色新拟态微光星幕） */
+.cosmic-transition[data-surface="light"] .cosmic-ring {
+  border-color: rgba(169, 119, 34, 0.28);
+}
+.cosmic-transition[data-surface="light"] .cosmic-ring.r1 {
+  border-top-color: rgba(169, 119, 34, 0.85);
+}
+.cosmic-transition[data-surface="light"] .cosmic-ring.r3 {
+  border-color: rgba(88, 106, 134, 0.24);
+  border-bottom-color: rgba(217, 154, 43, 0.78);
+}
+.cosmic-transition[data-surface="light"] .cosmic-kicker {
+  color: #a97722;
+}
+.cosmic-transition[data-surface="light"] .cosmic-title {
+  color: #262c35;
+}
+.cosmic-transition[data-surface="light"] .cosmic-sub {
+  color: #5b6674;
+}
+
+/* 2. 迷你旋转星盘加载器（用于弹窗内局部检索等待） */
+.cosmic-orb-loader {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+}
+.cosmic-orb-loader::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ffd27a;
+  box-shadow: 0 0 14px rgba(255, 210, 122, 0.85);
+  animation: cosmic-core-pulse 1.6s ease-in-out infinite;
+}
+.cosmic-orb-loader span:first-child {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 210, 122, 0.24);
+  border-top-color: #ffd27a;
+  animation: cosmic-spin 1.6s linear infinite;
+}
+.cosmic-orb-loader span:last-child {
+  position: absolute;
+  inset: 8px;
+  border-radius: 50%;
+  border: 1px solid rgba(140, 202, 255, 0.25);
+  border-bottom-color: rgba(255, 230, 184, 0.75);
+  animation: cosmic-spin-rev 2.4s linear infinite;
+}
+
+/* 3. 新增浮层与 HUD 宇宙液态玻璃精修（仅作用于新增模块元素） */
+#galaxySwitchMapBtn,
+#galaxyFrontierBtn {
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  backdrop-filter: blur(18px) saturate(180%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 8px 22px rgba(0, 0, 0, 0.34);
+}
+#galaxyFrontierBtn {
+  background: linear-gradient(180deg, rgba(255, 210, 122, 0.2) 0%, rgba(255, 210, 122, 0.08) 100%);
+  border-color: rgba(255, 210, 122, 0.56);
+  color: #ffe6b8;
+}
+#galaxyFrontierBtn:hover {
+  background: linear-gradient(180deg, rgba(255, 210, 122, 0.28) 0%, rgba(255, 210, 122, 0.12) 100%);
+  border-color: rgba(255, 210, 122, 0.85);
+}
+
+.galaxy-fog-badge {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 230, 184, 0.2),
+    0 10px 26px rgba(0, 0, 0, 0.38);
+}
+.galaxy-fog-badge::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #ffd27a;
+  box-shadow: 0 0 10px #ffd27a;
+  animation: cosmic-core-pulse 2.2s ease-in-out infinite;
+}
+
+/* 弹窗顶部的微弱暖金星云折射层（镜像 cover.css 夜晚质感） */
+.explore-modal::before,
+.reader-modal::before {
+  content: "";
+  position: absolute;
+  top: -80px;
+  right: 10%;
+  width: 420px;
+  height: 220px;
+  background:
+    radial-gradient(ellipse at 50% 50%, rgba(255, 210, 122, 0.11), transparent 64%),
+    radial-gradient(ellipse at 25% 40%, rgba(140, 202, 255, 0.07), transparent 65%);
+  filter: blur(36px);
+  pointer-events: none;
+  z-index: 0;
+}
+.explore-modal > *,
+.reader-modal > * {
+  position: relative;
+  z-index: 1;
+}
+.explore-head {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0) 100%);
+}
+.explore-close {
+  transition: color 0.2s var(--ease), border-color 0.2s var(--ease), transform 140ms var(--ease), background 0.2s var(--ease);
+}
+.explore-close:hover {
+  background: rgba(255, 210, 122, 0.1);
+}
+.explore-close:active {
+  transform: scale(0.92);
+}
+
+/* 子星图切换卡：天文图版质感 + 阶梯入场动画 + 缩略图轻缓缩放 */
+.submap-card {
+  position: relative;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.065) 0%, rgba(255, 255, 255, 0.02) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 12px 30px rgba(0, 0, 0, 0.32);
+  animation: cosmic-card-rise 0.36s var(--ease) both;
+}
+.submap-card:nth-child(2) { animation-delay: 0.04s; }
+.submap-card:nth-child(3) { animation-delay: 0.08s; }
+.submap-card:nth-child(4) { animation-delay: 0.12s; }
+.submap-card:nth-child(5) { animation-delay: 0.16s; }
+.submap-thumb {
+  transition: transform 0.55s var(--ease);
+}
+.submap-card:hover .submap-thumb {
+  transform: scale(1.04);
+}
+.submap-sector-code {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.2em;
+  color: rgba(255, 210, 122, 0.62);
+}
+
+/* 跃迁与开拓话题卡片：液态玻璃质感 + 序号坐标 + 阶梯动效 */
+.warp-card {
+  position: relative;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.065) 0%, rgba(255, 255, 255, 0.02) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 12px 30px rgba(0, 0, 0, 0.28);
+  animation: cosmic-card-rise 0.38s var(--ease) both;
+}
+.warp-card:nth-child(2) { animation-delay: 0.06s; }
+.warp-card:nth-child(3) { animation-delay: 0.12s; }
+.warp-card:nth-child(4) { animation-delay: 0.18s; }
+@keyframes cosmic-card-rise {
+  from { opacity: 0; transform: translateY(10px) scale(0.99); }
+  to { opacity: 1; transform: none; }
+}
+.warp-card:hover {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 230, 184, 0.24),
+    0 16px 38px rgba(0, 0, 0, 0.44);
+}
+.warp-order-index {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  color: rgba(255, 210, 122, 0.58);
+  margin-right: 6px;
+}
+
+/* 站内知乎阅读器：天文观测舱沉浸排版 */
+.reader-content {
+  scroll-behavior: smooth;
+}
+.reader-article-head,
+.reader-question-detail,
+.reader-article-body,
+.reader-article-foot {
+  max-width: 72ch;
+  margin-left: auto;
+  margin-right: auto;
+}
+.reader-pill-btn {
+  transition: border-color 0.2s var(--ease), background 0.2s var(--ease), color 0.2s var(--ease), transform 140ms var(--ease);
+}
+.reader-pill-btn:hover {
+  border-color: rgba(255, 210, 122, 0.58);
+  color: #ffe6b8;
+}
+.reader-pill-btn:active {
+  transform: scale(0.96);
+}
+.reader-pipeline-chip.ready {
+  box-shadow: 0 0 18px rgba(99, 216, 163, 0.24);
+  transition: transform 0.2s var(--ease), box-shadow 0.2s var(--ease);
+}
+.reader-pipeline-chip.ready:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 0 24px rgba(99, 216, 163, 0.36);
+}
+
+/* 同步发现全新领域的建议横幅微光动效 */
+.frontier-suggest-banner {
+  animation: cosmic-card-rise 0.38s var(--ease) both;
+}
+.wb-frontier-banner {
+  position: relative;
+  overflow: hidden;
+  box-shadow:
+    6px 6px 18px var(--shade),
+    -6px -6px 18px var(--light);
+  animation: wb-card-enter 0.45s var(--ease) both;
+}
+:root[data-theme="dark"] .wb-frontier-banner {
+  border-color: rgba(255, 210, 122, 0.42);
+  background: linear-gradient(135deg, rgba(255, 210, 122, 0.12) 0%, rgba(18, 24, 42, 0.86) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 230, 184, 0.2),
+    0 18px 42px rgba(0, 0, 0, 0.46);
+}
+
+/* 新增卡片内跃迁按钮：呼应宇宙星光金 */
+.ks-warp-btn {
+  background: linear-gradient(180deg, rgba(255, 210, 122, 0.16) 0%, rgba(255, 210, 122, 0.06) 100%) !important;
+  border-color: rgba(255, 210, 122, 0.52) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 230, 184, 0.2);
+}
+.ks-warp-btn:hover {
+  background: linear-gradient(180deg, rgba(255, 210, 122, 0.26) 0%, rgba(255, 210, 122, 0.12) 100%) !important;
+  border-color: rgba(255, 210, 122, 0.85) !important;
+}

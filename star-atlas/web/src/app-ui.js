@@ -5,6 +5,7 @@
 import { createGalaxy } from './galaxy.js';
 import { createLiquidPlanet } from './planet-liquid.js';
 import { createFogOverlay } from './fog-overlay.js';
+import { cosmicTransition } from './cosmic-transition.js';
 
 const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
@@ -358,12 +359,22 @@ function drawSubMapThumbnail(canvasEl, slice) {
   const h = canvasEl.height;
   const isExplore = slice.subMap?.mode === 'exploration' || Boolean(slice.subMap?.fogEnabled);
 
-  // 1. 深空星幕背景
+  // 1. 深空星幕背景 + 细微天文星盘轨道环（呼应封面宇宙主题）
   const bg = ctx.createRadialGradient(w * 0.5, h * 0.5, 10, w * 0.5, h * 0.5, w * 0.72);
   bg.addColorStop(0, isExplore ? '#0d1324' : '#121b33');
   bg.addColorStop(1, '#05070e');
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
+
+  ctx.save();
+  ctx.translate(w * 0.5, h * 0.52);
+  ctx.rotate(-0.22);
+  ctx.strokeStyle = isExplore ? 'rgba(255, 210, 122, 0.16)' : 'rgba(255, 255, 255, 0.08)';
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, w * 0.36, h * 0.24, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
 
   // 微弱背景星尘（按 subMap id 生成确定性种子）
   let seed = 0;
@@ -503,11 +514,14 @@ function renderSubMapSwitcher() {
   }
 
   grid.innerHTML = '';
+  let idx = 0;
   for (const sm of subMaps) {
+    idx += 1;
     const slice = getScopedSubMapSlice(state.starMap, sm.id);
     const isActive = sm.id === activeId;
     const isExplore = sm.mode === 'exploration' || Boolean(sm.fogEnabled);
     const pct = isExplore ? computeFogDispelPercent(slice.planets.length) : null;
+    const code = `${isExplore ? 'FRONTIER' : 'SECTOR'} ${String(idx).padStart(2, '0')}`;
 
     const card = document.createElement('button');
     card.type = 'button';
@@ -528,6 +542,7 @@ function renderSubMapSwitcher() {
         </div>
       </div>
       <div class="submap-card-body">
+        <span class="submap-sector-code">${code}</span>
         <div class="submap-card-head">
           <h3 class="submap-card-title">${escapeHtml(sm.name)}</h3>
           <span class="submap-card-count">${slice.planets.length} 颗星球</span>
@@ -560,14 +575,28 @@ function closeSubMapModal() {
 }
 
 async function switchToSubMap(subMapId) {
+  const targetMeta = (state.starMap?.subMaps || []).find((m) => m.id === subMapId);
+  const isExplore = targetMeta?.mode === 'exploration' || Boolean(targetMeta?.fogEnabled);
+  closeSubMapModal();
   try {
-    const updated = await api('/api/starmap/switch', {
-      method: 'POST',
-      body: { subMapId },
-    });
-    state.starMap = updated;
-    closeSubMapModal();
-    pushStarMapToOriginalGalaxy({ resetCamera: true });
+    const updated = await cosmicTransition.run(
+      {
+        mode: isExplore ? 'frontier' : 'submap',
+        kicker: isExplore ? 'FRONTIER SECTOR · 迷雾星域切换' : 'SECTOR SHIFT · 切换知识子星图',
+        title: targetMeta?.name ? `前往「${targetMeta.name}」` : '正在切换星域坐标',
+        sub: isExplore ? '正在校准未知迷雾边界与已点亮星球坐标...' : '正在重新校准星系轨道与星链拓扑...',
+        minDurationMs: 680,
+      },
+      async () => {
+        const res = await api('/api/starmap/switch', {
+          method: 'POST',
+          body: { subMapId },
+        });
+        state.starMap = res;
+        pushStarMapToOriginalGalaxy({ resetCamera: true });
+        return res;
+      },
+    );
     const active = getActiveSubMap(updated);
     if (active) {
       toast(`已切换至「${active.name}」${active.fogEnabled ? '（迷雾开拓模式）' : ''}`);
@@ -630,7 +659,7 @@ async function loadFrontierHotTopics({ nextBatch = false } = {}) {
   if (refreshBtn) refreshBtn.disabled = true;
   pane.innerHTML = `
     <div class="explore-loading-box">
-      <div class="explore-spinner" aria-hidden="true"></div>
+      <div class="cosmic-orb-loader" aria-hidden="true"><span></span><span></span></div>
       <p class="explore-loading">${nextBatch ? '正在为你换一批新的知识前沿热点话题...' : '正在调用知乎搜索工具，筛选具有知识启发意义的近期热点话题（已自动过滤娱乐与八卦）...'}</p>
     </div>
   `;
@@ -675,13 +704,15 @@ function renderFrontierHotTopics(topics) {
   const grid = document.createElement('div');
   grid.className = 'frontier-hot-grid';
 
+  let tIdx = 0;
   for (const t of topics) {
+    tIdx += 1;
     const rep = t.representative || {};
     const card = document.createElement('article');
     card.className = 'warp-card frontier-topic-card';
     card.innerHTML = `
       <div class="warp-card-top">
-        <span class="warp-angle-badge">${escapeHtml(t.domain || '知识前沿')}</span>
+        <span><span class="warp-order-index">0${tIdx}</span><span class="warp-angle-badge">${escapeHtml(t.domain || '知识前沿')}</span></span>
         <span class="warp-metrics">${escapeHtml(formatMetrics(rep))}</span>
       </div>
       <h3 class="warp-card-title">${escapeHtml(t.title)}</h3>
@@ -733,46 +764,56 @@ async function enterNewlyCreatedFrontier(result) {
 }
 
 async function startFrontierHotTopic(topic, btn) {
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = '正在生成迷雾星图与第一颗种子星球...';
-  }
+  if (btn) btn.disabled = true;
+  closeFrontierModal();
   try {
-    const res = await api('/api/exploration/frontier/start', {
-      method: 'POST',
-      body: { route: 'hot_topic', topicId: topic.topicId },
-    });
+    const res = await cosmicTransition.run(
+      {
+        mode: 'frontier',
+        kicker: 'FRONTIER IGNITION · 开拓未知星图',
+        title: `正在点亮「${topic.title}」`,
+        sub: '正在解析代表性知乎源帖、凝练第一颗种子星球并展开黑暗迷雾星域...',
+        minDurationMs: 850,
+      },
+      async () =>
+        api('/api/exploration/frontier/start', {
+          method: 'POST',
+          body: { route: 'hot_topic', topicId: topic.topicId },
+        }),
+    );
     await enterNewlyCreatedFrontier(res);
   } catch (err) {
     toast(`开拓启动失败：${err.message}`);
   } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = '以此话题开启迷雾星图 →';
-    }
+    if (btn) btn.disabled = false;
   }
 }
 
 async function startFrontierCustomTopic(customTopic) {
   const submitBtn = $('frontierCustomSubmit');
-  if (submitBtn) {
-    submitBtn.disabled = true;
-    submitBtn.textContent = '正在搜索代表帖并开辟迷雾星图...';
-  }
+  if (submitBtn) submitBtn.disabled = true;
+  closeFrontierModal();
   try {
-    const res = await api('/api/exploration/frontier/start', {
-      method: 'POST',
-      body: { route: 'custom_topic', customTopic },
-    });
+    const res = await cosmicTransition.run(
+      {
+        mode: 'frontier',
+        kicker: 'FRONTIER IGNITION · 探索未知星域',
+        title: `正在开拓「${customTopic}」`,
+        sub: '正在调用知乎搜索工具查找代表性高赞知识帖，并点亮迷雾中的第一颗种子星球...',
+        minDurationMs: 900,
+      },
+      async () =>
+        api('/api/exploration/frontier/start', {
+          method: 'POST',
+          body: { route: 'custom_topic', customTopic },
+        }),
+    );
     $('frontierCustomForm')?.reset();
     await enterNewlyCreatedFrontier(res);
   } catch (err) {
     toast(`开拓启动失败：${err.message}`);
   } finally {
-    if (submitBtn) {
-      submitBtn.disabled = false;
-      submitBtn.textContent = '搜索知乎并开启迷雾星图 →';
-    }
+    if (submitBtn) submitBtn.disabled = false;
   }
 }
 
@@ -780,25 +821,29 @@ async function acceptTopFrontierSuggestion() {
   const top = state.frontierSuggestions[0];
   if (!top) return;
   const btn = $('frontierSuggestAccept');
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = '正在开辟新领域迷雾星图...';
-  }
+  if (btn) btn.disabled = true;
   try {
-    const res = await api('/api/exploration/frontier/accept-suggestion', {
-      method: 'POST',
-      body: { suggestionId: top.suggestionId },
-    });
+    const res = await cosmicTransition.run(
+      {
+        mode: 'frontier',
+        kicker: 'NEW DOMAIN IGNITION · 新领域开拓',
+        title: `开辟「${top.domain}」迷雾星图`,
+        sub: '正在以你的最新浏览记录为源数据，点亮该领域的首颗种子星球...',
+        minDurationMs: 820,
+      },
+      async () =>
+        api('/api/exploration/frontier/accept-suggestion', {
+          method: 'POST',
+          body: { suggestionId: top.suggestionId },
+        }),
+    );
     state.frontierSuggestions = state.frontierSuggestions.filter((s) => s.suggestionId !== top.suggestionId);
     renderFrontierSuggestionBanner();
     await enterNewlyCreatedFrontier(res);
   } catch (err) {
     toast(`启动开拓失败：${err.message}`);
   } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = '开启迷雾星图开拓 →';
-    }
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -1082,7 +1127,7 @@ async function openWarpModal(planetMeta) {
   $('warpModalSub').textContent = `起点知识点：${cardName.textContent || planetMeta.id}`;
   $('warpModalBody').innerHTML = `
     <div class="explore-loading-box">
-      <div class="explore-spinner" aria-hidden="true"></div>
+      <div class="cosmic-orb-loader" aria-hidden="true"><span></span><span></span></div>
       <p class="explore-loading">跃迁 Agent 正在结合该知识点与出处进行联想，并调用知乎搜索工具优选高互动知识帖子...</p>
     </div>
   `;
@@ -1119,12 +1164,14 @@ function renderWarpTargets(session) {
   `;
 
   const grid = $('warpTargetsGrid');
+  let wIdx = 0;
   for (const target of session.targets || []) {
+    wIdx += 1;
     const cardEl = document.createElement('article');
     cardEl.className = 'warp-card';
     cardEl.innerHTML = `
       <div class="warp-card-top">
-        <span class="warp-angle-badge">${escapeHtml(target.associationAngle || '知识延伸')}</span>
+        <span><span class="warp-order-index">0${wIdx}</span><span class="warp-angle-badge">${escapeHtml(target.associationAngle || '知识延伸')}</span></span>
         <span class="warp-metrics">${escapeHtml(formatMetrics(target))}</span>
       </div>
       <h3 class="warp-card-title">${escapeHtml(target.title)}</h3>
@@ -1193,18 +1240,26 @@ function renderReaderArticle(payload) {
 }
 
 async function selectWarpTarget(warpId, target, triggerBtn) {
-  if (triggerBtn) {
-    triggerBtn.disabled = true;
-    triggerBtn.textContent = '正在跃迁并加载站内正文...';
-  }
+  if (triggerBtn) triggerBtn.disabled = true;
   state.newlyWarpedPlanetId = null;
+  closeWarpModal();
 
   try {
-    const res = await api('/api/exploration/warp/select', {
-      method: 'POST',
-      body: { warpId, targetKey: target.key, target },
-    });
-    closeWarpModal();
+    const res = await cosmicTransition.run(
+      {
+        mode: 'warp',
+        kicker: 'HYPERSPACE WARP · 正在光速跃迁',
+        title: `跃迁至「${(target.title || '知乎知识帖').slice(0, 22)}」`,
+        sub: '正在以你的知乎身份装载站内全文，并同步写入用户库启动新星球生成...',
+        minDurationMs: 780,
+      },
+      async () =>
+        api('/api/exploration/warp/select', {
+          method: 'POST',
+          body: { warpId, targetKey: target.key, target },
+        }),
+    );
+
     $('readerBackdrop').hidden = false;
     $('readerModal').hidden = false;
 
@@ -1217,10 +1272,7 @@ async function selectWarpTarget(warpId, target, triggerBtn) {
   } catch (err) {
     toast(`跃迁失败：${err.message}`);
   } finally {
-    if (triggerBtn) {
-      triggerBtn.disabled = false;
-      triggerBtn.textContent = '跃迁至此帖并站内阅读 →';
-    }
+    if (triggerBtn) triggerBtn.disabled = false;
   }
 }
 
@@ -1359,8 +1411,28 @@ function connectSse() {
 function bindEvents() {
   planet.addEventListener('click', () => openGalaxy());
   $('openKnowledge').addEventListener('click', () => openGalaxy());
-  $('openWorkbench').addEventListener('click', () => { location.href = '/workbench'; });
-  $('topWorkbenchBtn').addEventListener('click', () => { location.href = '/workbench'; });
+  $('openWorkbench').addEventListener('click', () => {
+    cosmicTransition.navigate('/workbench', {
+      kicker: 'ORBITAL STATION · 前往数据工作台',
+      title: '进入知乎数据采集与 Agent 工作台',
+      sub: '正在建立观测航站连接...',
+    });
+  });
+  $('topWorkbenchBtn').addEventListener('click', () => {
+    cosmicTransition.navigate('/workbench', {
+      kicker: 'ORBITAL STATION · 前往数据工作台',
+      title: '进入知乎数据采集与 Agent 工作台',
+      sub: '正在建立观测航站连接...',
+    });
+  });
+  $('galaxyConnectWorkbench')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    cosmicTransition.navigate('/workbench', {
+      kicker: 'ORBITAL STATION · 前往数据工作台',
+      title: '进入知乎数据采集与 Agent 工作台',
+      sub: '正在建立观测航站连接...',
+    });
+  });
   galaxyBack.addEventListener('click', () => closeGalaxy());
   galaxyEmptyBack?.addEventListener('click', () => closeGalaxy());
 
@@ -1461,6 +1533,7 @@ function bindEvents() {
 }
 
 async function bootstrap() {
+  cosmicTransition.playArrivalIfPending();
   if (planetCanvas) {
     createLiquidPlanet(planet, planetCanvas, new URL('./assets/planet-second.webp', import.meta.url).href);
   }

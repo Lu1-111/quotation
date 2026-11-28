@@ -15,15 +15,40 @@
 </script>
 <link rel="stylesheet" href="./src/theme.css?v=14">
 <link rel="stylesheet" href="./src/cover.css?v=38">
-<link rel="stylesheet" href="./src/atlas.css?v=5">
+<link rel="stylesheet" href="./src/atlas.css?v=6">
 <style>
   body.wb-page {
     min-height: 100svh;
     background: var(--bg);
     color: var(--text);
     padding-bottom: 64px;
+    position: relative;
+  }
+  /* 宇宙轨道微光氛围背景（白天极淡天文刻度环，夜晚暖金星云折射，与 cover.css 一脉相承） */
+  body.wb-page::before {
+    content: "";
+    position: fixed;
+    top: -120px;
+    right: -120px;
+    width: min(620px, 78vw);
+    height: min(620px, 78vw);
+    border-radius: 50%;
+    border: 1px solid var(--line);
+    pointer-events: none;
+    opacity: 0.55;
+    transform: rotate(-13deg);
+    z-index: 0;
+  }
+  :root[data-theme="dark"] body.wb-page::before {
+    border-color: rgba(255, 210, 122, 0.14);
+    background:
+      radial-gradient(circle at 38% 42%, rgba(255, 210, 122, 0.08), transparent 58%),
+      radial-gradient(circle at 68% 60%, rgba(130, 175, 255, 0.05), transparent 62%);
+    box-shadow: inset 0 0 80px rgba(255, 210, 122, 0.04);
   }
   .wb-main {
+    position: relative;
+    z-index: 1;
     width: min(1140px, 100%);
     margin: 0 auto;
     padding: 96px clamp(18px, 4vw, 44px) 40px;
@@ -37,24 +62,38 @@
     justify-content: space-between;
     gap: 18px;
     flex-wrap: wrap;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--line);
   }
   .wb-hero-kicker {
-    margin: 0 0 6px;
+    margin: 0 0 8px;
     font-family: var(--font-mono);
-    font-size: 11px;
-    letter-spacing: 0.22em;
+    font-size: 10.5px;
+    letter-spacing: 0.24em;
     color: var(--accent);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .wb-hero-kicker::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent-bright);
+    box-shadow: 0 0 10px var(--accent-bright);
   }
   .wb-hero h1 {
-    margin: 0 0 6px;
+    margin: 0 0 8px;
     font-family: var(--font-serif);
     font-weight: 500;
-    font-size: clamp(26px, 3.2vw, 34px);
+    font-size: clamp(26px, 3.2vw, 35px);
     letter-spacing: 0.03em;
   }
   .wb-hero p {
     margin: 0;
     font-size: 13.5px;
+    line-height: 1.8;
     color: var(--text-2);
   }
   .wb-hero-actions {
@@ -68,25 +107,42 @@
     gap: 18px;
   }
   .wb-card {
+    position: relative;
     border-radius: 22px;
     padding: 22px 24px;
     background: var(--bg);
     box-shadow:
       8px 8px 20px var(--shade),
       -8px -8px 20px var(--light);
+    transition: transform 0.28s var(--ease), box-shadow 0.28s var(--ease), border-color 0.28s var(--ease);
+    animation: wb-card-enter 0.55s var(--ease) both;
+  }
+  .wb-grid-2 > .wb-card:nth-child(2) {
+    animation-delay: 0.06s;
+  }
+  @keyframes wb-card-enter {
+    from { opacity: 0; transform: translateY(12px); }
+    to { opacity: 1; transform: none; }
   }
   :root[data-theme="dark"] .wb-card {
     border: 1px solid rgba(255, 255, 255, 0.14);
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.025) 100%);
-    -webkit-backdrop-filter: blur(22px) saturate(180%);
-    backdrop-filter: blur(22px) saturate(180%);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 22px 50px rgba(0, 0, 0, 0.45);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.025) 100%);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    backdrop-filter: blur(24px) saturate(180%);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.18),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.32),
+      0 22px 50px rgba(0, 0, 0, 0.45);
+  }
+  :root[data-theme="dark"] .wb-card:hover {
+    border-color: rgba(255, 210, 122, 0.28);
   }
   .wb-card-title {
     margin: 0 0 8px;
     font-family: var(--font-serif);
     font-weight: 500;
-    font-size: 18px;
+    font-size: 18.5px;
+    letter-spacing: 0.02em;
   }
   .qr-stage {
     margin-top: 14px;
@@ -100,14 +156,19 @@
     gap: 10px;
     min-height: 180px;
     text-align: center;
+    background: rgba(120, 134, 156, 0.04);
+  }
+  :root[data-theme="dark"] .qr-stage {
+    background: rgba(255, 255, 255, 0.025);
+    border-color: rgba(255, 210, 122, 0.22);
   }
   .qr-stage img {
     max-width: 240px;
     max-height: 240px;
-    border-radius: 12px;
+    border-radius: 14px;
     background: #fff;
     padding: 8px;
-    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.14);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.18);
   }
   .wb-tabs-bar {
     display: flex;
@@ -119,6 +180,7 @@
   }
   .wb-tab-pane.active {
     display: block;
+    animation: wb-card-enter 0.32s var(--ease) both;
   }
   @media (max-width: 860px) {
     .wb-grid-2 {
@@ -332,6 +394,6 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script type="module" src="./src/workbench-ui.js?v=2"></script>
+<script type="module" src="./src/workbench-ui.js?v=3"></script>
 </body>
 </html>

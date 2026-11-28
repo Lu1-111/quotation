@@ -1,4 +1,6 @@
 // 独立数据工作台页面控制器（支持浏览器内知乎官方 OAuth 授权 + 工作台页面内扫码登录 + 实时多智能体管线）
+import { cosmicTransition } from './cosmic-transition.js';
+
 const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
 const toggle = $('themeToggle');
@@ -497,23 +499,63 @@ function bindEvents() {
     }
   });
 
+  // 跨页链接启用宇宙星际轨道转场（平滑衔接加载过程）
+  document.querySelectorAll('a[href="/"], a[href="/#galaxy"], a[href="/#frontier"]').forEach((link) => {
+    link.addEventListener('click', (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      const href = link.getAttribute('href');
+      if (href === '/#frontier') {
+        cosmicTransition.navigate(href, {
+          kicker: 'FRONTIER GATE · 开启开拓航道',
+          title: '前往未知领域开拓星图',
+          sub: '正在加载知识热点与探索控制台...',
+        });
+      } else if (href === '/#galaxy') {
+        cosmicTransition.navigate(href, {
+          kicker: 'MIND GALAXY · 返回三维星图',
+          title: '正在跃迁至你的知识星系',
+          sub: '正在载入最新星图坐标与星链拓扑...',
+        });
+      } else {
+        cosmicTransition.navigate(href, {
+          kicker: 'QUOTATION · 返回封面星球',
+          title: '返回星图首页',
+          sub: '正在切回主星球视角...',
+        });
+      }
+    });
+  });
+
   $('btnAcceptWbFrontier')?.addEventListener('click', async () => {
     const banner = $('wbFrontierBanner');
     const suggestionId = banner?.dataset?.suggestionId;
     if (!suggestionId) return;
     const btn = $('btnAcceptWbFrontier');
     btn.disabled = true;
-    btn.textContent = '正在创建迷雾探索星图...';
     try {
-      await api('/api/exploration/frontier/accept-suggestion', {
-        method: 'POST',
-        body: { suggestionId },
+      await cosmicTransition.run(
+        {
+          mode: 'frontier',
+          kicker: 'NEW DOMAIN IGNITION · 新领域迷雾开拓',
+          title: '正在开辟全新领域的黑暗迷雾星图',
+          sub: '正在以你的最新阅读记录为源数据点亮第一颗种子星球...',
+          minDurationMs: 750,
+        },
+        async () =>
+          api('/api/exploration/frontier/accept-suggestion', {
+            method: 'POST',
+            body: { suggestionId },
+          }),
+      );
+      cosmicTransition.navigate('/#galaxy', {
+        kicker: 'FRONTIER SECTOR · 进入迷雾星图',
+        title: '抵达新开拓的黑暗迷雾星域',
+        sub: '第一颗种子星球已点亮...',
       });
-      location.href = '/#galaxy';
     } catch (err) {
       toast(`开启开拓星图失败：${err.message}`);
       btn.disabled = false;
-      btn.textContent = '以此记录开启迷雾星图开拓 →';
     }
   });
 
@@ -549,6 +591,7 @@ if (qs.get('oauth') === 'ok') {
   history.replaceState(null, '', '/workbench');
 }
 
+cosmicTransition.playArrivalIfPending();
 bindEvents();
 connectSse();
 refreshAll()

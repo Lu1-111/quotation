@@ -203,6 +203,15 @@ export async function createStarAtlasApp({
     );
     broadcast('collection.completed', syncStats);
 
+    // 记录同步前的已有领域星系与星球，用于同步后检测是否出现全新领域以触发「开拓」提示
+    const beforeMap = await starMapStore.read();
+    const existingGalaxiesBeforeSync = (beforeMap.galaxies || []).map((g) => ({
+      id: g.id,
+      name: g.name,
+      aliases: [...(g.aliases || [])],
+    }));
+    const beforePlanetIds = new Set((beforeMap.planets || []).map((p) => p.id));
+
     // 画像 Agent 与数据转换 Agent 紧随采集结束并行触发（画像与采集强绑定，数据转换写入星球库后实时唤醒星图写入 Agent）
     const profileTask = (async () => {
       pipelineState.profile.status = 'running';
@@ -257,6 +266,23 @@ export async function createStarAtlasApp({
     await Promise.all([profileTask, converterTask]);
     // 等待星图写入 Agent 完成当前所有待写入条目
     await starWriterAgent.processPending();
+
+    // 检测本次同步是否出现了不属于既有领域的全新内容，若出现则自动生成「开拓」探索建议并推送前端
+    const [afterMap, latestUserDb] = await Promise.all([starMapStore.read(), userDb.read()]);
+    const newlyCreatedPlanets = (afterMap.planets || []).filter((p) => !beforePlanetIds.has(p.id));
+    const newSuggestions = exploration.recordNewDomainSuggestions({
+      existingGalaxiesBeforeSync,
+      newlyCreatedPlanets,
+      userRecords: latestUserDb.records || [],
+    });
+    if (newSuggestions.length > 0) {
+      pushLog(
+        '星球探索·开拓',
+        `同步中发现全新领域「${newSuggestions.map((s) => s.domain).join('、')}」，已推送开拓探索建议`,
+      );
+      broadcast('frontier.suggested', { suggestions: exploration.getFrontierSuggestions() });
+    }
+
     broadcast('pipeline.state', pipelineState);
   }
 
@@ -292,6 +318,13 @@ export async function createStarAtlasApp({
     getModel,
     getAccessSecret: () => process.env.ZHIHU_ACCESS_SECRET || '',
     searchToolOverride,
+    onFrontierSubMapCreated: async ({ subMap }) => {
+      await starWriterAgent.processPending();
+      const updated = await starMapStore.read();
+      pushLog('星球探索·开拓', `已开辟新迷雾星图「${subMap.name}」，第一颗种子星球已点亮`);
+      broadcast('starmap.updated', { stats: null, newlyPlacedIds: [], starMap: updated });
+      broadcast('frontier.created', { subMap, starMap: updated });
+    },
     onWarpPipelineTrigger: async ({ originPlanet, article }) => {
       pushLog('星球探索·跃迁', `已将「${article.title}」写入用户数据库，立即启动新星球生成流程...`);
       broadcast('warp.pipeline_started', { title: article.title, key: article.key, originPlanetId: originPlanet?.id || null });
@@ -364,11 +397,13 @@ export async function createStarAtlasApp({
         userRecords: collectionState.totalRecords,
         planetsDbTotal: planetsData.records.length,
         planetsDbPending: planetsData.records.filter((r) => r.status !== 'placed').length,
+        starMapSubMaps: (starMap.subMaps || []).length,
         starMapGalaxies: starMap.galaxies.length,
         starMapPlanets: starMap.planets.length,
         starMapLinks: starMap.links.length,
         hasProfile: Boolean(profile),
       },
+      frontierSuggestions: exploration.getFrontierSuggestions(),
     };
   }
 
@@ -485,6 +520,13 @@ export async function createStarAtlasApp({
 
       if (req.method === 'GET' && pathname === '/api/starmap') {
         return sendJson(res, 200, await starMapStore.read());
+      }
+
+      if (req.method === 'POST' && pathname === '/api/starmap/switch') {
+        const body = await readJsonBody(req);
+        const updated = await starMapStore.setActiveSubMap(body.subMapId);
+        broadcast('starmap.updated', { stats: null, newlyPlacedIds: [], starMap: updated });
+        return sendJson(res, 200, updated);
       }
 
       if (req.method === 'POST' && pathname === '/api/starmap/rebuild') {
@@ -634,6 +676,44 @@ export async function createStarAtlasApp({
         const body = await readJsonBody(req);
         const result = await exploration.reloadPost(body.target || body);
         return sendJson(res, 200, result);
+      }
+
+      // ===== 星球探索 · 开拓子模块（frontier） =====
+      if (req.method === 'GET' && pathname === '/api/exploration/frontier/suggestions') {
+        return sendJson(res, 200, { suggestions: exploration.getFrontierSuggestions() });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/exploration/frontier/hot-topics') {
+        const body = await readJsonBody(req);
+        const result = await exploration.listHotTopics({
+          batchIndex: body.batchIndex ?? 0,
+          excludeTitles: Array.isArray(body.excludeTitles) ? body.excludeTitles : [],
+        });
+        return sendJson(res, 200, result);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/exploration/frontier/start') {
+        const body = await readJsonBody(req);
+        const result = await exploration.startFrontier({
+          route: body.route,
+          topicId: body.topicId,
+          customTopic: body.customTopic,
+        });
+        return sendJson(res, 200, result);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/exploration/frontier/accept-suggestion') {
+        const body = await readJsonBody(req);
+        const result = await exploration.startFrontierFromSuggestion(body.suggestionId);
+        broadcast('frontier.suggested', { suggestions: exploration.getFrontierSuggestions() });
+        return sendJson(res, 200, result);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/exploration/frontier/dismiss-suggestion') {
+        const body = await readJsonBody(req);
+        exploration.dismissFrontierSuggestion(body.suggestionId);
+        broadcast('frontier.suggested', { suggestions: exploration.getFrontierSuggestions() });
+        return sendJson(res, 200, { ok: true, suggestions: exploration.getFrontierSuggestions() });
       }
 
       if (req.method === 'POST' && pathname === '/api/reset') {

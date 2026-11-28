@@ -1146,3 +1146,350 @@ body.galaxy-open .atlas-form textarea {
     bottom: 72px;
   }
 }
+
+/* ========== 星球探索 · 开拓（黑暗迷雾叠加层、子星图缩略图切换器、热点/自选开拓面板） ========== */
+.fog-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+.galaxy-hud,
+.galaxy-back,
+.galaxy-hint,
+.galaxy-empty-overlay,
+.node-card {
+  z-index: 4;
+}
+
+.galaxy-fog-badge {
+  margin: 0 0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 210, 122, 0.45);
+  background: rgba(255, 210, 122, 0.12);
+  color: #ffe2a4;
+  font-size: 11.5px;
+  max-width: min(560px, calc(100vw - 140px));
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+
+/* 同步后发现全新领域的系统探索建议横幅 */
+.frontier-suggest-banner {
+  position: absolute;
+  top: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 8;
+  width: min(640px, calc(100vw - 36px));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 13px 16px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 210, 122, 0.46);
+  background: linear-gradient(180deg, rgba(22, 27, 44, 0.92) 0%, rgba(11, 14, 24, 0.95) 100%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.52);
+  color: #eef2fa;
+}
+.frontier-suggest-copy {
+  flex: 1 1 280px;
+}
+.frontier-suggest-kicker {
+  display: block;
+  margin-bottom: 3px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: #ffd27a;
+}
+.frontier-suggest-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: rgba(236, 240, 248, 0.88);
+}
+.frontier-suggest-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 子星图缩略图切换器 */
+.submap-head-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.submap-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 16px;
+}
+.submap-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  text-align: left;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(255, 255, 255, 0.04);
+  color: #e8ecf4;
+  font: inherit;
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 0.2s var(--ease), transform 0.2s var(--ease), box-shadow 0.2s var(--ease);
+}
+.submap-card:hover {
+  border-color: rgba(255, 210, 122, 0.62);
+  transform: translateY(-2px);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.36);
+}
+.submap-card.active {
+  border-color: rgba(255, 210, 122, 0.85);
+  box-shadow: 0 0 0 1px rgba(255, 210, 122, 0.4), 0 16px 36px rgba(0, 0, 0, 0.45);
+}
+.submap-thumb-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 8.5;
+  background: #060913;
+  overflow: hidden;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.submap-thumb {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.submap-thumb-badges {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  pointer-events: none;
+}
+.submap-mode-badge {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+.submap-mode-badge.atlas {
+  background: rgba(114, 188, 255, 0.2);
+  border: 1px solid rgba(114, 188, 255, 0.42);
+  color: #a8d4ff;
+}
+.submap-mode-badge.explore {
+  background: rgba(255, 210, 122, 0.22);
+  border: 1px solid rgba(255, 210, 122, 0.5);
+  color: #ffe2a4;
+}
+.submap-active-badge {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  background: rgba(99, 216, 163, 0.24);
+  border: 1px solid rgba(99, 216, 163, 0.55);
+  color: #8bf0c2;
+}
+.submap-card-body {
+  padding: 14px 15px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.submap-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.submap-card-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-weight: 500;
+  font-size: 16px;
+  color: #f4f7fc;
+}
+.submap-card-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: rgba(255, 210, 122, 0.86);
+  flex-shrink: 0;
+}
+.submap-card-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: rgba(232, 236, 244, 0.64);
+}
+.submap-galaxies-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 2px;
+}
+.submap-galaxies-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: rgba(232, 236, 244, 0.48);
+}
+.submap-galaxies-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.submap-galaxy-chip {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(236, 240, 248, 0.88);
+}
+
+/* 「开拓」发起面板（热点知识话题 + 自定义兴趣主题） */
+.frontier-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 12px 24px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.02);
+}
+.frontier-tab {
+  padding: 7px 15px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: rgba(232, 236, 244, 0.72);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color 0.2s var(--ease), color 0.2s var(--ease), background 0.2s var(--ease);
+}
+.frontier-tab.active {
+  border-color: rgba(255, 210, 122, 0.65);
+  background: rgba(255, 210, 122, 0.14);
+  color: #ffd27a;
+}
+.frontier-refresh-btn {
+  margin-left: auto;
+}
+.frontier-pane {
+  display: none;
+}
+.frontier-pane.active {
+  display: block;
+}
+.frontier-hot-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px;
+}
+.frontier-custom-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 12px 4px;
+}
+.frontier-input-label {
+  font-family: var(--font-serif);
+  font-size: 17px;
+  color: #f4f7fc;
+}
+.frontier-input-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.frontier-input {
+  flex: 1 1 320px;
+  padding: 12px 15px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+  font: inherit;
+  font-size: 14px;
+}
+.frontier-input:focus {
+  outline: none;
+  border-color: rgba(255, 210, 122, 0.72);
+}
+.frontier-submit-btn {
+  margin-top: 0 !important;
+  width: auto !important;
+  padding: 12px 20px !important;
+}
+.frontier-custom-hint {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: rgba(232, 236, 244, 0.64);
+}
+.frontier-quick-chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.frontier-chip-btn {
+  cursor: pointer;
+  font: inherit;
+  font-size: 11.5px;
+}
+.frontier-chip-btn:hover {
+  border-color: rgba(255, 210, 122, 0.62);
+  color: #ffd27a;
+}
+
+/* 工作台同步新领域开拓提醒卡片 */
+.wb-frontier-banner {
+  border-radius: 20px;
+  padding: 18px 22px;
+  border: 1px solid rgba(217, 154, 43, 0.45);
+  background: linear-gradient(135deg, rgba(217, 154, 43, 0.12), rgba(114, 188, 255, 0.08));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.wb-frontier-banner h2 {
+  margin: 4px 0 4px;
+  font-family: var(--font-serif);
+  font-weight: 500;
+  font-size: 18px;
+}
+.wb-frontier-banner p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+@media (max-width: 820px) {
+  .frontier-hot-grid {
+    grid-template-columns: 1fr;
+  }
+}

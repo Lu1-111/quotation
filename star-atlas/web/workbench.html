@@ -15,7 +15,7 @@
 </script>
 <link rel="stylesheet" href="./src/theme.css?v=14">
 <link rel="stylesheet" href="./src/cover.css?v=38">
-<link rel="stylesheet" href="./src/atlas.css?v=3">
+<link rel="stylesheet" href="./src/atlas.css?v=5">
 <style>
   body.wb-page {
     min-height: 100svh;
@@ -160,7 +160,21 @@
     </div>
     <div class="wb-hero-actions">
       <a class="drawer-btn" href="/">返回星球封面</a>
+      <a class="drawer-btn" href="/#frontier">✦ 开拓新领域星图</a>
       <a class="drawer-btn primary" href="/#galaxy" id="heroOpenMapBtn">进入 3D 星图（<span id="heroPlanetCount">0</span> 颗星球）→</a>
+    </div>
+  </section>
+
+  <!-- 同步数据发现全新领域时，系统给出的「开拓」发起选项 -->
+  <section class="wb-frontier-banner" id="wbFrontierBanner" hidden>
+    <div>
+      <span class="panel-kicker">FRONTIER SUGGESTION · 同步发现全新知识领域</span>
+      <h2 id="wbFrontierTitle">发现可开拓的全新领域</h2>
+      <p id="wbFrontierDesc"></p>
+    </div>
+    <div class="btn-row">
+      <button type="button" class="drawer-btn primary" id="btnAcceptWbFrontier">以此记录开启迷雾星图开拓 →</button>
+      <button type="button" class="drawer-btn" id="btnDismissWbFrontier">暂不探索</button>
     </div>
   </section>
 
@@ -318,6 +332,6 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script type="module" src="./src/workbench-ui.js?v=1"></script>
+<script type="module" src="./src/workbench-ui.js?v=2"></script>
 </body>
 </html>

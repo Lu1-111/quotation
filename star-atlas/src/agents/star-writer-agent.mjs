@@ -299,10 +299,18 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
   let watching = false;
   let lastRunStats = null;
 
-  function ensureGalaxy(starMap, { createNewGalaxy, galaxyId, newGalaxyName, rawDomain, knowledgePoint }) {
-    // 1. 优先按显式 galaxyId 查找
+  function ensureGalaxy(starMap, { createNewGalaxy, galaxyId, newGalaxyName, rawDomain, knowledgePoint, targetSubMapId = null }) {
+    // 若条目指定了探索子星图（开拓模式），只在目标子星图内匹配或新建星系，不混入常规主星图
+    const scopedGalaxies = targetSubMapId
+      ? starMap.galaxies.filter((g) => g.subMapId === targetSubMapId)
+      : starMap.galaxies.filter((g) => {
+          const sm = (starMap.subMaps || []).find((m) => m.id === g.subMapId);
+          return !sm || sm.mode !== 'exploration';
+        });
+
+    // 1. 优先按显式 galaxyId 查找（需落在同一作用域内）
     if (!createNewGalaxy && galaxyId) {
-      const byId = starMap.galaxies.find((g) => g.id === galaxyId);
+      const byId = scopedGalaxies.find((g) => g.id === galaxyId);
       if (byId) {
         if (rawDomain && !byId.aliases.includes(rawDomain) && byId.name !== rawDomain) {
           byId.aliases.push(rawDomain);
@@ -311,8 +319,8 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
       }
     }
 
-    // 2. 语义防重复兜底：即使模型误设 createNewGalaxy=true，若语义上与已有星系一致，仍归入已有星系！
-    const semanticMatch = findSemanticMatchingGalaxy(starMap.galaxies, newGalaxyName || rawDomain, knowledgePoint);
+    // 2. 语义防重复兜底：即使模型误设 createNewGalaxy=true，若语义上与同作用域内已有星系一致，仍归入已有星系
+    const semanticMatch = findSemanticMatchingGalaxy(scopedGalaxies, newGalaxyName || rawDomain, knowledgePoint);
     if (semanticMatch) {
       if (rawDomain && !semanticMatch.aliases.includes(rawDomain) && semanticMatch.name !== rawDomain) {
         semanticMatch.aliases.push(rawDomain);
@@ -327,11 +335,19 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
       id,
       name: canonicalName,
       aliases: rawDomain && rawDomain !== canonicalName ? [rawDomain] : [],
-      center: computeNextGalaxyCenter(starMap.galaxies.length),
+      subMapId: targetSubMapId || null,
+      center: computeNextGalaxyCenter(scopedGalaxies.length),
       branches: [],
       createdAt: new Date().toISOString(),
     };
     starMap.galaxies.push(galaxy);
+    if (targetSubMapId) {
+      const sm = (starMap.subMaps || []).find((m) => m.id === targetSubMapId);
+      if (sm && !sm.galaxyIds.includes(galaxy.id)) {
+        sm.galaxyIds.push(galaxy.id);
+        sm.updatedAt = new Date().toISOString();
+      }
+    }
     return { galaxy, created: true };
   }
 
@@ -374,6 +390,7 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
       newGalaxyName: decision?.newGalaxyName,
       rawDomain: entry.domain,
       knowledgePoint: entry.knowledgePoint,
+      targetSubMapId: entry.targetSubMapId || null,
     });
 
     const branch = ensureBranch(
@@ -383,12 +400,16 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
     );
 
     const metrics = computeVisualMetricsFromWeight(entry.weight);
-    const pos = computePlanetPosition(galaxy, branch, starMap.planets, metrics.weight);
+    const scopedPeers = entry.targetSubMapId
+      ? starMap.planets.filter((p) => p.subMapId === entry.targetSubMapId)
+      : starMap.planets;
+    const pos = computePlanetPosition(galaxy, branch, scopedPeers, metrics.weight);
 
     const planet = {
       id: entry.id,
       planetDbId: entry.id,
       galaxyId: galaxy.id,
+      subMapId: galaxy.subMapId || entry.targetSubMapId || null,
       domain: galaxy.name,
       rawDomain: entry.domain,
       branchId: branch.id,
@@ -406,9 +427,23 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
     };
     starMap.planets.push(planet);
 
-    // 写入关联连线（允许同分支与跨分支/跨星系连线）
+    if (entry.targetSubMapId) {
+      const sm = (starMap.subMaps || []).find((m) => m.id === entry.targetSubMapId);
+      if (sm && !sm.seedPlanetId) {
+        sm.seedPlanetId = planet.id;
+      }
+    }
+
+    // 写入关联连线（优先保证开拓/跃迁模式中与起点星球相连，同时兼容同分支与跨分支连线）
     const addedLinks = [];
-    const candidateLinks = Array.isArray(decision?.links) ? decision.links : [];
+    const candidateLinks = [...(Array.isArray(decision?.links) ? decision.links : [])];
+    if (entry.originPlanetId && !candidateLinks.some((l) => l?.targetPlanetId === entry.originPlanetId)) {
+      candidateLinks.unshift({
+        targetPlanetId: entry.originPlanetId,
+        reason: '通过跃迁探索解锁的关联知识点',
+        strength: 0.9,
+      });
+    }
     for (const rawLink of candidateLinks.slice(0, 4)) {
       const targetId = String(rawLink?.targetPlanetId || '').trim();
       if (!targetId || targetId === planet.id) continue;

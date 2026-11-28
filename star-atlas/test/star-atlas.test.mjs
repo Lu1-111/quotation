@@ -472,3 +472,194 @@ test('星球探索 · 跃迁子模块：联想检索 3 个高互动知识帖 -> 
     }
   });
 });
+
+test('星球探索 · 开拓子模块与多子星图切换：热点话题+换一批 / 自选主题 / 同步新领域触发 / 迷雾星图内持续跃迁驱散迷雾', async () => {
+  await withTempDir(async (dir) => {
+    let searchCall = 0;
+    const mockSearchTool = {
+      hasOfficialSecret: () => true,
+      async search(query) {
+        searchCall += 1;
+        const idBase = 7000 + searchCall * 10;
+        return {
+          provider: 'mock_official',
+          query,
+          items: [
+            {
+              key: `article:${idBase + 1}`,
+              contentId: String(idBase + 1),
+              contentType: 'article',
+              title: `${query.split(' ')[0]} 核心机制与前沿突破深度解析 ${searchCall}`,
+              excerpt: `系统讲解 ${query} 的底层物理/工程原理与最新实验结果，适合作为该领域知识起点。`,
+              url: `https://zhuanlan.zhihu.com/p/${idBase + 1}`,
+              author: '前沿科普作者',
+              voteCount: 2200 + searchCall * 50,
+              commentCount: 160,
+              rankingScore: 0.94,
+            },
+            {
+              key: `answer:${idBase + 2}`,
+              contentId: String(idBase + 2),
+              contentType: 'answer',
+              title: `${query.split(' ')[0]} 进阶技术路线对比与开放难题 ${searchCall}`,
+              excerpt: `对比不同路线在可扩展性、成本与稳定性上的权衡。`,
+              url: `https://www.zhihu.com/answer/${idBase + 2}`,
+              author: '一线研究员',
+              voteCount: 1650,
+              commentCount: 112,
+              rankingScore: 0.9,
+            },
+            {
+              key: `article:${idBase + 3}`,
+              contentId: String(idBase + 3),
+              contentType: 'article',
+              title: `${query.split(' ')[0]} 工程实践与关键瓶颈拆解 ${searchCall}`,
+              excerpt: `总结真实工程落地中面临的核心挑战与解决范式。`,
+              url: `https://zhuanlan.zhihu.com/p/${idBase + 3}`,
+              author: '系统架构师',
+              voteCount: 1320,
+              commentCount: 95,
+              rankingScore: 0.87,
+            },
+            {
+              key: `pin:${idBase + 9}`,
+              contentId: String(idBase + 9),
+              contentType: 'pin',
+              title: '某明星八卦离婚热搜吃瓜爽文',
+              excerpt: '娱乐吃瓜八卦。',
+              url: `https://www.zhihu.com/pin/${idBase + 9}`,
+              author: '营销号',
+              voteCount: 99999,
+              commentCount: 5000,
+              rankingScore: 0.99,
+            },
+          ],
+        };
+      },
+    };
+
+    const app = await createStarAtlasApp({
+      dataDir: path.join(dir, 'data'),
+      secretsDir: path.join(dir, '.data'),
+      getModelOverride: async () => ({ model: null, modelName: null }),
+      searchToolOverride: mockSearchTool,
+    });
+
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${app.server.address().port}`;
+
+    try {
+      // 1. 第一轮演示同步 -> 验证按领域亲缘关系自动划分为多张子星图 + 支持切换
+      await fetch(`${base}/api/collection/sync-demo`, { method: 'POST' });
+      const map1 = await (await fetch(`${base}/api/starmap`)).json();
+      assert.ok(map1.subMaps.length >= 2, `相近领域应划分为多张子星图，实际 ${map1.subMaps.length}`);
+      assert.ok(map1.activeSubMapId, '应存在默认激活子星图');
+
+      const secondSubMap = map1.subMaps.find((m) => m.id !== map1.activeSubMapId);
+      const switched = await fetch(`${base}/api/starmap/switch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subMapId: secondSubMap.id }),
+      }).then((r) => r.json());
+      assert.equal(switched.activeSubMapId, secondSubMap.id, '切换星图接口应更新当前激活子星图');
+
+      // 2. 第二轮演示同步 -> 新增全新「生物医学」领域，验证系统自动弹出开拓探索建议并支持一键开启迷雾星图
+      await fetch(`${base}/api/collection/sync-demo`, { method: 'POST' });
+      const sugRes = await (await fetch(`${base}/api/exploration/frontier/suggestions`)).json();
+      assert.ok(sugRes.suggestions.length >= 1, '同步出现不属于既有任一领域的新内容后，系统应给出开拓建议');
+      assert.ok(
+        sugRes.suggestions.some((s) => /生物|医学/.test(s.domain)),
+        '开拓建议应精准命中最新出现的全新领域',
+      );
+
+      const accepted = await fetch(`${base}/api/exploration/frontier/accept-suggestion`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ suggestionId: sugRes.suggestions[0].suggestionId }),
+      }).then((r) => r.json());
+      assert.equal(accepted.subMap.mode, 'exploration');
+      assert.equal(accepted.subMap.fogEnabled, true);
+      assert.ok(accepted.seedPlanet, '接受系统开拓建议后应立即点亮第一颗种子星球');
+
+      // 3. [主动发起 · 路线 1] 获取有知识启发性的热点话题 + 验证过滤娱乐八卦 + 验证「换一批」
+      const batch1 = await fetch(`${base}/api/exploration/frontier/hot-topics`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ batchIndex: 0 }),
+      }).then((r) => r.json());
+      assert.equal(batch1.topics.length, 4, '热点话题应返回 4 个有启发性的知识话题');
+      assert.ok(
+        batch1.topics.every((t) => !/明星|八卦|爽文/.test(t.title)),
+        '必须排除无知识启发意义的娱乐八卦热点',
+      );
+
+      const batch2 = await fetch(`${base}/api/exploration/frontier/hot-topics`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          batchIndex: batch1.nextBatchIndex,
+          excludeTitles: batch1.topics.map((t) => t.title),
+        }),
+      }).then((r) => r.json());
+      assert.equal(batch2.topics.length, 4);
+      assert.notDeepEqual(
+        batch2.topics.map((t) => t.title),
+        batch1.topics.map((t) => t.title),
+        '点击「换一批」必须返回不同的一批知识话题',
+      );
+
+      // 选择热点话题开启开拓迷雾星图
+      const hotStart = await fetch(`${base}/api/exploration/frontier/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ route: 'hot_topic', topicId: batch2.topics[0].topicId }),
+      }).then((r) => r.json());
+      assert.equal(hotStart.subMap.mode, 'exploration');
+      assert.equal(hotStart.subMap.fogEnabled, true);
+      assert.ok(hotStart.seedPlanet?.id);
+
+      // 4. [主动发起 · 路线 2] 用户输入自定义兴趣主题 -> 创建专属迷雾星图并点亮第一颗种子星球
+      const customStart = await fetch(`${base}/api/exploration/frontier/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ route: 'custom_topic', customTopic: '可控核聚变托卡马克' }),
+      }).then((r) => r.json());
+      assert.equal(customStart.subMap.mode, 'exploration');
+      assert.equal(customStart.subMap.fogEnabled, true);
+      const exploreSubMapId = customStart.subMap.id;
+      const seedPlanet = customStart.seedPlanet;
+      assert.equal(seedPlanet.subMapId, exploreSubMapId, '种子星球必须落位在刚创建的迷雾探索子星图中');
+
+      // 5. 在探索迷雾星图中从种子星球发起「跃迁」-> 新解锁的星球必须归属同一张迷雾星图，点亮星球数从 1 增至 2 以驱散迷雾
+      const warpInExplore = await fetch(`${base}/api/exploration/warp/propose`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ planetId: seedPlanet.id }),
+      }).then((r) => r.json());
+      assert.equal(warpInExplore.targets.length, 3);
+
+      await fetch(`${base}/api/exploration/warp/select`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          warpId: warpInExplore.warpId,
+          targetKey: warpInExplore.targets[0].key,
+          waitForPipeline: true,
+        }),
+      });
+
+      const finalMap = await (await fetch(`${base}/api/starmap`)).json();
+      const litInExplore = finalMap.planets.filter((p) => p.subMapId === exploreSubMapId);
+      assert.ok(
+        litInExplore.length >= 2,
+        `在迷雾探索星图中跃迁后，该迷雾星图点亮星球数应增加（>=2）以驱散迷雾，实际 ${litInExplore.length}`,
+      );
+      const hasLinkFromSeed = finalMap.links.some(
+        (l) => (l.from === seedPlanet.id || l.to === seedPlanet.id) && litInExplore.some((p) => p.id !== seedPlanet.id && (p.id === l.from || p.id === l.to)),
+      );
+      assert.ok(hasLinkFromSeed, '迷雾星图中由跃迁点亮的新星球应与起点星球自动建立星链连线');
+    } finally {
+      await app.close();
+    }
+  });
+});

@@ -17,7 +17,7 @@
 </script>
 <link rel="stylesheet" href="./src/theme.css?v=14">
 <link rel="stylesheet" href="./src/cover.css?v=38">
-<link rel="stylesheet" href="./src/atlas.css?v=2">
+<link rel="stylesheet" href="./src/atlas.css?v=5">
 </head>
 <body class="page-cover" data-view="cover">
 
@@ -101,12 +101,31 @@
 <section class="galaxy" id="galaxy" role="dialog" aria-modal="true" aria-label="Mind Galaxy" aria-hidden="true">
   <canvas class="galaxy-canvas" id="galaxyCanvas" role="img"
           aria-label="世界观承重星图"></canvas>
+  <!-- 「开拓」探索模式黑暗迷雾覆盖层（独立叠加，不改动原版 galaxy.js） -->
+  <canvas class="fog-canvas" id="fogCanvas" aria-hidden="true" hidden></canvas>
 
   <div class="galaxy-hud">
-    <p class="galaxy-eyebrow">MIND GALAXY</p>
+    <p class="galaxy-eyebrow" id="galaxyEyebrow">MIND GALAXY</p>
     <p class="galaxy-user" id="galaxyUser"></p>
-    <button class="galaxy-reset" id="galaxyReset" type="button">↺ 复位星图</button>
+    <div class="galaxy-fog-badge" id="galaxyFogBadge" hidden></div>
+    <div class="galaxy-hud-actions">
+      <button class="galaxy-reset" id="galaxyReset" type="button">↺ 复位星图</button>
+      <button class="galaxy-reset" id="galaxySwitchMapBtn" type="button">✦ 切换星图</button>
+      <button class="galaxy-reset primary-pill" id="galaxyFrontierBtn" type="button">✦ 开拓新域</button>
+    </div>
   </div>
+
+  <!-- 同步数据发现全新领域时，系统自动推送的「开拓」发起提示条 -->
+  <aside class="frontier-suggest-banner" id="frontierSuggestBanner" hidden>
+    <div class="frontier-suggest-copy">
+      <span class="frontier-suggest-kicker">NEW DOMAIN DETECTED · 发现未知新领域</span>
+      <p class="frontier-suggest-text" id="frontierSuggestText"></p>
+    </div>
+    <div class="frontier-suggest-actions">
+      <button class="reader-pill-btn accent" id="frontierSuggestAccept" type="button">开启迷雾星图开拓 →</button>
+      <button class="reader-pill-btn" id="frontierSuggestDismiss" type="button">暂不探索</button>
+    </div>
+  </aside>
 
   <div class="galaxy-empty-overlay" id="galaxyEmpty" hidden>
     <p class="galaxy-empty-title" id="galaxyEmptyTitle">当前星图为空</p>
@@ -136,6 +155,71 @@
   </aside>
 
   <button class="galaxy-back" id="galaxyBack" type="button">← 返回</button>
+
+  <!-- 星图切换入口：展示全部子星图缩略图与所含细分领域星系，点击即可切换 -->
+  <div class="explore-backdrop" id="subMapBackdrop" hidden></div>
+  <section class="explore-modal submap-modal" id="subMapModal" role="dialog" aria-modal="true" aria-label="切换子星图" hidden>
+    <header class="explore-head">
+      <div>
+        <p class="explore-kicker">STAR MAP ATLAS · 子星图总览与切换</p>
+        <h2 class="explore-title">选择要进入的知识子星图</h2>
+        <p class="explore-sub">联系密切的领域自动划入同一张子星图，每张「开拓」星图拥有独立的迷雾探索空间，点击卡片即可切换。</p>
+      </div>
+      <div class="submap-head-right">
+        <button class="reader-pill-btn accent" id="subMapOpenFrontierBtn" type="button">+ 开拓新域星图</button>
+        <button class="explore-close" id="subMapModalClose" type="button" aria-label="关闭切换星图">×</button>
+      </div>
+    </header>
+    <div class="explore-body">
+      <div class="submap-grid" id="subMapGrid"></div>
+    </div>
+  </section>
+
+  <!-- 星球探索 · 开拓子模块发起面板（热点知识话题 + 换一批 / 自定义兴趣主题） -->
+  <div class="explore-backdrop" id="frontierBackdrop" hidden></div>
+  <section class="explore-modal frontier-modal" id="frontierModal" role="dialog" aria-modal="true" aria-label="星球探索 · 开拓" hidden>
+    <header class="explore-head">
+      <div>
+        <p class="explore-kicker">PLANET EXPLORATION · FRONTIER</p>
+        <h2 class="explore-title">开拓未知知识星图</h2>
+        <p class="explore-sub">创建一片被黑暗迷雾笼罩的新探索星图：先由代表性知识帖点亮第一颗种子星球，随后不断通过「跃迁」点亮更多星球、逐步驱散未知迷雾。</p>
+      </div>
+      <button class="explore-close" id="frontierModalClose" type="button" aria-label="关闭开拓面板">×</button>
+    </header>
+    <div class="frontier-tabs-bar">
+      <button class="frontier-tab active" data-ftab="hot" type="button">热点知识话题启发</button>
+      <button class="frontier-tab" data-ftab="custom" type="button">输入我的兴趣主题</button>
+      <button class="reader-pill-btn frontier-refresh-btn" id="frontierNextBatchBtn" type="button">↻ 换一批热点话题</button>
+    </div>
+    <div class="explore-body">
+      <div class="frontier-pane active" id="frontierPaneHot">
+        <div class="explore-loading-box">
+          <div class="explore-spinner" aria-hidden="true"></div>
+          <p class="explore-loading">正在调用知乎搜索工具，筛选具有知识启发意义的近期热点话题...</p>
+        </div>
+      </div>
+      <div class="frontier-pane" id="frontierPaneCustom">
+        <form class="frontier-custom-form" id="frontierCustomForm">
+          <label class="frontier-input-label" for="frontierCustomInput">你想开拓哪个领域的未知星图？</label>
+          <div class="frontier-input-row">
+            <input type="text" id="frontierCustomInput" class="frontier-input"
+                   placeholder="例如：可控核聚变、量子纠错、博弈论机制设计、脑机接口、合成生物学..." required minlength="2" maxlength="60">
+            <button type="submit" class="node-card-collapse frontier-submit-btn" id="frontierCustomSubmit">搜索知乎并开启迷雾星图 →</button>
+          </div>
+          <p class="frontier-custom-hint">系统将调用知乎搜索工具查找该主题下高互动、高知识含量的代表帖子作为源数据，自动提炼并点亮第一颗种子星球。</p>
+          <div class="frontier-quick-chips" id="frontierQuickChips">
+            <span class="warp-queries-label">灵感推荐：</span>
+            <button type="button" class="warp-query-chip frontier-chip-btn" data-topic="具身智能与世界模型">具身智能与世界模型</button>
+            <button type="button" class="warp-query-chip frontier-chip-btn" data-topic="可控核聚变托卡马克">可控核聚变托卡马克</button>
+            <button type="button" class="warp-query-chip frontier-chip-btn" data-topic="量子纠错与逻辑比特">量子纠错与逻辑比特</button>
+            <button type="button" class="warp-query-chip frontier-chip-btn" data-topic="博弈论与机制设计">博弈论与机制设计</button>
+            <button type="button" class="warp-query-chip frontier-chip-btn" data-topic="认知偏差与元认知">认知偏差与元认知</button>
+            <button type="button" class="warp-query-chip frontier-chip-btn" data-topic="CRISPR 基因编辑">CRISPR 基因编辑</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </section>
 
   <!-- 星球探索 · 跃迁目标选择面板（网站内液态玻璃浮层） -->
   <div class="explore-backdrop" id="warpBackdrop" hidden></div>
@@ -188,6 +272,6 @@
   </section>
 </section>
 
-<script type="module" src="./src/app-ui.js?v=4"></script>
+<script type="module" src="./src/app-ui.js?v=5"></script>
 </body>
 </html>

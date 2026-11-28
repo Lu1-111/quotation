@@ -97,6 +97,7 @@ function normalizeConvertedPlanet(raw, validKeys, recordMap) {
     ? raw.sourceRecordKeys.filter((k) => typeof k === 'string' && (!validKeys || validKeys.has(k)))
     : [];
 
+  const firstSrcRec = sourceRecordKeys.map((k) => recordMap?.get(k)).find(Boolean);
   return {
     domain: domain.slice(0, 32),
     knowledgePoint: cleanedKp,
@@ -104,6 +105,8 @@ function normalizeConvertedPlanet(raw, validKeys, recordMap) {
     weight,
     sourceRecordKeys,
     sources: buildSourcesForKeys(sourceRecordKeys, recordMap),
+    ...(firstSrcRec?.targetSubMapId ? { targetSubMapId: firstSrcRec.targetSubMapId } : {}),
+    ...(firstSrcRec?.originPlanetId ? { originPlanetId: firstSrcRec.originPlanetId } : {}),
   };
 }
 
@@ -170,6 +173,8 @@ export function convertRecordsWithFallbackRules(records = []) {
       summary: cleanSummary,
       weight,
       sourceRecordKeys: [record.key].filter(Boolean),
+      ...(record.targetSubMapId ? { targetSubMapId: record.targetSubMapId } : {}),
+      ...(record.originPlanetId ? { originPlanetId: record.originPlanetId } : {}),
       sources: record.key
         ? [
             {

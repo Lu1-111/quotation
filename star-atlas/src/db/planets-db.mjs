@@ -106,6 +106,8 @@ export function normalizePlanetEntry(raw, fallbackId) {
     summary: summary || `${knowledgePoint}的核心概念与知识要点。`,
     weight: clampWeight(raw?.weight),
     sources,
+    targetSubMapId: typeof raw?.targetSubMapId === 'string' && raw.targetSubMapId.trim() ? raw.targetSubMapId.trim() : null,
+    originPlanetId: typeof raw?.originPlanetId === 'string' && raw.originPlanetId.trim() ? raw.originPlanetId.trim() : null,
     status: raw?.status === 'placed' ? 'placed' : 'pending',
     sourceRecordKeys: sourceKeys,
     createdAt: typeof raw?.createdAt === 'string' && raw.createdAt ? raw.createdAt : now,

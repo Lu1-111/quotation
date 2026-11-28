@@ -161,6 +161,27 @@ function renderStatus() {
       )
       .join('');
   }
+
+  // 6. 同步后发现全新领域的「开拓」发起提示
+  renderFrontierBanner(s.frontierSuggestions || []);
+}
+
+function renderFrontierBanner(suggestions) {
+  const banner = $('wbFrontierBanner');
+  if (!banner) return;
+  const list = Array.isArray(suggestions) ? suggestions : [];
+  if (!list.length) {
+    banner.hidden = true;
+    return;
+  }
+  const top = list[0];
+  const srcTitle = top.sourceRecord?.title || top.knowledgePoint;
+  $('wbFrontierTitle').textContent = `同步发现全新领域「${top.domain}」— 可发起迷雾开拓`;
+  $('wbFrontierDesc').textContent = `最新浏览记录《${srcTitle}》不属于你现有的任一领域星系${
+    list.length > 1 ? `（另有 ${list.length - 1} 个新领域待探索）` : ''
+  }。点击右侧按钮即可以该记录为源数据开启专属黑暗迷雾星图，点亮第一颗种子星球并通过跃迁逐步驱散迷雾。`;
+  banner.dataset.suggestionId = top.suggestionId;
+  banner.hidden = false;
 }
 
 function renderProfile() {
@@ -318,6 +339,13 @@ function connectSse() {
     state.status = s;
     renderStatus();
   });
+  es.addEventListener('frontier.suggested', (ev) => {
+    const payload = JSON.parse(ev.data);
+    renderFrontierBanner(payload.suggestions || []);
+    if (payload.suggestions?.length) {
+      toast(`发现全新知识领域「${payload.suggestions[0].domain}」，可在顶部发起迷雾开拓！`);
+    }
+  });
 }
 
 // ---------- 事件绑定 ----------
@@ -464,6 +492,41 @@ function bindEvents() {
       $('inApiKey').value = '';
       await refreshAll();
       toast('大模型配置已安全保存');
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+
+  $('btnAcceptWbFrontier')?.addEventListener('click', async () => {
+    const banner = $('wbFrontierBanner');
+    const suggestionId = banner?.dataset?.suggestionId;
+    if (!suggestionId) return;
+    const btn = $('btnAcceptWbFrontier');
+    btn.disabled = true;
+    btn.textContent = '正在创建迷雾探索星图...';
+    try {
+      await api('/api/exploration/frontier/accept-suggestion', {
+        method: 'POST',
+        body: { suggestionId },
+      });
+      location.href = '/#galaxy';
+    } catch (err) {
+      toast(`开启开拓星图失败：${err.message}`);
+      btn.disabled = false;
+      btn.textContent = '以此记录开启迷雾星图开拓 →';
+    }
+  });
+
+  $('btnDismissWbFrontier')?.addEventListener('click', async () => {
+    const banner = $('wbFrontierBanner');
+    const suggestionId = banner?.dataset?.suggestionId;
+    if (!suggestionId) return;
+    try {
+      const res = await api('/api/exploration/frontier/dismiss-suggestion', {
+        method: 'POST',
+        body: { suggestionId },
+      });
+      renderFrontierBanner(res.suggestions || []);
     } catch (err) {
       toast(err.message);
     }

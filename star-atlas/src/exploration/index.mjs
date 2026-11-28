@@ -1,4 +1,5 @@
-// 「星球探索」功能模块总入口（支持后续平滑扩展多个子模块，当前包含首个子模块：跃迁 warp）
+// 「星球探索」功能模块总入口（模块化支持多个子模块：跃迁 warp + 开拓 frontier）
+import { createFrontierAgent } from './frontier-agent.mjs';
 import { createInAppReaderService } from './reader-service.mjs';
 import { createWarpAgent } from './warp-agent.mjs';
 import { createZhihuSearchTool } from './zhihu-search.mjs';
@@ -12,6 +13,7 @@ export function createPlanetExplorationModule({
   getAccessSecret,
   searchToolOverride = null,
   onWarpPipelineTrigger,
+  onFrontierSubMapCreated,
 } = {}) {
   const searchTool =
     searchToolOverride ||
@@ -28,6 +30,15 @@ export function createPlanetExplorationModule({
   });
 
   const readerService = createInAppReaderService({ collector });
+
+  const frontierAgent = createFrontierAgent({
+    searchTool,
+    starMapStore,
+    planetsDb,
+    userDb,
+    getModel,
+    onSubMapCreated: onFrontierSubMapCreated,
+  });
 
   async function proposeWarp({ planetId, signal } = {}) {
     return warpAgent.propose({ planetId, signal });
@@ -50,6 +61,19 @@ export function createPlanetExplorationModule({
 
     // 1. 使用与采集模块一体化的知乎登录会话在站内拉取完整帖子内容
     const loaded = await readerService.loadPost(target);
+
+    // 若起点星球位于「开拓」迷雾探索子星图内，则将新帖绑定到同一子星图与起点星球，跃迁后直接在同一迷雾星图内点亮新星球并驱散迷雾！
+    if (originPlanet?.id) {
+      const sm = await starMapStore.read();
+      const originNode = sm.planets.find((p) => p.id === originPlanet.id);
+      const originSubMap = (sm.subMaps || []).find((m) => m.id === originNode?.subMapId);
+      if (originSubMap?.mode === 'exploration') {
+        loaded.userDbRecord.targetSubMapId = originSubMap.id;
+        loaded.userDbRecord.originPlanetId = originPlanet.id;
+      } else if (originNode?.id) {
+        loaded.userDbRecord.originPlanetId = originNode.id;
+      }
+    }
 
     // 2. 立刻将该帖子写入用户数据库（user-db.json）
     await userDb.upsertRecords([loaded.userDbRecord], {
@@ -96,10 +120,16 @@ export function createPlanetExplorationModule({
   }
 
   return {
-    subModules: ['warp'],
+    subModules: ['warp', 'frontier'],
     searchTool,
     proposeWarp,
     selectWarp,
     reloadPost,
+    listHotTopics: (opts) => frontierAgent.listHotTopics(opts),
+    startFrontier: (opts) => frontierAgent.startProactive(opts),
+    recordNewDomainSuggestions: (opts) => frontierAgent.recordNewDomainSuggestions(opts),
+    startFrontierFromSuggestion: (id) => frontierAgent.startFromSuggestion(id),
+    dismissFrontierSuggestion: (id) => frontierAgent.dismissSuggestion(id),
+    getFrontierSuggestions: () => frontierAgent.getSuggestions(),
   };
 }

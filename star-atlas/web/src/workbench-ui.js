@@ -381,9 +381,19 @@ function bindEvents() {
     const btn = $('btnSyncOAuth');
     btn.disabled = true;
     try {
-      toast('正在通过知乎官方接口同步创作与收藏，并触发三大 Agent...');
-      await api('/api/collection/sync-oauth', { method: 'POST' });
-      await refreshAll();
+      await cosmicTransition.run(
+        {
+          mode: 'submap',
+          kicker: 'OFFICIAL SYNC · 知乎官方接口同步',
+          title: '正在同步官方创作与收藏至知识星图',
+          sub: '正在拉取授权数据并触发画像、转换与星图写入 Agent...',
+          minDurationMs: 760,
+        },
+        async () => {
+          await api('/api/collection/sync-oauth', { method: 'POST' });
+          await refreshAll();
+        },
+      );
       toast('同步与星图构建完成！点击右上角「直接看 3D 星图」查看');
     } catch (err) {
       toast(err.message);
@@ -413,9 +423,19 @@ function bindEvents() {
     const btn = $('btnSyncReal');
     btn.disabled = true;
     try {
-      toast('正在高速采集知乎浏览历史（初次 ≤ 15s / 增量 ≤ 10s）...');
-      await api('/api/collection/sync', { method: 'POST' });
-      await refreshAll();
+      await cosmicTransition.run(
+        {
+          mode: 'submap',
+          kicker: 'DATA SYNC · 正在同步知乎浏览星轨',
+          title: '高速采集浏览历史并生成三维星图',
+          sub: '正在同步知乎阅读记录 → 生成知识画像 → 提炼知识点 → 实时写入 3D 星图...',
+          minDurationMs: 820,
+        },
+        async () => {
+          await api('/api/collection/sync', { method: 'POST' });
+          await refreshAll();
+        },
+      );
       toast('全部完成！点击「进入 3D 星图」探索你的知识星系');
     } catch (err) {
       toast(err.message);
@@ -428,9 +448,19 @@ function bindEvents() {
     const btn = $('btnSyncDemo');
     btn.disabled = true;
     try {
-      toast('开始演示同步，即将串联画像、数据转换与星图写入 Agent...');
-      await api('/api/collection/sync-demo', { method: 'POST' });
-      await refreshAll();
+      await cosmicTransition.run(
+        {
+          mode: 'submap',
+          kicker: 'DEMO SYNC · 演示星图构建',
+          title: '正在编织示例知识星系',
+          sub: '正在串联画像、数据转换与星图写入 Agent 构建完整 3D 星图...',
+          minDurationMs: 760,
+        },
+        async () => {
+          await api('/api/collection/sync-demo', { method: 'POST' });
+          await refreshAll();
+        },
+      );
     } catch (err) {
       toast(err.message);
     } finally {
@@ -440,9 +470,20 @@ function bindEvents() {
 
   $('btnRefreshProfile').addEventListener('click', async () => {
     try {
-      toast('画像 Agent 正在重新分析用户数据库...');
-      await api('/api/profile/refresh', { method: 'POST' });
-      await refreshAll();
+      await cosmicTransition.run(
+        {
+          mode: 'portal',
+          kicker: 'PROFILE AGENT · 知识画像演算',
+          title: '正在重新分析你的知识偏好画像',
+          sub: '画像 Agent 正在归纳你的领域分布与核心主题...',
+          forceDark: false,
+          minDurationMs: 680,
+        },
+        async () => {
+          await api('/api/profile/refresh', { method: 'POST' });
+          await refreshAll();
+        },
+      );
     } catch (err) {
       toast(err.message);
     }
@@ -469,9 +510,23 @@ function bindEvents() {
   });
 
   $('btnRebuildMap').addEventListener('click', async () => {
-    toast('正在重建整个 3D 星图...');
-    await api('/api/starmap/rebuild', { method: 'POST' });
-    await refreshAll();
+    try {
+      await cosmicTransition.run(
+        {
+          mode: 'submap',
+          kicker: 'ATLAS REBUILD · 星图拓扑重构',
+          title: '正在重新排布全部三维知识星系',
+          sub: '星图写入 Agent 正在重新计算领域归并与星链拓扑...',
+          minDurationMs: 740,
+        },
+        async () => {
+          await api('/api/starmap/rebuild', { method: 'POST' });
+          await refreshAll();
+        },
+      );
+    } catch (err) {
+      toast(err.message);
+    }
   });
 
   $('btnResetAll').addEventListener('click', async () => {

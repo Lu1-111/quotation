@@ -472,29 +472,97 @@ function drawSubMapThumbnail(canvasEl, slice) {
     ctx.fill();
   }
 
-  // 5. 若为「开拓」迷雾探索子星图，叠加迷雾暗幕并在点亮星球周围驱散出亮孔
+  // 5. 若为「开拓」迷雾探索子星图，以包裹全部星球与连线的统一不规则有机形状驱散迷雾（与主画面一致）
   if (isExplore) {
+    const pts = [...projected.values()];
+    let cx = w * 0.5;
+    let cy = h * 0.5;
+    if (pts.length > 0) {
+      let minPx = Infinity;
+      let maxPx = -Infinity;
+      let minPy = Infinity;
+      let maxPy = -Infinity;
+      for (const pt of pts) {
+        if (pt.x < minPx) minPx = pt.x;
+        if (pt.x > maxPx) maxPx = pt.x;
+        if (pt.y < minPy) minPy = pt.y;
+        if (pt.y > maxPy) maxPy = pt.y;
+      }
+      cx = (minPx + maxPx) * 0.5;
+      cy = (minPy + maxPy) * 0.5;
+    }
+
+    const rays = 32;
+    const pad = 28 + Math.min(20, planets.length * 3);
+    const traceThumbBlob = (g) => {
+      const bx = [];
+      const by = [];
+      for (let k = 0; k < rays; k += 1) {
+        const th = (k / rays) * Math.PI * 2;
+        const ux = Math.cos(th);
+        const uy = Math.sin(th);
+        let maxR = pad;
+        for (const pt of pts) {
+          const dx = pt.x - cx;
+          const dy = pt.y - cy;
+          const proj = dx * ux + dy * uy;
+          const perp2 = dx * dx + dy * dy - proj * proj;
+          if (perp2 < pad * pad) {
+            const tExit = proj + Math.sqrt(Math.max(0, pad * pad - perp2));
+            if (tExit > maxR) maxR = tExit;
+          }
+        }
+        const wave = 1 + 0.1 * Math.sin(th * 3 + 0.7) + 0.06 * Math.cos(th * 5 - 1.3);
+        bx.push(cx + ux * maxR * wave);
+        by.push(cy + uy * maxR * wave);
+      }
+      g.beginPath();
+      g.moveTo((bx[rays - 1] + bx[0]) * 0.5, (by[rays - 1] + by[0]) * 0.5);
+      for (let k = 0; k < rays; k += 1) {
+        const n = (k + 1) % rays;
+        g.quadraticCurveTo(bx[k], by[k], (bx[k] + bx[n]) * 0.5, (by[k] + by[n]) * 0.5);
+      }
+      g.closePath();
+    };
+
+    // 内部柔和探索到达微光
+    ctx.save();
+    traceThumbBlob(ctx);
+    ctx.clip();
+    const inner = ctx.createRadialGradient(cx, cy, 4, cx, cy, Math.max(w, h) * 0.52);
+    inner.addColorStop(0, 'rgba(255, 214, 138, 0.14)');
+    inner.addColorStop(0.65, 'rgba(130, 178, 255, 0.07)');
+    inner.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = inner;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+
     const mask = document.createElement('canvas');
     mask.width = w;
     mask.height = h;
     const mctx = mask.getContext('2d');
-    const fogAlpha = Math.max(0.32, 0.88 - Math.max(0, planets.length - 1) * 0.08);
-    mctx.fillStyle = `rgba(3, 5, 11, ${fogAlpha.toFixed(2)})`;
+    const fogAlpha = Math.max(0.38, 0.9 - Math.max(0, planets.length - 1) * 0.07);
+    mctx.fillStyle = `rgba(4, 6, 13, ${fogAlpha.toFixed(2)})`;
     mctx.fillRect(0, 0, w, h);
 
+    mctx.save();
     mctx.globalCompositeOperation = 'destination-out';
-    const holeR = 32 + Math.min(28, planets.length * 4);
-    for (const { x, y } of projected.values()) {
-      const hole = mctx.createRadialGradient(x, y, holeR * 0.12, x, y, holeR);
-      hole.addColorStop(0, 'rgba(0,0,0,1)');
-      hole.addColorStop(0.6, 'rgba(0,0,0,0.72)');
-      hole.addColorStop(1, 'rgba(0,0,0,0)');
-      mctx.fillStyle = hole;
-      mctx.beginPath();
-      mctx.arc(x, y, holeR, 0, Math.PI * 2);
-      mctx.fill();
-    }
+    mctx.filter = 'blur(12px)';
+    traceThumbBlob(mctx);
+    mctx.fillStyle = '#000';
+    mctx.fill();
+    mctx.restore();
+
     ctx.drawImage(mask, 0, 0);
+
+    // 柔和不规则边界微光
+    ctx.save();
+    ctx.filter = 'blur(3px)';
+    traceThumbBlob(ctx);
+    ctx.strokeStyle = 'rgba(255, 210, 122, 0.2)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.restore();
   }
 }
 
@@ -634,14 +702,16 @@ function setFrontierTab(tab) {
   if (nextBtn) nextBtn.hidden = state.frontierTab !== 'hot';
 }
 
-function openFrontierModal({ tab = 'hot' } = {}) {
+async function openFrontierModal({ tab = 'hot' } = {}) {
   closeSubMapModal();
   setFrontierTab(tab);
+  if (state.frontierTab === 'hot' && !state.frontierHotTopics) {
+    await loadFrontierHotTopics({ nextBatch: false, openModalAfter: true });
+    return;
+  }
   $('frontierBackdrop').hidden = false;
   $('frontierModal').hidden = false;
-  if (state.frontierTab === 'hot' && !state.frontierHotTopics) {
-    loadFrontierHotTopics({ nextBatch: false });
-  } else if (state.frontierTab === 'custom') {
+  if (state.frontierTab === 'custom') {
     setTimeout(() => $('frontierCustomInput')?.focus(), 40);
   }
 }
@@ -651,27 +721,32 @@ function closeFrontierModal() {
   $('frontierModal').hidden = true;
 }
 
-async function loadFrontierHotTopics({ nextBatch = false } = {}) {
+async function loadFrontierHotTopics({ nextBatch = false, openModalAfter = false } = {}) {
   const pane = $('frontierPaneHot');
   const refreshBtn = $('frontierNextBatchBtn');
   if (!pane) return;
 
   if (refreshBtn) refreshBtn.disabled = true;
-  pane.innerHTML = `
-    <div class="explore-loading-box">
-      <div class="cosmic-orb-loader" aria-hidden="true"><span></span><span></span></div>
-      <p class="explore-loading">${nextBatch ? '正在为你换一批新的知识前沿热点话题...' : '正在调用知乎搜索工具，筛选具有知识启发意义的近期热点话题（已自动过滤娱乐与八卦）...'}</p>
-    </div>
-  `;
 
   try {
-    const res = await api('/api/exploration/frontier/hot-topics', {
-      method: 'POST',
-      body: {
-        batchIndex: state.frontierBatchIndex,
-        excludeTitles: nextBatch ? state.frontierSeenTitles.slice(-16) : [],
+    const res = await cosmicTransition.run(
+      {
+        mode: 'frontier',
+        kicker: nextBatch ? 'FRONTIER REFRESH · 扫描新一批星域热点' : 'FRONTIER SCAN · 探索知识前沿热点',
+        title: nextBatch ? '正在为你切换下一批知识热点' : '正在筛选具启发性的前沿知识话题',
+        sub: '正在调用知乎搜索工具并过滤娱乐八卦与非知识噪音，精选 4 个高价值开拓方向...',
+        minDurationMs: 720,
       },
-    });
+      async () =>
+        api('/api/exploration/frontier/hot-topics', {
+          method: 'POST',
+          body: {
+            batchIndex: state.frontierBatchIndex,
+            excludeTitles: nextBatch ? state.frontierSeenTitles.slice(-16) : [],
+          },
+        }),
+    );
+
     state.frontierBatchIndex = res.nextBatchIndex ?? (state.frontierBatchIndex + 1);
     state.frontierHotTopics = res.topics || [];
     for (const t of state.frontierHotTopics) {
@@ -680,6 +755,10 @@ async function loadFrontierHotTopics({ nextBatch = false } = {}) {
       }
     }
     renderFrontierHotTopics(state.frontierHotTopics);
+    if (openModalAfter) {
+      $('frontierBackdrop').hidden = false;
+      $('frontierModal').hidden = false;
+    }
   } catch (err) {
     pane.innerHTML = `
       <div class="explore-error-box">
@@ -688,6 +767,10 @@ async function loadFrontierHotTopics({ nextBatch = false } = {}) {
       </div>
     `;
     $('frontierHotRetry')?.addEventListener('click', () => loadFrontierHotTopics({ nextBatch: false }));
+    if (openModalAfter) {
+      $('frontierBackdrop').hidden = false;
+      $('frontierModal').hidden = false;
+    }
   } finally {
     if (refreshBtn) refreshBtn.disabled = false;
   }
@@ -1042,7 +1125,7 @@ function playBlackHole(cx, cy) {
   );
 }
 
-function openGalaxy({ skipBlackHole = false } = {}) {
+async function openGalaxy({ skipBlackHole = false } = {}) {
   if (switching || bhActive || galaxy.classList.contains('on')) return;
   setAbout(false);
   galaxyOpener = document.activeElement;
@@ -1055,13 +1138,32 @@ function openGalaxy({ skipBlackHole = false } = {}) {
   galaxy.style.setProperty('--gr', `${radius + 6}px`);
 
   if (!skipBlackHole && !reduceMotion.matches) {
-    playBlackHole(cx, cy);
+    const activeMap = getActiveSubMap(state.starMap);
+    const isExplore = activeMap?.mode === 'exploration' || Boolean(activeMap?.fogEnabled);
+    bhActive = true;
+    try {
+      await cosmicTransition.run(
+        {
+          mode: isExplore ? 'frontier' : 'warp',
+          kicker: isExplore ? 'FRONTIER SECTOR · 迷雾星域启航' : 'MIND GALAXY · 星际轨道启航',
+          title: activeMap?.name ? `正在进入「${activeMap.name}」` : '正在展开你的三维知识星图',
+          sub: '正在校准三维星系坐标与知识星链拓扑...',
+          minDurationMs: 760,
+        },
+        async () => {
+          beginGalaxyReveal();
+          await new Promise((r) => setTimeout(r, 120));
+        },
+      );
+    } finally {
+      bhActive = false;
+    }
   } else {
     beginGalaxyReveal();
   }
 }
 
-function closeGalaxy() {
+async function closeGalaxy() {
   if (bhActive && !galaxy.classList.contains('on')) {
     cleanupBlackHole();
     galaxyOpener?.focus({ preventScroll: true });
@@ -1074,17 +1176,28 @@ function closeGalaxy() {
   closeWarpModal();
   closeFrontierModal();
   closeSubMapModal();
-  if (galaxyScene) galaxyScene.stop();
-  cleanupBlackHole();
-  galaxy.classList.add('closing');
-  setTimeout(() => {
-    galaxy.classList.remove('on', 'closing');
-    setPageInert(false);
-    const returnFocus = galaxyOpener?.isConnected && galaxyOpener !== document.body ? galaxyOpener : planet;
-    returnFocus.focus({ preventScroll: true });
-    galaxy.setAttribute('aria-hidden', 'true');
-    galaxyClosing = false;
-  }, 470);
+
+  await cosmicTransition.run(
+    {
+      mode: 'portal',
+      kicker: 'QUOTATION · 返航主星视角',
+      title: '返回封面星球',
+      sub: '正在切回主星球观测轨道...',
+      forceDark: false,
+      minDurationMs: 460,
+    },
+    async () => {
+      if (galaxyScene) galaxyScene.stop();
+      cleanupBlackHole();
+      galaxy.classList.remove('on', 'closing');
+      setPageInert(false);
+      galaxy.setAttribute('aria-hidden', 'true');
+    },
+  );
+
+  const returnFocus = galaxyOpener?.isConnected && galaxyOpener !== document.body ? galaxyOpener : planet;
+  returnFocus.focus({ preventScroll: true });
+  galaxyClosing = false;
 }
 
 // ---------- 星球探索 · 跃迁面板与站内一体化阅读器 ----------
@@ -1117,28 +1230,33 @@ function closeReaderModal() {
 }
 
 async function openWarpModal(planetMeta) {
-  $('warpBackdrop').hidden = false;
-  $('warpModal').hidden = false;
   const activeMap = getActiveSubMap(state.starMap);
   const isExplore = activeMap?.mode === 'exploration' || Boolean(activeMap?.fogEnabled);
+  const pointName = cardName.textContent || planetMeta.id;
   $('warpModalTitle').textContent = isExplore
     ? `在「${activeMap.name}」跃迁 · 驱散迷雾`
     : `从「${planetMeta.domain}」跃迁探索`;
-  $('warpModalSub').textContent = `起点知识点：${cardName.textContent || planetMeta.id}`;
-  $('warpModalBody').innerHTML = `
-    <div class="explore-loading-box">
-      <div class="cosmic-orb-loader" aria-hidden="true"><span></span><span></span></div>
-      <p class="explore-loading">跃迁 Agent 正在结合该知识点与出处进行联想，并调用知乎搜索工具优选高互动知识帖子...</p>
-    </div>
-  `;
+  $('warpModalSub').textContent = `起点知识点：${pointName}`;
 
   try {
-    const session = await api('/api/exploration/warp/propose', {
-      method: 'POST',
-      body: { planetId: planetMeta.id },
-    });
+    const session = await cosmicTransition.run(
+      {
+        mode: 'warp',
+        kicker: isExplore ? 'FRONTIER WARP · 探索航道联想' : 'WARP SCAN · 知识跃迁航道扫描',
+        title: `正在围绕「${pointName.slice(0, 18)}」联想跃迁目标`,
+        sub: '跃迁 Agent 正在结合该知识点与出处调用知乎搜索工具，优选 3 篇高互动知识帖子...',
+        minDurationMs: 760,
+      },
+      async () =>
+        api('/api/exploration/warp/propose', {
+          method: 'POST',
+          body: { planetId: planetMeta.id },
+        }),
+    );
     state.currentWarp = session;
     renderWarpTargets(session);
+    $('warpBackdrop').hidden = false;
+    $('warpModal').hidden = false;
   } catch (err) {
     $('warpModalBody').innerHTML = `
       <div class="explore-error-box">
@@ -1147,6 +1265,8 @@ async function openWarpModal(planetMeta) {
       </div>
     `;
     $('warpRetryBtn')?.addEventListener('click', () => openWarpModal(planetMeta));
+    $('warpBackdrop').hidden = false;
+    $('warpModal').hidden = false;
   }
 }
 

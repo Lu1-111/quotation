@@ -1937,5 +1937,6 @@ export function createGalaxy({
     setKnowledgeMap,
     selectNodeById,
     getNodes: () => nodes.slice(),
+    getProjectedNodes: () => projected.map((item) => ({ id: item.n.id, x: item.x, y: item.y, z: item.z, scale: item.scale })),
   };
 }

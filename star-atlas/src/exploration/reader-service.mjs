@@ -57,17 +57,24 @@ export function sanitizeZhihuHtml(rawHtml) {
   return html.trim();
 }
 
-function parseIdsFromUrl(url, fallbackType, fallbackId) {
+function parseIdsFromUrl(url, fallbackType, fallbackId, fallbackKey = '') {
   let contentType = String(fallbackType || '').toLowerCase();
-  let contentId = String(fallbackId || '');
+  let contentId = String(fallbackId || '').trim();
+  if ((!contentType || !contentId) && typeof fallbackKey === 'string' && fallbackKey.includes(':')) {
+    const parts = fallbackKey.split(':');
+    const maybeId = parts[parts.length - 1];
+    const maybeType = parts[parts.length - 2];
+    if (!contentType && maybeType) contentType = maybeType.toLowerCase();
+    if (!contentId && /^\d+$/.test(maybeId)) contentId = maybeId;
+  }
   if (typeof url === 'string') {
-    const ans = url.match(/\/answer\/(\d+)/);
+    const ans = url.match(/\/answers?\/(\d+)/);
     if (ans) return { contentType: 'answer', contentId: ans[1] };
-    const art = url.match(/zhuanlan\.zhihu\.com\/p\/(\d+)/);
+    const art = url.match(/(?:zhuanlan\.zhihu\.com\/p\/|\/articles?\/)(\d+)/);
     if (art) return { contentType: 'article', contentId: art[1] };
-    const pin = url.match(/\/pin\/(\d+)/);
+    const pin = url.match(/\/pins?\/(\d+)/);
     if (pin) return { contentType: 'pin', contentId: pin[1] };
-    const q = url.match(/\/question\/(\d+)/);
+    const q = url.match(/\/questions?\/(\d+)/);
     if (q && (!contentType || contentType === 'question')) return { contentType: 'question', contentId: q[1] };
   }
   return { contentType: contentType || 'answer', contentId };
@@ -75,7 +82,7 @@ function parseIdsFromUrl(url, fallbackType, fallbackId) {
 
 export function createInAppReaderService({ collector }) {
   async function loadPost(target) {
-    const { contentType, contentId } = parseIdsFromUrl(target.url, target.contentType, target.contentId);
+    const { contentType, contentId } = parseIdsFromUrl(target.url, target.contentType, target.contentId, target.key);
     const canonicalUrl = contentUrl(target.url, contentType, contentId);
 
     // 复用采集模块的一体化知乎账号登录会话

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { createStarAtlasApp } from '../src/app.mjs';
 import { collectSelectedData } from '../src/collector/zhihu-sources.mjs';
-import { createDetailCache } from '../src/collector/history-data.mjs';
+import { contentUrl, createDetailCache } from '../src/collector/history-data.mjs';
 import { createPlanetsDatabase, PLANETS_DB_FORMAT_DECLARATION } from '../src/db/planets-db.mjs';
 import { createStarMapStore } from '../src/db/star-map-store.mjs';
 import { createUserDatabase, USER_DB_FORMAT_DECLARATION } from '../src/db/user-db.mjs';
@@ -658,6 +658,30 @@ test('星球探索 · 开拓子模块与多子星图切换：热点话题+换一
         (l) => (l.from === seedPlanet.id || l.to === seedPlanet.id) && litInExplore.some((p) => p.id !== seedPlanet.id && (p.id === l.from || p.id === l.to)),
       );
       assert.ok(hasLinkFromSeed, '迷雾星图中由跃迁点亮的新星球应与起点星球自动建立星链连线');
+
+      // 6. 校验知乎官方搜索返回的 api.zhihu.com 接口地址自动转换为可浏览网页地址
+      assert.equal(
+        contentUrl('https://api.zhihu.com/answers/2103599134787762045', 'answer', '2103599134787762045'),
+        'https://www.zhihu.com/answer/2103599134787762045',
+      );
+      assert.equal(
+        contentUrl('https://api.zhihu.com/articles/706137248', 'article', '706137248'),
+        'https://zhuanlan.zhihu.com/p/706137248',
+      );
+      const readerApiRes = await fetch(`${base}/api/exploration/reader/load`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          target: {
+            key: 'article:706137248',
+            title: '【 量子纠错 】手写笔记总结',
+            url: 'https://api.zhihu.com/articles/706137248',
+            contentType: 'article',
+          },
+        }),
+      }).then((r) => r.json());
+      assert.equal(readerApiRes.article.url, 'https://zhuanlan.zhihu.com/p/706137248');
+      assert.equal(readerApiRes.article.contentId, '706137248');
     } finally {
       await app.close();
     }

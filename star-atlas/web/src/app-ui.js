@@ -2,9 +2,9 @@
 // - 100% 沿用远程 origin/main 原版 galaxy.js（零修改）与原版封面/黑洞坍缩交互
 // - 数据桥接：将星图写入 Agent 生成的 star-map.json 按当前子星图（subMaps）映射为原版 galaxy.js 节点
 // - 支持「星球探索」两大子模块：跃迁（Warp + 站内一体化阅读器）与开拓（Frontier 热点/自选/新领域触发 + 黑暗迷雾驱散 + 缩略图子星图切换器）
-import { createGalaxy } from './galaxy.js';
+import { createGalaxy } from './galaxy.js?v=2';
 import { createLiquidPlanet } from './planet-liquid.js';
-import { createFogOverlay } from './fog-overlay.js';
+import { createFogOverlay } from './fog-overlay.js?v=5';
 import { cosmicTransition } from './cosmic-transition.js';
 
 const $ = (id) => document.getElementById(id);
@@ -56,7 +56,7 @@ const state = {
 };
 
 let galaxyScene = null;
-const fogOverlay = createFogOverlay(fogCanvas, galaxyCanvas);
+const fogOverlay = createFogOverlay(fogCanvas, () => (galaxyScene ? galaxyScene.getProjectedNodes() : []));
 let switching = false;
 let bhActive = false;
 let bhAnimations = [];
@@ -182,6 +182,43 @@ const CONTENT_TYPE_LABELS = {
   zvideo: '知乎视频',
 };
 
+function normalizeZhihuWebUrl(rawUrl, contentType = '', key = '') {
+  const keyParts = typeof key === 'string' && key.includes(':') ? key.split(':') : [];
+  const type = String(contentType || keyParts[keyParts.length - 2] || '').toLowerCase();
+  const idFromKey = keyParts[keyParts.length - 1] || '';
+  if (typeof rawUrl === 'string' && rawUrl.trim()) {
+    try {
+      const u = new URL(rawUrl.trim());
+      const host = u.hostname.toLowerCase();
+      if (host === 'api.zhihu.com' || u.pathname.includes('/api/')) {
+        const ans = u.pathname.match(/\/answers?\/(\d+)/);
+        if (ans) return `https://www.zhihu.com/answer/${ans[1]}`;
+        const art = u.pathname.match(/\/articles?\/(\d+)/);
+        if (art) return `https://zhuanlan.zhihu.com/p/${art[1]}`;
+        const pin = u.pathname.match(/\/pins?\/(\d+)/);
+        if (pin) return `https://www.zhihu.com/pin/${pin[1]}`;
+        const vid = u.pathname.match(/\/zvideos?\/(\d+)/);
+        if (vid) return `https://www.zhihu.com/zvideo/${vid[1]}`;
+        const q = u.pathname.match(/\/questions?\/(\d+)/);
+        if (q) return `https://www.zhihu.com/question/${q[1]}`;
+      }
+      if (u.protocol === 'https:' || u.protocol === 'http:') {
+        u.protocol = 'https:';
+        return u.href;
+      }
+    } catch {
+      // fallback below
+    }
+  }
+  if (/^\d+$/.test(idFromKey)) {
+    if (type === 'article') return `https://zhuanlan.zhihu.com/p/${idFromKey}`;
+    if (['answer', 'question', 'pin', 'zvideo'].includes(type)) {
+      return `https://www.zhihu.com/${type}/${idFromKey}`;
+    }
+  }
+  return null;
+}
+
 function renderPlanetProvenance(meta) {
   if (!meta || typeof meta !== 'object') return null;
   cardCluster.textContent = meta.branchName ? `${meta.domain} · ${meta.branchName}` : meta.domain || '';
@@ -192,7 +229,7 @@ function renderPlanetProvenance(meta) {
 
   const heading = document.createElement('p');
   heading.className = 'ks-title';
-  heading.textContent = '出处与溯源';
+  heading.textContent = '出处与溯源（点击标题站内阅读）';
   wrap.appendChild(heading);
 
   const items = Array.isArray(meta.items) ? meta.items : [];
@@ -207,26 +244,43 @@ function renderPlanetProvenance(meta) {
     for (const src of items) {
       const li = document.createElement('li');
       li.className = 'ks-item';
+      const webUrl = normalizeZhihuWebUrl(src.url, src.contentType, src.key);
+      const normalizedSrc = { ...src, url: webUrl };
 
-      const titleEl = src.url ? document.createElement('a') : document.createElement('span');
-      titleEl.className = 'ks-link';
-      titleEl.textContent = src.title || src.key || '知乎原帖';
-      if (src.url) {
-        titleEl.href = src.url;
-        titleEl.target = '_blank';
-        titleEl.rel = 'noopener noreferrer';
-      }
-      li.appendChild(titleEl);
+      // 点击出处标题：优先在站内一体化知乎阅读器中直接打开全文
+      const titleBtn = document.createElement('button');
+      titleBtn.type = 'button';
+      titleBtn.className = 'ks-link ks-read-trigger';
+      titleBtn.textContent = src.title || src.key || '知乎原帖';
+      titleBtn.title = '在站内阅读器中打开全文';
+      titleBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openProvenanceReader(normalizedSrc);
+      });
+      li.appendChild(titleBtn);
+
+      const subRow = document.createElement('div');
+      subRow.className = 'ks-sub-row';
 
       const subParts = [];
       if (src.contentType && CONTENT_TYPE_LABELS[src.contentType]) subParts.push(CONTENT_TYPE_LABELS[src.contentType]);
       if (src.author) subParts.push(`作者：${src.author}`);
-      if (subParts.length) {
-        const sub = document.createElement('span');
-        sub.className = 'ks-sub';
-        sub.textContent = subParts.join(' · ');
-        li.appendChild(sub);
+      const sub = document.createElement('span');
+      sub.className = 'ks-sub';
+      sub.textContent = subParts.join(' · ') || '站内可阅';
+      subRow.appendChild(sub);
+
+      if (webUrl) {
+        const ext = document.createElement('a');
+        ext.className = 'ks-ext-link';
+        ext.href = webUrl;
+        ext.target = '_blank';
+        ext.rel = 'noopener noreferrer';
+        ext.textContent = '原网页 ↗';
+        ext.addEventListener('click', (e) => e.stopPropagation());
+        subRow.appendChild(ext);
       }
+      li.appendChild(subRow);
       list.appendChild(li);
     }
     wrap.appendChild(list);
@@ -1353,10 +1407,41 @@ function renderReaderArticle(payload) {
 
   const topicsText = (article.topics || []).length ? `话题：${article.topics.join(' · ')}` : '';
   const statusNote = fullContentLoaded ? '已加载站内完整正文' : requiresLogin ? '扫码登录后可自动加载你的知乎账号完整正文' : '已展示帖子节选';
+  const webUrl = normalizeZhihuWebUrl(article.url, article.contentType, article.key);
   $('readerArticleFoot').innerHTML = `
     <span>${escapeHtml([statusNote, topicsText].filter(Boolean).join(' · '))}</span>
-    ${article.url ? `<a href="${escapeHtml(article.url)}" target="_blank" rel="noopener noreferrer">原帖地址 ↗</a>` : ''}
+    ${webUrl ? `<a href="${escapeHtml(webUrl)}" target="_blank" rel="noopener noreferrer">原帖地址 ↗</a>` : ''}
   `;
+}
+
+async function openProvenanceReader(src) {
+  try {
+    const res = await cosmicTransition.run(
+      {
+        mode: 'warp',
+        kicker: 'PROVENANCE READER · 正在加载出处全文',
+        title: `打开「${(src.title || '知乎原帖').slice(0, 22)}」`,
+        sub: '正在以你的知乎账号装载站内阅读全文...',
+        minDurationMs: 520,
+      },
+      async () =>
+        api('/api/exploration/reader/load', {
+          method: 'POST',
+          body: { target: src },
+        }),
+    );
+
+    const backBtn = $('readerBackToWarp');
+    const pipeChip = $('readerPipelineChip');
+    if (backBtn) backBtn.hidden = true;
+    if (pipeChip) pipeChip.hidden = true;
+
+    $('readerBackdrop').hidden = false;
+    $('readerModal').hidden = false;
+    renderReaderArticle(res);
+  } catch (err) {
+    toast(`站内打开出处失败：${err.message}`);
+  }
 }
 
 async function selectWarpTarget(warpId, target, triggerBtn) {
@@ -1380,14 +1465,18 @@ async function selectWarpTarget(warpId, target, triggerBtn) {
         }),
     );
 
+    const backBtn = $('readerBackToWarp');
+    const pipeChip = $('readerPipelineChip');
+    if (backBtn) backBtn.hidden = false;
+    if (pipeChip) {
+      pipeChip.hidden = false;
+      pipeChip.disabled = true;
+      pipeChip.className = 'reader-pipeline-chip';
+      pipeChip.textContent = '✦ 已写入用户库，正在生成新星球...';
+    }
+
     $('readerBackdrop').hidden = false;
     $('readerModal').hidden = false;
-
-    const pipeChip = $('readerPipelineChip');
-    pipeChip.disabled = true;
-    pipeChip.className = 'reader-pipeline-chip';
-    pipeChip.textContent = '✦ 已写入用户库，正在生成新星球...';
-
     renderReaderArticle(res);
   } catch (err) {
     toast(`跃迁失败：${err.message}`);

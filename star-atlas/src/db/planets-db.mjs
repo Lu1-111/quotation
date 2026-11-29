@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import { watch } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { contentUrl } from '../collector/history-data.mjs';
 
 export const PLANETS_DB_SCHEMA_VERSION = 1;
 
@@ -71,9 +72,13 @@ function normalizeSources(rawSources) {
     if (!item || typeof item !== 'object') continue;
     const key = cleanString(String(item.key || ''), 80);
     const title = cleanString(String(item.title || ''), 140);
-    const url = typeof item.url === 'string' && /^https?:\/\//i.test(item.url.trim()) ? item.url.trim().slice(0, 400) : null;
     const author = cleanString(String(item.author || ''), 48);
     const contentType = cleanString(String(item.contentType || ''), 24);
+    const keyParts = key.includes(':') ? key.split(':') : [];
+    const fallbackType = contentType || keyParts[keyParts.length - 2] || '';
+    const fallbackId = keyParts[keyParts.length - 1] || '';
+    const rawUrl = typeof item.url === 'string' && /^https?:\/\//i.test(item.url.trim()) ? item.url.trim().slice(0, 400) : null;
+    const url = contentUrl(rawUrl, fallbackType, fallbackId) || rawUrl;
     const dedup = key || url || title;
     if (!dedup || seen.has(dedup)) continue;
     seen.add(dedup);

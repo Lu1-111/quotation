@@ -3,6 +3,7 @@
 // - 新增 subMaps（将联系密切的相近领域划分到同一张子星图，以及“开拓”生成的独立迷雾探索子星图）与 activeSubMapId。
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { contentUrl } from '../collector/history-data.mjs';
 
 export const STAR_MAP_SCHEMA_VERSION = 2;
 
@@ -118,6 +119,16 @@ export function normalizeSubMaps(data) {
   for (const p of planets) {
     if (!p.subMapId || !subMapById.has(p.subMapId)) {
       p.subMapId = galaxyById.get(p.galaxyId)?.subMapId || subMaps[0]?.id || null;
+    }
+    if (Array.isArray(p.sources)) {
+      p.sources = p.sources.map((src) => {
+        if (!src || typeof src !== 'object') return src;
+        const keyParts = typeof src.key === 'string' && src.key.includes(':') ? src.key.split(':') : [];
+        const fallbackType = src.contentType || keyParts[keyParts.length - 2] || '';
+        const fallbackId = keyParts[keyParts.length - 1] || '';
+        const normalizedUrl = contentUrl(src.url, fallbackType, fallbackId) || src.url || null;
+        return normalizedUrl === src.url ? src : { ...src, url: normalizedUrl };
+      });
     }
   }
 

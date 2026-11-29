@@ -23,21 +23,49 @@ export function parseHistoryJson(text) {
 }
 
 export function contentUrl(value, type, id) {
-  try {
-    const url = new URL(value);
-    if (url.protocol === 'https:' && (url.hostname === 'zhihu.com' || url.hostname.endsWith('.zhihu.com'))) {
-      url.username = '';
-      url.password = '';
-      url.search = '';
-      url.hash = '';
-      return url.href;
+  let cleanType = String(type || '').toLowerCase();
+  let cleanId = id == null ? '' : String(id).trim();
+
+  if (typeof value === 'string' && value.trim()) {
+    try {
+      const url = new URL(value.trim());
+      const host = url.hostname.toLowerCase();
+      if ((url.protocol === 'https:' || url.protocol === 'http:') && (host === 'zhihu.com' || host.endsWith('.zhihu.com'))) {
+        // 将知乎 API 地址（如 api.zhihu.com/answers/:id、api.zhihu.com/articles/:id、/api/v4/...）规范转换为可浏览网页地址
+        const apiAns = url.pathname.match(/\/answers?\/(\d+)/);
+        const apiArt = url.pathname.match(/\/articles?\/(\d+)/);
+        const apiQ = url.pathname.match(/\/questions?\/(\d+)/);
+        const apiPin = url.pathname.match(/\/pins?\/(\d+)/);
+        const apiVid = url.pathname.match(/\/zvideos?\/(\d+)/);
+
+        if (host === 'api.zhihu.com' || url.pathname.includes('/api/')) {
+          if (apiAns) return `https://www.zhihu.com/answer/${apiAns[1]}`;
+          if (apiArt) return `https://zhuanlan.zhihu.com/p/${apiArt[1]}`;
+          if (apiPin) return `https://www.zhihu.com/pin/${apiPin[1]}`;
+          if (apiVid) return `https://www.zhihu.com/zvideo/${apiVid[1]}`;
+          if (apiQ) return `https://www.zhihu.com/question/${apiQ[1]}`;
+        } else {
+          url.protocol = 'https:';
+          url.username = '';
+          url.password = '';
+          url.search = '';
+          url.hash = '';
+          return url.href;
+        }
+      }
+    } catch {
+      // 忽略原生 App 协议地址
     }
-  } catch {
-    // 忽略原生 App 协议地址
   }
+
+  if (!cleanId && typeof value === 'string') {
+    const m = value.match(/(\d{5,})/);
+    if (m) cleanId = m[1];
+  }
+  if (!cleanId) return null;
   const paths = { answer: '/answer/', question: '/question/', pin: '/pin/', zvideo: '/zvideo/' };
-  if (paths[type]) return `https://www.zhihu.com${paths[type]}${encodeURIComponent(id)}`;
-  if (type === 'article') return `https://zhuanlan.zhihu.com/p/${encodeURIComponent(id)}`;
+  if (paths[cleanType]) return `https://www.zhihu.com${paths[cleanType]}${encodeURIComponent(cleanId)}`;
+  if (cleanType === 'article') return `https://zhuanlan.zhihu.com/p/${encodeURIComponent(cleanId)}`;
   return null;
 }
 

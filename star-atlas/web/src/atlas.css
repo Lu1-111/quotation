@@ -713,9 +713,40 @@ body.galaxy-open .atlas-form textarea {
 .ks-link:hover {
   text-decoration: underline;
 }
+.ks-read-trigger {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.55;
+  cursor: pointer;
+}
+.ks-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 3px;
+}
 .ks-sub {
   font-size: 10.5px;
   color: rgba(232, 236, 244, 0.55);
+}
+.ks-ext-link {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: rgba(140, 202, 255, 0.85);
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.ks-ext-link:hover {
+  color: #ffe6b8;
+  text-decoration: underline;
 }
 .ks-explore-bar {
   margin-top: 14px;

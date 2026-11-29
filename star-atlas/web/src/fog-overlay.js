@@ -1,39 +1,57 @@
-// 「开拓」探索模式整体不规则迷雾覆盖层（完全不修改原版 galaxy.js）：
-// - 将当前探索子星图中的全部已点亮星球与连线视为一个整体（计算 2D 凸包 + 胶囊外扩），
-//   生成一个平滑、不规则的有机探索疆域形状，内部完全驱散并赋予温和探索微光，
-//   外部覆盖带有流动云纹层次的深空暗色迷雾。
-// - 采用低通阻尼插值平滑追踪星座轮廓，彻底消除闪屏与跳动，随星球增多疆域自然向外延展。
+// 「开拓」探索模式 · 深邃流动宇宙暗雾覆盖层（方案 A · 精准 3D 投影绑定）：
+// - 严格契合原版 #07080f 深空与 #ffd27a 星光克制美学，彻底摒弃刺眼噪纹与硬边缘；
+// - 采用低频柔和无脊 fBm 云团（非大理石/闪电脊纹）构建两层超深邃暗靛/墨黑星云，
+//   叠加缓慢顺流微尘，营造静谧、厚重、深不见底的宇宙流动暗雾；
+// - 采用 3 阶大跨度羽化（约 180–220px 渐隐过渡带）叠加云密度自然溶解，
+//   将已点亮的全部星球与连线整体平滑托出，探索区内部清澈通透、外围深邃流动、边界无任何突兀感。
 
-export function createFogOverlay(fogCanvas, sourceCanvas) {
-  if (!fogCanvas || !sourceCanvas) {
+export function createFogOverlay(fogCanvas, getProjectedNodes) {
+  if (!fogCanvas || typeof getProjectedNodes !== 'function') {
     return { setEnabled() {}, setLitCount() {}, stop() {} };
   }
 
   const ctx = fogCanvas.getContext('2d');
 
-  // 1. 低分辨率星图采样画布（自动过滤 1px 孤立背景星尘，完整捕获所有星球与星链连线）
-  const sampleW = 128;
-  const sampleH = 72;
-  const sampler = document.createElement('canvas');
-  sampler.width = sampleW;
-  sampler.height = sampleH;
-  const sctx = sampler.getContext('2d', { willReadFrequently: true });
+  // 1. 预生成两张低频、极其绵柔的周期性无缝暗云纹理（绝不使用产生虫纹/大理石纹的 ridge 噪声）
+  const texSize = 256;
+  const softMistTex = createVelvetCloudTexture(texSize, {
+    seed: 21847,
+    basePeriod: 3,
+    mode: 'velvet_indigo',
+  });
+  const deepAbyssTex = createVelvetCloudTexture(texSize, {
+    seed: 73419,
+    basePeriod: 2,
+    mode: 'abyss_shadow',
+  });
 
-  // 2. 预渲染深空云雾纹理（双层错位缓移，让未探索区域呈现有层次的暗色星云迷雾而非死黑）
-  const mistSize = 512;
-  const mistCanvas = document.createElement('canvas');
-  mistCanvas.width = mistSize;
-  mistCanvas.height = mistSize;
-  const mctx = mistCanvas.getContext('2d');
-  buildCosmicMistTexture(mctx, mistSize);
-
-  // 3. 离屏迷雾合成层（略降分辨率以实现丝滑 60fps 羽化边缘）
+  // 2. 离屏迷雾层与超柔羽化遮罩层（0.5x 分辨率双线性上采样，让暗雾与边缘过渡如丝绒般无任何阶梯）
   const fogLayer = document.createElement('canvas');
   const fctx = fogLayer.getContext('2d');
   const maskLayer = document.createElement('canvas');
   const kctx = maskLayer.getContext('2d');
 
-  const RAYS = 48;
+  // 3. 极稀疏缓移深空暗雾微尘（低存在感，帮助肉眼柔和感知暗雾流动方向与空间深度）
+  const motes = Array.from({ length: 34 }, (_, i) => {
+    const s = Math.sin(i * 127.1 + 311.7) * 43758.5453;
+    const f1 = s - Math.floor(s);
+    const s2 = Math.sin(i * 269.5 + 183.3) * 43758.5453;
+    const f2 = s2 - Math.floor(s2);
+    const s3 = Math.sin(i * 419.2 + 71.9) * 43758.5453;
+    const f3 = s3 - Math.floor(s3);
+    return {
+      x: f1,
+      y: f2,
+      vx: 0.008 + f3 * 0.011,
+      vy: 0.003 + (1 - f3) * 0.006,
+      r: 0.8 + f3 * 1.4,
+      alpha: 0.06 + f1 * 0.09,
+      warm: i % 5 === 0,
+      phase: f2 * Math.PI * 2,
+    };
+  });
+
+  const RAYS = 56;
   let enabled = false;
   let litCount = 1;
   let rafId = 0;
@@ -42,57 +60,95 @@ export function createFogOverlay(fogCanvas, sourceCanvas) {
   let layerW = 1;
   let layerH = 1;
   let dpr = 1;
-  let lastSampleAt = 0;
-  let hasSmoothState = false;
 
+  let hasSmoothState = false;
   let smoothCx = 0;
   let smoothCy = 0;
+  let smoothVisibility = 0;
   const smoothRadii = new Float32Array(RAYS);
-  let targetCx = 0;
-  let targetCy = 0;
   const targetRadii = new Float32Array(RAYS);
 
-  // 为每张迷雾画布生成固定有机的多频边界波相位（柔和呼吸，不闪烁）
   const wavePhase1 = 0.72;
   const wavePhase2 = 2.18;
   const wavePhase3 = 4.05;
 
-  function buildCosmicMistTexture(g, size) {
-    g.clearRect(0, 0, size, size);
-    let seed = 133791;
-    const rand = () => {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      return seed / 0xffffffff;
+  // ---------- 纯粹绵柔的低频无脊周期性 fBm 丝绒星云纹理（绝无硬线条、绝无大理石虫纹） ----------
+  function createVelvetCloudTexture(size, { seed, basePeriod, mode }) {
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const g = canvas.getContext('2d');
+    const img = g.createImageData(size, size);
+    const buf = img.data;
+
+    const hash2 = (ix, iy, p, s) => {
+      const x = ((ix % p) + p) % p;
+      const y = ((iy % p) + p) % p;
+      let h = (x * 374761393 + y * 668265263 + s * 1442695041) | 0;
+      h = Math.imul(h ^ (h >>> 13), 1274126177);
+      h ^= h >>> 16;
+      return (h >>> 0) / 4294967295;
     };
 
-    // 多层柔和深空暗云与微蓝灰星尘云絮（平铺边界包裹以保证无缝循环）
-    for (let i = 0; i < 96; i += 1) {
-      const x = rand() * size;
-      const y = rand() * size;
-      const r = 54 + rand() * 126;
-      const isMistBank = i % 2 === 0;
-      const color = isMistBank
-        ? `rgba(48, 62, 96, ${(0.11 + rand() * 0.13).toFixed(3)})`
-        : i % 5 === 0
-          ? `rgba(74, 88, 126, ${(0.08 + rand() * 0.08).toFixed(3)})`
-          : `rgba(3, 5, 11, ${(0.34 + rand() * 0.28).toFixed(3)})`;
+    // 五次 Hermite 平滑曲线（C2 连续，杜绝任何块状感）
+    const smoother = (t) => t * t * t * (t * (t * 6 - 15) + 10);
 
-      for (const ox of [-size, 0, size]) {
-        for (const oy of [-size, 0, size]) {
-          const px = x + ox;
-          const py = y + oy;
-          if (px + r < 0 || px - r > size || py + r < 0 || py - r > size) continue;
-          const grad = g.createRadialGradient(px, py, r * 0.06, px, py, r);
-          grad.addColorStop(0, color);
-          grad.addColorStop(0.58, color.replace(/[\d.]+\)$/, '0.04)'));
-          grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-          g.fillStyle = grad;
-          g.beginPath();
-          g.arc(px, py, r, 0, Math.PI * 2);
-          g.fill();
+    const valueNoise = (u, v, period, s) => {
+      const fx = u * period;
+      const fy = v * period;
+      const ix = Math.floor(fx);
+      const iy = Math.floor(fy);
+      const tx = smoother(fx - ix);
+      const ty = smoother(fy - iy);
+
+      const n00 = hash2(ix, iy, period, s);
+      const n10 = hash2(ix + 1, iy, period, s);
+      const n01 = hash2(ix, iy + 1, period, s);
+      const n11 = hash2(ix + 1, iy + 1, period, s);
+
+      const nx0 = n00 + (n10 - n00) * tx;
+      const nx1 = n01 + (n11 - n01) * tx;
+      return nx0 + (nx1 - nx0) * ty;
+    };
+
+    // 仅 3 阶低频叠加 + 轻微温和域偏移：呈现巨大、柔和、丝绒般的星云云团
+    const softFbm = (u, v, p0, s) => {
+      const o1 = valueNoise(u, v, p0, s) * 0.58;
+      const o2 = valueNoise(u, v, p0 * 2, s + 71) * 0.28;
+      const o3 = valueNoise(u, v, p0 * 4, s + 157) * 0.14;
+      return o1 + o2 + o3;
+    };
+
+    for (let y = 0; y < size; y += 1) {
+      const v = y / size;
+      for (let x = 0; x < size; x += 1) {
+        const u = x / size;
+        const wx = (softFbm(u + 0.17, v + 0.31, basePeriod, seed + 13) - 0.5) * 0.16;
+        const wy = (softFbm(u + 0.61, v + 0.23, basePeriod, seed + 37) - 0.5) * 0.16;
+        const n = softFbm(u + wx, v + wy, basePeriod, seed + 89);
+
+        // 柔和 S 形对比曲线，让云团平滑过渡，无尖锐边缘
+        const c = smoother(Math.max(0, Math.min(1, (n - 0.26) / 0.54)));
+        const idx = (y * size + x) * 4;
+
+        if (mode === 'velvet_indigo') {
+          // 极深克制的丝绒暗夜蓝灰云团（最高亮度极低，沉稳高级、绝不发灰发白）
+          buf[idx] = Math.round(8 + c * 15);
+          buf[idx + 1] = Math.round(11 + c * 21);
+          buf[idx + 2] = Math.round(20 + c * 36);
+          buf[idx + 3] = Math.round(c * 145);
+        } else {
+          // 最深邃的墨黑宇宙暗云（在暗夜蓝云团上方漂移，拉出无尽纵深暗谷）
+          buf[idx] = 1;
+          buf[idx + 1] = 2;
+          buf[idx + 2] = 6;
+          buf[idx + 3] = Math.round(c * 218);
         }
       }
     }
+
+    g.putImageData(img, 0, 0);
+    return canvas;
   }
 
   function resize() {
@@ -104,16 +160,15 @@ export function createFogOverlay(fogCanvas, sourceCanvas) {
     fogCanvas.height = Math.floor(height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // 离屏迷雾层使用 0.6x 比例，既保证超顺滑性能又让模糊边界更加绵柔
-    layerW = Math.max(160, Math.floor(width * 0.6));
-    layerH = Math.max(90, Math.floor(height * 0.6));
+    // 0.5x 分辨率离屏层：上采样后自动获得更宽广丝滑的羽化与暗雾质感
+    layerW = Math.max(180, Math.floor(width * 0.5));
+    layerH = Math.max(100, Math.floor(height * 0.5));
     fogLayer.width = layerW;
     fogLayer.height = layerH;
     maskLayer.width = layerW;
     maskLayer.height = layerH;
   }
 
-  // Andrew 单调链 2D 凸包
   function convexHull(points) {
     if (points.length <= 2) return points;
     const pts = points.slice().sort((a, b) => (a.x === b.x ? a.y - b.y : a.x - b.x));
@@ -139,157 +194,110 @@ export function createFogOverlay(fogCanvas, sourceCanvas) {
     return lower.concat(upper);
   }
 
-  // 从原版星图画布采样整个已点亮星座（所有星球 + 较暗星球 + 星链连线），输出统一整体轮廓目标
-  function updateTargetEnvelope() {
-    if (!sourceCanvas.width || !sourceCanvas.height) {
-      setFallbackTarget();
-      return;
+  function computeExactConstellationEnvelope() {
+    const raw = getProjectedNodes() || [];
+    const valid = raw.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+    if (valid.length === 0) {
+      return { visible: false, cx: width * 0.5, cy: height * 0.5 };
     }
 
-    try {
-      sctx.drawImage(sourceCanvas, 0, 0, sampleW, sampleH);
-      const { data } = sctx.getImageData(0, 0, sampleW, sampleH);
-      const lumGrid = new Float32Array(sampleW * sampleH);
-      const chromaGrid = new Float32Array(sampleW * sampleH);
+    const hull = convexHull(valid);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let sx = 0;
+    let sy = 0;
+    let scaleSum = 0;
 
-      for (let i = 0; i < sampleW * sampleH; i += 1) {
-        const p = i * 4;
-        const r = data[p];
-        const g = data[p + 1];
-        const b = data[p + 2];
-        lumGrid[i] = r * 0.299 + g * 0.587 + b * 0.114;
-        chromaGrid[i] = Math.max(r, g, b) - Math.min(r, g, b);
+    for (const p of hull) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+      sx += p.x;
+      sy += p.y;
+    }
+    for (const p of valid) {
+      scaleSum += Number.isFinite(p.scale) && p.scale > 0 ? p.scale : 1;
+    }
+
+    const cx = ((minX + maxX) * 0.5 + sx / hull.length) * 0.5;
+    const cy = ((minY + maxY) * 0.5 + sy / hull.length) * 0.5;
+    const avgScale = Math.max(0.35, Math.min(2.6, scaleSum / valid.length));
+
+    const supportPts = [];
+    if (hull.length === 1) {
+      supportPts.push(hull[0]);
+    } else if (hull.length === 2) {
+      const [a, b] = hull;
+      for (let s = 0; s <= 8; s += 1) {
+        const t = s / 8;
+        supportPts.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
       }
-
-      const detected = [];
-      const scaleX = width / sampleW;
-      const scaleY = height / sampleH;
-
-      for (let y = 2; y < sampleH - 2; y += 1) {
-        for (let x = 2; x < sampleW - 2; x += 1) {
-          const idx = y * sampleW + x;
-          const lum = lumGrid[idx];
-          const chroma = chromaGrid[idx];
-          // 捕获亮星核、暗星外晕、以及星链连线；剔除孤立 1px 背景星尘
-          const strong = lum >= 46;
-          const warmOrLinked = (lum >= 25 || (lum >= 18 && chroma >= 14));
-          if (!strong && !warmOrLinked) continue;
-
-          if (!strong) {
-            // 需有至少 1 个邻域像素同样发光，过滤散落孤立星尘
-            let neighbors = 0;
-            if (lumGrid[idx - 1] >= 20) neighbors += 1;
-            if (lumGrid[idx + 1] >= 20) neighbors += 1;
-            if (lumGrid[idx - sampleW] >= 20) neighbors += 1;
-            if (lumGrid[idx + sampleW] >= 20) neighbors += 1;
-            if (neighbors < 1) continue;
-          }
-          detected.push({ x: (x + 0.5) * scaleX, y: (y + 0.5) * scaleY });
-        }
-      }
-
-      if (detected.length === 0) {
-        setFallbackTarget();
-        return;
-      }
-
-      const hull = convexHull(detected);
-      // 计算外接盒中心与凸包质心的均衡中心，保证 2 颗星 + 1 条连线时中心稳稳落在两者正中
-      let minX = Infinity;
-      let maxX = -Infinity;
-      let minY = Infinity;
-      let maxY = -Infinity;
-      let sx = 0;
-      let sy = 0;
-      for (const p of hull) {
-        if (p.x < minX) minX = p.x;
-        if (p.x > maxX) maxX = p.x;
-        if (p.y < minY) minY = p.y;
-        if (p.y > maxY) maxY = p.y;
-        sx += p.x;
-        sy += p.y;
-      }
-      const cx = ((minX + maxX) * 0.5 + sx / hull.length) * 0.5;
-      const cy = ((minY + maxY) * 0.5 + sy / hull.length) * 0.5;
-      targetCx = cx;
-      targetCy = cy;
-
-      // 在凸包顶点与每条凸包边上均匀采样支撑点（形成包裹整个星座和中间连线的无缝整体包络）
-      const supportPts = [];
+    } else {
       for (let i = 0; i < hull.length; i += 1) {
         const a = hull[i];
         const b = hull[(i + 1) % hull.length];
         supportPts.push(a);
         const segLen = Math.hypot(b.x - a.x, b.y - a.y);
-        const steps = Math.min(8, Math.max(1, Math.floor(segLen / 55)));
+        const steps = Math.min(8, Math.max(1, Math.floor(segLen / 60)));
         for (let s = 1; s < steps; s += 1) {
           const t = s / steps;
           supportPts.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
         }
       }
-
-      // 疆域外扩留白：基础半径随已点亮星球数缓慢扩张，保证整体被舒展地包住
-      const minDim = Math.min(width, height);
-      const pad = minDim * (0.165 + Math.min(7, Math.max(0, litCount - 1)) * 0.014);
-
-      // 计算 48 个方向的 Minkowski 和（凸包 ⊕ 留白圆）精确边界距离
-      for (let k = 0; k < RAYS; k += 1) {
-        const angle = (k / RAYS) * Math.PI * 2;
-        const ux = Math.cos(angle);
-        const uy = Math.sin(angle);
-        let maxT = pad;
-
-        for (let i = 0; i < supportPts.length; i += 1) {
-          const dx = supportPts[i].x - cx;
-          const dy = supportPts[i].y - cy;
-          const proj = dx * ux + dy * uy;
-          const perp2 = dx * dx + dy * dy - proj * proj;
-          if (perp2 < pad * pad) {
-            const tExit = proj + Math.sqrt(Math.max(0, pad * pad - perp2));
-            if (tExit > maxT) maxT = tExit;
-          }
-        }
-        targetRadii[k] = Math.min(Math.max(width, height) * 0.92, maxT);
-      }
-
-      // 环形高斯平滑 48 方向半径，消除局部尖刺，使疆域过渡如星云般舒展自然
-      const tmp = new Float32Array(RAYS);
-      for (let pass = 0; pass < 2; pass += 1) {
-        for (let k = 0; k < RAYS; k += 1) {
-          const prev = targetRadii[(k - 1 + RAYS) % RAYS];
-          const curr = targetRadii[k];
-          const next = targetRadii[(k + 1) % RAYS];
-          tmp[k] = prev * 0.25 + curr * 0.5 + next * 0.25;
-        }
-        targetRadii.set(tmp);
-      }
-    } catch {
-      setFallbackTarget();
     }
-  }
 
-  function setFallbackTarget() {
-    targetCx = width * 0.5;
-    targetCy = height * 0.5;
-    const base = Math.min(width, height) * (0.24 + Math.min(6, Math.max(0, litCount - 1)) * 0.02);
+    const minDim = Math.min(width, height);
+    const basePad = minDim * (0.15 + Math.min(7, Math.max(0, litCount - 1)) * 0.014);
+    const pad = Math.max(minDim * 0.115, Math.min(minDim * 0.44, basePad * Math.pow(avgScale, 0.55)));
+    const maxCap = Math.hypot(width, height) * 1.15;
+
     for (let k = 0; k < RAYS; k += 1) {
-      targetRadii[k] = base;
+      const angle = (k / RAYS) * Math.PI * 2;
+      const ux = Math.cos(angle);
+      const uy = Math.sin(angle);
+      let maxT = pad;
+
+      for (let i = 0; i < supportPts.length; i += 1) {
+        const dx = supportPts[i].x - cx;
+        const dy = supportPts[i].y - cy;
+        const proj = dx * ux + dy * uy;
+        const perp2 = dx * dx + dy * dy - proj * proj;
+        if (perp2 < pad * pad) {
+          const tExit = proj + Math.sqrt(Math.max(0, pad * pad - perp2));
+          if (tExit > maxT) maxT = tExit;
+        }
+      }
+      targetRadii[k] = Math.min(maxCap, maxT);
     }
+
+    const tmp = new Float32Array(RAYS);
+    for (let pass = 0; pass < 3; pass += 1) {
+      for (let k = 0; k < RAYS; k += 1) {
+        const prev = targetRadii[(k - 1 + RAYS) % RAYS];
+        const curr = targetRadii[k];
+        const next = targetRadii[(k + 1) % RAYS];
+        tmp[k] = prev * 0.25 + curr * 0.5 + next * 0.25;
+      }
+      targetRadii.set(tmp);
+    }
+
+    return { visible: true, cx, cy };
   }
 
-  // 根据 48 方向平滑半径 + 多频有机波浪，绘制一条闭合不规则柔和曲线路径
   function traceOrganicTerritoryPath(g, cx, cy, radii, scaleFactor, timeSec, scaleCanvas = 1) {
     const ptsX = new Float32Array(RAYS);
     const ptsY = new Float32Array(RAYS);
 
     for (let k = 0; k < RAYS; k += 1) {
       const theta = (k / RAYS) * Math.PI * 2;
-      // 柔和不规则多频轮廓波（低速漫游，打造探索疆域海岸线感，绝不闪烁）
       const wave =
         1 +
-        0.105 * Math.sin(theta * 3 + wavePhase1 + timeSec * 0.14) +
-        0.062 * Math.cos(theta * 5 - wavePhase2 - timeSec * 0.11) +
-        0.036 * Math.sin(theta * 7 + wavePhase3 + timeSec * 0.08);
+        0.09 * Math.sin(theta * 3 + wavePhase1 + timeSec * 0.14) +
+        0.05 * Math.cos(theta * 5 - wavePhase2 - timeSec * 0.11) +
+        0.028 * Math.sin(theta * 7 + wavePhase3 + timeSec * 0.08);
       const r = radii[k] * scaleFactor * wave * scaleCanvas;
       ptsX[k] = cx * scaleCanvas + Math.cos(theta) * r;
       ptsY[k] = cy * scaleCanvas + Math.sin(theta) * r;
@@ -308,122 +316,192 @@ export function createFogOverlay(fogCanvas, sourceCanvas) {
     g.closePath();
   }
 
+  function drawFlowingTileLayer(g, tex, tileW, tileH, ox, oy, alpha, composite = 'source-over') {
+    g.save();
+    g.globalCompositeOperation = composite;
+    g.globalAlpha = alpha;
+    const startX = (((ox % tileW) + tileW) % tileW) - tileW;
+    const startY = (((oy % tileH) + tileH) % tileH) - tileH;
+    for (let x = startX; x < layerW; x += tileW) {
+      for (let y = startY; y < layerH; y += tileH) {
+        g.drawImage(tex, x, y, tileW, tileH);
+      }
+    }
+    g.restore();
+  }
+
   function frame(now) {
     if (!enabled) return;
 
-    // 每 90ms 采样更新一次目标星座包络，60fps 下做极顺滑低通阻尼插值（零闪动）
-    if (now - lastSampleAt >= 90) {
-      lastSampleAt = now;
-      updateTargetEnvelope();
+    const env = computeExactConstellationEnvelope();
+    const targetVis = env.visible ? 1 : 0;
+
+    if (env.visible) {
       if (!hasSmoothState) {
-        smoothCx = targetCx;
-        smoothCy = targetCy;
+        smoothCx = env.cx;
+        smoothCy = env.cy;
         smoothRadii.set(targetRadii);
+        smoothVisibility = 1;
         hasSmoothState = true;
+      } else {
+        smoothCx += (env.cx - smoothCx) * 0.42;
+        smoothCy += (env.cy - smoothCy) * 0.42;
+        for (let k = 0; k < RAYS; k += 1) {
+          smoothRadii[k] += (targetRadii[k] - smoothRadii[k]) * 0.28;
+        }
       }
     }
-
-    const lerp = 0.09;
-    smoothCx += (targetCx - smoothCx) * lerp;
-    smoothCy += (targetCy - smoothCy) * lerp;
-    let avgRadius = 0;
-    for (let k = 0; k < RAYS; k += 1) {
-      smoothRadii[k] += (targetRadii[k] - smoothRadii[k]) * lerp;
-      avgRadius += smoothRadii[k];
-    }
-    avgRadius /= RAYS;
+    smoothVisibility += (targetVis - smoothVisibility) * 0.14;
 
     const t = now * 0.001;
     const sx = layerW / width;
 
-    // 1. 构建离屏深羽化遮罩（整体不规则区域内部 100% 透明清晰，边界如浓雾自然退散无生硬线条）
+    // 1. 三阶超宽丝绒羽化遮罩（总过渡带长达 ~180–220px，彻底消除突兀分界线！）
     kctx.clearRect(0, 0, layerW, layerH);
-    kctx.save();
-    kctx.filter = 'blur(34px)';
-    kctx.fillStyle = '#000000';
-    traceOrganicTerritoryPath(kctx, smoothCx, smoothCy, smoothRadii, 0.94, t, sx);
-    kctx.fill();
-    kctx.restore();
+    if (smoothVisibility > 0.02) {
+      kctx.save();
+      // 外阶：极柔和宽幅预淡出（让迷雾从很远处就开始自然变薄）
+      kctx.globalAlpha = 0.36 * smoothVisibility;
+      kctx.filter = 'blur(68px)';
+      kctx.fillStyle = '#000000';
+      traceOrganicTerritoryPath(kctx, smoothCx, smoothCy, smoothRadii, 1.2, t, sx);
+      kctx.fill();
 
-    // 2. 在离屏迷雾层铺设带双层漂移云纹的深空暗色迷雾（随点亮星球数增多逐步淡化退去）
-    const fogOpacity = Math.max(0.56, 0.96 - Math.max(0, litCount - 1) * 0.045);
+      // 中阶：主柔化过渡带
+      kctx.globalAlpha = 0.72 * smoothVisibility;
+      kctx.filter = 'blur(44px)';
+      traceOrganicTerritoryPath(kctx, smoothCx, smoothCy, smoothRadii, 1.0, t, sx);
+      kctx.fill();
+
+      // 内核：保证所有星球与连线所在区域 100% 清澈透明
+      kctx.globalAlpha = 1.0 * smoothVisibility;
+      kctx.filter = 'blur(24px)';
+      traceOrganicTerritoryPath(kctx, smoothCx, smoothCy, smoothRadii, 0.8, t, sx);
+      kctx.fill();
+      kctx.restore();
+    }
+
+    // 2. 构建深邃、静谧、缓缓流动的丝绒暗雾层（颜色极深，拒绝发灰大理石纹）
+    const fogOpacity = Math.max(0.76, 0.99 - Math.max(0, litCount - 1) * 0.028);
     fctx.globalCompositeOperation = 'source-over';
     fctx.clearRect(0, 0, layerW, layerH);
-    fctx.fillStyle = `rgba(4, 6, 13, ${fogOpacity.toFixed(3)})`;
+
+    // 2a. 极深墨夜底幕（#010205 -> #03050c，赋予沉静深渊感）
+    const abyssGrad = fctx.createRadialGradient(
+      layerW * 0.5,
+      layerH * 0.5,
+      layerW * 0.06,
+      layerW * 0.5,
+      layerH * 0.5,
+      Math.hypot(layerW, layerH) * 0.58,
+    );
+    abyssGrad.addColorStop(0, `rgba(3, 5, 11, ${(fogOpacity * 0.95).toFixed(3)})`);
+    abyssGrad.addColorStop(0.55, `rgba(2, 3, 8, ${(fogOpacity * 0.985).toFixed(3)})`);
+    abyssGrad.addColorStop(1, `rgba(1, 1, 4, ${Math.min(0.995, fogOpacity + 0.02).toFixed(3)})`);
+    fctx.fillStyle = abyssGrad;
     fctx.fillRect(0, 0, layerW, layerH);
 
-    // 叠加两层极缓漂移的宇宙迷雾云絮，让未探索区域呈现厚重神秘的暗色星云迷雾质感
+    // 2b. 第一层（远景深流）：极大尺度的丝绒深靛暗云缓慢向右下方流动
+    const tile1 = Math.max(460, Math.round(layerW * 0.95));
+    drawFlowingTileLayer(
+      fctx,
+      softMistTex,
+      tile1,
+      tile1,
+      t * 14 + Math.sin(t * 0.2) * 20,
+      t * 7 + Math.cos(t * 0.16) * 14,
+      0.88 * fogOpacity,
+      'screen',
+    );
+
+    // 2c. 第二层（中景对流）：反向缓缓涌动的另一层丝绒暗云，两层交错呈现出呼吸流动的深海/深空云气
+    const tile2 = Math.max(380, Math.round(layerW * 0.72));
+    drawFlowingTileLayer(
+      fctx,
+      softMistTex,
+      tile2,
+      tile2,
+      -t * 19 + Math.cos(t * 0.26) * 22,
+      t * 10 + Math.sin(t * 0.22) * 16,
+      0.62 * fogOpacity,
+      'screen',
+    );
+
+    // 2d. 第三层（前景墨黑深渊暗云）：大块更深黑的暗云缓缓横移，制造“深不见底”的立体纵深感
+    const tile3 = Math.max(420, Math.round(layerW * 0.82));
+    drawFlowingTileLayer(
+      fctx,
+      deepAbyssTex,
+      tile3,
+      tile3,
+      -t * 15 + Math.sin(t * 0.18) * 18,
+      -t * 8 + Math.cos(t * 0.15) * 14,
+      0.92 * fogOpacity,
+      'source-over',
+    );
+
+    // 2e. 极淡深空顺流微尘（只在迷雾区域内可见，轻柔暗示宇宙暗流方向）
     fctx.save();
-    fctx.globalAlpha = Math.min(0.95, fogOpacity * 0.96);
-    const drift1X = ((t * 6) % mistSize) - mistSize;
-    const drift1Y = ((t * 3.5) % mistSize) - mistSize;
-    for (let x = drift1X; x < layerW; x += mistSize) {
-      for (let y = drift1Y; y < layerH; y += mistSize) {
-        fctx.drawImage(mistCanvas, x, y);
-      }
-    }
-    fctx.globalAlpha = Math.min(0.68, fogOpacity * 0.65);
-    const drift2X = -((t * 4.5) % mistSize);
-    const drift2Y = ((t * 2.5) % mistSize) - mistSize;
-    for (let x = drift2X; x < layerW; x += mistSize) {
-      for (let y = drift2Y; y < layerH; y += mistSize) {
-        fctx.drawImage(mistCanvas, x, y);
-      }
+    for (let i = 0; i < motes.length; i += 1) {
+      const m = motes[i];
+      const mx = (((m.x + t * m.vx) % 1) + 1) % 1;
+      const my = (((m.y + t * m.vy + Math.sin(t * 0.35 + m.phase) * 0.015) % 1) + 1) % 1;
+      const pulse = 0.55 + 0.45 * Math.sin(t * 0.8 + m.phase);
+      fctx.fillStyle = m.warm
+        ? `rgba(255, 218, 152, ${(m.alpha * pulse).toFixed(3)})`
+        : `rgba(148, 178, 224, ${(m.alpha * pulse).toFixed(3)})`;
+      fctx.beginPath();
+      fctx.arc(mx * layerW, my * layerH, m.r, 0, Math.PI * 2);
+      fctx.fill();
     }
     fctx.restore();
 
-    // 用深度羽化后的不规则整体形状一次性挖空整个已探索区域（含全部星球与中间连线！）
+    // 2f. 四周深渊暗角进一步压深
+    const edgeVignette = fctx.createRadialGradient(
+      layerW * 0.5,
+      layerH * 0.5,
+      Math.min(layerW, layerH) * 0.25,
+      layerW * 0.5,
+      layerH * 0.5,
+      Math.hypot(layerW, layerH) * 0.56,
+    );
+    edgeVignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    edgeVignette.addColorStop(1, 'rgba(1, 1, 4, 0.72)');
+    fctx.fillStyle = edgeVignette;
+    fctx.fillRect(0, 0, layerW, layerH);
+
+    // 2g. 用三阶超宽羽化有机形状平滑挖空探索到达区域（边缘自然如墨烟散去，绝无突兀边界）
     fctx.globalCompositeOperation = 'destination-out';
     fctx.drawImage(maskLayer, 0, 0);
 
-    // 3. 最终合成到可见 #fogCanvas
+    // 3. 合成到可见 #fogCanvas（保持探索区域内部纯净深空与原版星光，只给极克制的暖星辉衬底）
     ctx.clearRect(0, 0, width, height);
 
-    // 3a. 先在已探索不规则整体内部铺一层舒展的“探索抵达”星域辉光（让整体内部明亮通透、与外围浓雾形成鲜明对比）
-    ctx.save();
-    ctx.filter = 'blur(24px)';
-    traceOrganicTerritoryPath(ctx, smoothCx, smoothCy, smoothRadii, 0.98, t, 1);
-    const innerGlow = ctx.createRadialGradient(
-      smoothCx,
-      smoothCy,
-      avgRadius * 0.05,
-      smoothCx,
-      smoothCy,
-      Math.max(140, avgRadius * 1.18),
-    );
-    innerGlow.addColorStop(0, 'rgba(255, 222, 162, 0.14)');
-    innerGlow.addColorStop(0.52, 'rgba(136, 184, 255, 0.095)');
-    innerGlow.addColorStop(0.88, 'rgba(92, 134, 210, 0.045)');
-    innerGlow.addColorStop(1, 'rgba(20, 28, 48, 0)');
-    ctx.fillStyle = innerGlow;
-    ctx.fill();
-    ctx.restore();
-
-    // 3b. 叠加外围带层次云纹的深空迷雾层（已探索区域内部完全清晰，边界自然过渡如退散星云）
-    ctx.drawImage(fogLayer, 0, 0, width, height);
-
-    // 3c. 沿不规则迷雾边缘点缀柔和散落的微光云团（取代生硬描边，营造雾气被星光推开的体积感）
-    ctx.save();
-    for (let k = 0; k < RAYS; k += 4) {
-      const theta = (k / RAYS) * Math.PI * 2;
-      const wave =
-        1 +
-        0.105 * Math.sin(theta * 3 + wavePhase1 + t * 0.14) +
-        0.062 * Math.cos(theta * 5 - wavePhase2 - t * 0.11) +
-        0.036 * Math.sin(theta * 7 + wavePhase3 + t * 0.08);
-      const r = smoothRadii[k] * 0.98 * wave;
-      const px = smoothCx + Math.cos(theta) * r;
-      const py = smoothCy + Math.sin(theta) * r;
-      const puffR = Math.max(44, avgRadius * 0.24);
-      const puff = ctx.createRadialGradient(px, py, puffR * 0.1, px, py, puffR);
-      puff.addColorStop(0, k % 8 === 0 ? 'rgba(255, 214, 142, 0.06)' : 'rgba(120, 168, 255, 0.055)');
-      puff.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = puff;
-      ctx.beginPath();
-      ctx.arc(px, py, puffR, 0, Math.PI * 2);
+    if (smoothVisibility > 0.02) {
+      let avgR = 0;
+      for (let k = 0; k < RAYS; k += 1) avgR += smoothRadii[k];
+      avgR /= RAYS;
+      ctx.save();
+      ctx.globalAlpha = smoothVisibility;
+      ctx.filter = 'blur(42px)';
+      traceOrganicTerritoryPath(ctx, smoothCx, smoothCy, smoothRadii, 0.92, t, 1);
+      const subtleWarmth = ctx.createRadialGradient(
+        smoothCx,
+        smoothCy,
+        avgR * 0.05,
+        smoothCx,
+        smoothCy,
+        Math.max(150, avgR * 1.08),
+      );
+      subtleWarmth.addColorStop(0, 'rgba(255, 220, 160, 0.055)');
+      subtleWarmth.addColorStop(0.6, 'rgba(110, 152, 224, 0.032)');
+      subtleWarmth.addColorStop(1, 'rgba(7, 8, 15, 0)');
+      ctx.fillStyle = subtleWarmth;
       ctx.fill();
+      ctx.restore();
     }
-    ctx.restore();
+
+    ctx.drawImage(fogLayer, 0, 0, width, height);
 
     rafId = requestAnimationFrame(frame);
   }
@@ -441,11 +519,7 @@ export function createFogOverlay(fogCanvas, sourceCanvas) {
     if (enabled) {
       resize();
       hasSmoothState = false;
-      lastSampleAt = 0;
-      setFallbackTarget();
-      smoothCx = targetCx;
-      smoothCy = targetCy;
-      smoothRadii.set(targetRadii);
+      smoothVisibility = 0;
       window.addEventListener('resize', onResize);
       rafId = requestAnimationFrame(frame);
     } else {

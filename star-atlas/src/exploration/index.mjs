@@ -1,5 +1,6 @@
-// 「星球探索」功能模块总入口（模块化支持多个子模块：跃迁 warp + 开拓 frontier）
+// 「星球探索」功能模块总入口（模块化支持多个子模块：跃迁 warp + 开拓 frontier + 拓星阅读引导 pioneer）
 import { createFrontierAgent } from './frontier-agent.mjs';
+import { createPioneerAgent } from './pioneer-agent.mjs';
 import { createInAppReaderService } from './reader-service.mjs';
 import { createWarpAgent } from './warp-agent.mjs';
 import { createZhihuSearchTool } from './zhihu-search.mjs';
@@ -38,6 +39,17 @@ export function createPlanetExplorationModule({
     userDb,
     getModel,
     onSubMapCreated: onFrontierSubMapCreated,
+  });
+
+  const pioneerAgent = createPioneerAgent({
+    searchTool,
+    readerService,
+    warpAgent,
+    frontierAgent,
+    starMapStore,
+    userDb,
+    getModel,
+    onWarpPipelineTrigger,
   });
 
   async function proposeWarp({ planetId, signal } = {}) {
@@ -120,7 +132,7 @@ export function createPlanetExplorationModule({
   }
 
   return {
-    subModules: ['warp', 'frontier'],
+    subModules: ['warp', 'frontier', 'pioneer'],
     searchTool,
     proposeWarp,
     selectWarp,
@@ -131,5 +143,10 @@ export function createPlanetExplorationModule({
     startFrontierFromSuggestion: (id) => frontierAgent.startFromSuggestion(id),
     dismissFrontierSuggestion: (id) => frontierAgent.dismissSuggestion(id),
     getFrontierSuggestions: () => frontierAgent.getSuggestions(),
+    startPioneer: (opts) => pioneerAgent.startSession(opts),
+    submitPioneerSurvey: (opts) => pioneerAgent.submitSurvey(opts),
+    reloadPioneerArticle: (opts) => pioneerAgent.reloadSessionArticle(opts),
+    completePioneer: (opts) => pioneerAgent.completeSession(opts),
+    getPioneerSession: (id) => pioneerAgent.getSession(id),
   };
 }

@@ -687,3 +687,116 @@ test('星球探索 · 开拓子模块与多子星图切换：热点话题+换一
     }
   });
 });
+
+test('星球探索 · 拓星阅读引导子模块：四阶段闭环（前置背景调查 -> 卫星扩展搜索 -> 文章阅读 -> 开拓点亮星球）', async () => {
+  await withTempDir(async (dir) => {
+    const mockSearchTool = {
+      hasOfficialSecret: () => true,
+      async search(query) {
+        return {
+          provider: 'mock_official',
+          query,
+          items: [
+            {
+              key: 'article:8801',
+              contentId: '8801',
+              contentType: 'article',
+              title: `${query} 原理与直觉图解`,
+              excerpt: `深入浅出讲解 ${query} 的核心工作机制、前置数学直觉与工程边界条件。`,
+              url: 'https://api.zhihu.com/articles/8801',
+              author: '知识科普作者',
+              voteCount: 1980,
+              commentCount: 145,
+              rankingScore: 0.93,
+            },
+            {
+              key: 'answer:8802',
+              contentId: '8802',
+              contentType: 'answer',
+              title: `为什么理解 ${query} 对大模型推理很关键？`,
+              excerpt: `从显存带宽瓶颈和计算访存比切入，解释为何该前置概念是理解后续优化的基石。`,
+              url: 'https://api.zhihu.com/answers/8802',
+              author: '系统研究者',
+              voteCount: 1420,
+              commentCount: 88,
+              rankingScore: 0.89,
+            },
+          ],
+        };
+      },
+    };
+
+    const app = await createStarAtlasApp({
+      dataDir: path.join(dir, 'data'),
+      secretsDir: path.join(dir, '.data'),
+      getModelOverride: async () => ({ model: null, modelName: null }),
+      searchToolOverride: mockSearchTool,
+    });
+
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${app.server.address().port}`;
+
+    try {
+      // 先准备基础星图
+      await fetch(`${base}/api/collection/sync-demo`, { method: 'POST' });
+      const initialMap = await (await fetch(`${base}/api/starmap`)).json();
+      const beforeCount = initialMap.planets.length;
+
+      // 1. 以「开拓新星域（自定义主题）」启动拓星四阶段会话 -> 验证先进入调查阶段且尚未直接点亮星图
+      const startRes = await fetch(`${base}/api/exploration/pioneer/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sourceMode: 'frontier', route: 'custom_topic', customTopic: 'FlashAttention 显存优化' }),
+      }).then((r) => r.json());
+
+      assert.ok(startRes.sessionId);
+      assert.equal(startRes.stage, 'survey');
+      assert.ok(
+        startRes.surveyQuestions.length >= 2 && startRes.surveyQuestions.length <= 3,
+        `背景调查问题应控制在 2~3 个，实际 ${startRes.surveyQuestions.length}`,
+      );
+      assert.ok(startRes.planetPreview?.knowledgePoint, '应返回星球预览知识点');
+      assert.ok(startRes.article?.contentHtml, '应预先加载主文章内容供阶段 3 阅览');
+
+      const midMap = await (await fetch(`${base}/api/starmap`)).json();
+      assert.equal(midMap.planets.length, beforeCount, '在第 4 阶段用户点击「开拓」前，不应提前写入点亮星图');
+
+      // 2. 阶段 1 -> 阶段 2：提交前置知识调查作答 -> 调用知乎搜索生成知识卫星
+      const surveyRes = await fetch(`${base}/api/exploration/pioneer/survey`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: startRes.sessionId,
+          answers: startRes.surveyQuestions.map((q, i) => ({
+            questionId: q.id,
+            level: i === 0 ? 'none' : i === 1 ? 'partial' : 'solid',
+          })),
+        }),
+      }).then((r) => r.json());
+
+      assert.equal(surveyRes.stage, 'satellites');
+      assert.ok(surveyRes.knowledgeAssessment.length > 0, '应输出用户前置知识储备总结');
+      assert.ok(surveyRes.satellites.length >= 1, '应为薄弱前置知识点生成环绕知识卫星');
+      assert.ok(
+        surveyRes.satellites.every((s) => s.name && s.coreExplanation && Array.isArray(s.sources) && s.sources.every((x) => !x.url?.includes('api.zhihu.com'))),
+        '每颗知识卫星应包含清晰讲解与规范化后的知乎来源链接',
+      );
+
+      // 3. 阶段 4：完成阅读后点击「星球开拓」-> 正式创建迷雾子星图并点亮对应星球
+      const completeRes = await fetch(`${base}/api/exploration/pioneer/complete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: startRes.sessionId }),
+      }).then((r) => r.json());
+
+      assert.equal(completeRes.ok, true);
+      assert.equal(completeRes.subMap.mode, 'exploration');
+      assert.ok(completeRes.litPlanet?.id, '阶段 4 开拓后应正式点亮新星球');
+
+      const afterMap = await (await fetch(`${base}/api/starmap`)).json();
+      assert.equal(afterMap.planets.length, beforeCount + 1, '拓星完成后星图应新增并点亮该星球');
+    } finally {
+      await app.close();
+    }
+  });
+});

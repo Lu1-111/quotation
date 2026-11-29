@@ -716,6 +716,58 @@ export async function createStarAtlasApp({
         return sendJson(res, 200, { ok: true, suggestions: exploration.getFrontierSuggestions() });
       }
 
+      // ===== 星球探索 · 拓星阅读引导子模块（pioneer） =====
+      if (req.method === 'POST' && pathname === '/api/exploration/pioneer/start') {
+        const body = await readJsonBody(req);
+        pushLog('星球探索·拓星', '正在读取目标帖子并归纳学习所需的前置知识与背景调查问题...');
+        const session = await exploration.startPioneer({
+          sourceMode: body.sourceMode,
+          warpId: body.warpId,
+          targetKey: body.targetKey,
+          targetOverride: body.target || null,
+          route: body.route,
+          topicId: body.topicId,
+          customTopic: body.customTopic,
+          suggestionId: body.suggestionId,
+        });
+        pushLog(
+          '星球探索·拓星',
+          `已开启「${session.planetPreview.knowledgePoint}」拓星检视，归纳出 ${session.surveyQuestions.length} 个前置知识调查问题`,
+        );
+        return sendJson(res, 200, session);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/exploration/pioneer/survey') {
+        const body = await readJsonBody(req);
+        pushLog('星球探索·拓星', '正在根据前置知识作答情况调用知乎搜索生成知识卫星...');
+        const result = await exploration.submitPioneerSurvey({
+          sessionId: body.sessionId,
+          answers: body.answers,
+        });
+        pushLog('星球探索·拓星', `已为该星球扩展出 ${result.satellites.length} 颗环绕知识卫星`);
+        return sendJson(res, 200, result);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/exploration/pioneer/reload-article') {
+        const body = await readJsonBody(req);
+        const result = await exploration.reloadPioneerArticle({ sessionId: body.sessionId });
+        return sendJson(res, 200, result);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/exploration/pioneer/complete') {
+        const body = await readJsonBody(req);
+        const result = await exploration.completePioneer({ sessionId: body.sessionId });
+        broadcast('frontier.suggested', { suggestions: exploration.getFrontierSuggestions() });
+        if (result.starMap) {
+          broadcast('starmap.updated', { stats: null, newlyPlacedIds: [], starMap: result.starMap });
+        }
+        pushLog(
+          '星球探索·拓星',
+          `拓星完成！已点亮星图中的「${result.litPlanet?.knowledgePoint || '新知识星球'}」`,
+        );
+        return sendJson(res, 200, result);
+      }
+
       if (req.method === 'POST' && pathname === '/api/reset') {
         collector.resetDemoRound();
         await Promise.all([userDb.clear(), planetsDb.clear(), starMapStore.clear(), profileStore.clear()]);

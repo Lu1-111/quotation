@@ -17,7 +17,7 @@
 </script>
 <link rel="stylesheet" href="./src/theme.css?v=14">
 <link rel="stylesheet" href="./src/cover.css?v=38">
-<link rel="stylesheet" href="./src/atlas.css?v=7">
+<link rel="stylesheet" href="./src/atlas.css?v=8">
 </head>
 <body class="page-cover" data-view="cover">
 
@@ -270,8 +270,87 @@
       <footer class="reader-article-foot" id="readerArticleFoot"></footer>
     </article>
   </section>
+
+  <!-- 星球探索 · 拓星阅读引导子模块（3D 可拖拽星球宇宙俯瞰检视 + 4 阶段阅读引导 + 卫星侧栏阅读） -->
+  <section class="pioneer-view" id="pioneerView" role="dialog" aria-modal="true" aria-label="星球探索 · 拓星" hidden>
+    <div class="pioneer-layout">
+      <!-- 左侧：星球宇宙俯瞰检视舞台（支持鼠标拖拽任意角度旋转、滚轮缩放、点击环绕卫星） -->
+      <div class="pioneer-stage-wrap">
+        <canvas class="pioneer-planet-canvas" id="pioneerPlanetCanvas"></canvas>
+        <header class="pioneer-stage-hud">
+          <p class="explore-kicker" id="pioneerPlanetDomain">PIONEER INSPECTION</p>
+          <h2 class="pioneer-planet-name" id="pioneerPlanetName">未知知识星球</h2>
+        </header>
+        <p class="pioneer-stage-hint">鼠标拖动 360° 旋转检视星球全貌 · 滚轮缩放 · 点击环绕卫星阅读前置知识</p>
+
+        <!-- 星球检视页内的卫星知识小窗 -->
+        <aside class="psat-popup" id="pioneerSatPopup" hidden></aside>
+      </div>
+
+      <!-- 右侧：液态玻璃四阶段拓星引导舱 -->
+      <aside class="pioneer-cabin">
+        <header class="pioneer-cabin-head">
+          <div class="pioneer-stepper" aria-label="拓星四阶段进度">
+            <span class="pstep active" data-pstage="survey"><em>01</em>背景调查</span>
+            <span class="pstep" data-pstage="satellites"><em>02</em>卫星扩展</span>
+            <span class="pstep" data-pstage="reading"><em>03</em>星球探索</span>
+            <span class="pstep" data-pstage="pioneer"><em>04</em>星球开拓</span>
+          </div>
+          <button class="explore-close" id="pioneerCloseBtn" type="button" aria-label="退出拓星检视">×</button>
+        </header>
+        <div class="pioneer-stage-body" id="pioneerStageBody"></div>
+      </aside>
+    </div>
+
+    <!-- 阶段 03：星球探索主文章阅览页 + 右侧「卫星检视」页签与展开小窗 -->
+    <div class="pioneer-read-overlay" id="pioneerReadOverlay" hidden>
+      <header class="reader-topbar pioneer-read-topbar">
+        <div class="reader-topbar-left">
+          <button class="reader-pill-btn" id="pioneerReadBackInspectBtn" type="button">← 返回星球检视</button>
+          <span class="reader-account-chip" id="pioneerReadAccChip">检测知乎登录态...</span>
+          <button class="reader-pill-btn accent" id="pioneerReadLoginBtn" type="button" hidden>扫码登录知乎看全文</button>
+        </div>
+        <div class="reader-topbar-right">
+          <span class="pioneer-read-stage-pill">STAGE 03 · 星球探索</span>
+          <button class="reader-pill-btn accent" id="pioneerFinishReadBtn" type="button">完成阅读 · 返回检视并开拓 →</button>
+        </div>
+      </header>
+
+      <div class="reader-qr-bar" id="pioneerReadQrBar" hidden>
+        <div class="reader-qr-box" id="pioneerReadQrBox"></div>
+      </div>
+
+      <div class="pioneer-read-body-grid">
+        <article class="reader-content pioneer-read-article" id="pioneerReadScroll">
+          <header class="reader-article-head">
+            <p class="reader-article-meta" id="pioneerReadMeta"></p>
+            <h1 class="reader-article-title" id="pioneerReadTitle"></h1>
+          </header>
+          <div class="reader-question-detail" id="pioneerReadQuestion" hidden></div>
+          <div class="reader-article-body" id="pioneerReadBody"></div>
+          <div class="pioneer-read-complete-bar">
+            <button type="button" class="node-card-collapse ks-warp-btn pioneer-ignite-btn" id="pioneerFinishReadBottomBtn">✦ 我已完成阅读 · 返回星球检视并开拓星图 →</button>
+          </div>
+          <footer class="reader-article-foot" id="pioneerReadFoot"></footer>
+        </article>
+
+        <!-- 右侧「卫星检视」页签栏 -->
+        <aside class="pioneer-read-sidebar" id="pioneerReadSidebar" aria-label="卫星检视页签">
+          <div class="pread-side-head">
+            <span class="explore-kicker">SATELLITE INSPECTOR</span>
+            <h3>卫星检视</h3>
+            <p>阅读中遇到前置概念，点击下方卫星即可展开小窗查阅。</p>
+          </div>
+          <div class="pread-sat-list" id="pioneerReadSatList"></div>
+        </aside>
+
+        <!-- 阅读页内点击卫星展开的知识小窗 -->
+        <aside class="psat-popup pread-sat-popup" id="pioneerReadSatPopup" hidden></aside>
+      </div>
+    </div>
+  </section>
 </section>
 
-<script type="module" src="./src/app-ui.js?v=12"></script>
+<script type="module" src="./src/app-ui.js?v=13"></script>
 </body>
 </html>

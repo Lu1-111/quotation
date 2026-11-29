@@ -6,6 +6,7 @@ import { createGalaxy } from './galaxy.js?v=2';
 import { createLiquidPlanet } from './planet-liquid.js';
 import { createFogOverlay } from './fog-overlay.js?v=5';
 import { cosmicTransition } from './cosmic-transition.js';
+import { createPioneerController } from './pioneer-ui.js?v=1';
 
 const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
@@ -57,6 +58,7 @@ const state = {
 
 let galaxyScene = null;
 const fogOverlay = createFogOverlay(fogCanvas, () => (galaxyScene ? galaxyScene.getProjectedNodes() : []));
+let pioneerController = null;
 let switching = false;
 let bhActive = false;
 let bhAnimations = [];
@@ -904,23 +906,16 @@ async function startFrontierHotTopic(topic, btn) {
   if (btn) btn.disabled = true;
   closeFrontierModal();
   try {
-    const res = await cosmicTransition.run(
+    await pioneerController.launch(
+      { sourceMode: 'frontier', route: 'hot_topic', topicId: topic.topicId },
       {
-        mode: 'frontier',
-        kicker: 'FRONTIER IGNITION · 开拓未知星图',
-        title: `正在点亮「${topic.title}」`,
-        sub: '正在解析代表性知乎源帖、凝练第一颗种子星球并展开黑暗迷雾星域...',
-        minDurationMs: 850,
+        kicker: 'PIONEER · 开启新星域拓星引导',
+        title: `正在检视「${topic.title}」`,
+        sub: '拓星 Agent 正在预读代表性知乎源帖并归纳学习所需的前置知识与调查问题...',
       },
-      async () =>
-        api('/api/exploration/frontier/start', {
-          method: 'POST',
-          body: { route: 'hot_topic', topicId: topic.topicId },
-        }),
     );
-    await enterNewlyCreatedFrontier(res);
   } catch (err) {
-    toast(`开拓启动失败：${err.message}`);
+    toast(`开启拓星引导失败：${err.message}`);
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -931,24 +926,17 @@ async function startFrontierCustomTopic(customTopic) {
   if (submitBtn) submitBtn.disabled = true;
   closeFrontierModal();
   try {
-    const res = await cosmicTransition.run(
+    await pioneerController.launch(
+      { sourceMode: 'frontier', route: 'custom_topic', customTopic },
       {
-        mode: 'frontier',
-        kicker: 'FRONTIER IGNITION · 探索未知星域',
-        title: `正在开拓「${customTopic}」`,
-        sub: '正在调用知乎搜索工具查找代表性高赞知识帖，并点亮迷雾中的第一颗种子星球...',
-        minDurationMs: 900,
+        kicker: 'PIONEER · 探索未知星域',
+        title: `正在检索并检视「${customTopic}」`,
+        sub: '正在调用知乎搜索查找高互动代表帖，预读内容并归纳学习所需前置知识...',
       },
-      async () =>
-        api('/api/exploration/frontier/start', {
-          method: 'POST',
-          body: { route: 'custom_topic', customTopic },
-        }),
     );
     $('frontierCustomForm')?.reset();
-    await enterNewlyCreatedFrontier(res);
   } catch (err) {
-    toast(`开拓启动失败：${err.message}`);
+    toast(`开启拓星引导失败：${err.message}`);
   } finally {
     if (submitBtn) submitBtn.disabled = false;
   }
@@ -960,25 +948,16 @@ async function acceptTopFrontierSuggestion() {
   const btn = $('frontierSuggestAccept');
   if (btn) btn.disabled = true;
   try {
-    const res = await cosmicTransition.run(
+    await pioneerController.launch(
+      { sourceMode: 'frontier', route: 'suggestion', suggestionId: top.suggestionId },
       {
-        mode: 'frontier',
-        kicker: 'NEW DOMAIN IGNITION · 新领域开拓',
-        title: `开辟「${top.domain}」迷雾星图`,
-        sub: '正在以你的最新浏览记录为源数据，点亮该领域的首颗种子星球...',
-        minDurationMs: 820,
+        kicker: 'NEW DOMAIN PIONEER · 新领域拓星引导',
+        title: `正在检视「${top.domain}」新星球`,
+        sub: '拓星 Agent 正在以你的最新浏览记录为源数据归纳前置知识，准备开启四阶段引导...',
       },
-      async () =>
-        api('/api/exploration/frontier/accept-suggestion', {
-          method: 'POST',
-          body: { suggestionId: top.suggestionId },
-        }),
     );
-    state.frontierSuggestions = state.frontierSuggestions.filter((s) => s.suggestionId !== top.suggestionId);
-    renderFrontierSuggestionBanner();
-    await enterNewlyCreatedFrontier(res);
   } catch (err) {
-    toast(`启动开拓失败：${err.message}`);
+    toast(`启动拓星引导失败：${err.message}`);
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -1226,6 +1205,7 @@ async function closeGalaxy() {
   if (!galaxy.classList.contains('on') || galaxyClosing) return;
   galaxyClosing = true;
   fogOverlay.stop();
+  pioneerController?.close();
   closeReaderModal();
   closeWarpModal();
   closeFrontierModal();
@@ -1450,36 +1430,16 @@ async function selectWarpTarget(warpId, target, triggerBtn) {
   closeWarpModal();
 
   try {
-    const res = await cosmicTransition.run(
+    await pioneerController.launch(
+      { sourceMode: 'warp', warpId, targetKey: target.key, target },
       {
-        mode: 'warp',
-        kicker: 'HYPERSPACE WARP · 正在光速跃迁',
-        title: `跃迁至「${(target.title || '知乎知识帖').slice(0, 22)}」`,
-        sub: '正在以你的知乎身份装载站内全文，并同步写入用户库启动新星球生成...',
-        minDurationMs: 780,
+        kicker: 'WARP PIONEER · 跃迁至新星球检视',
+        title: `正在抵达「${(target.title || '新知识星球').slice(0, 20)}」`,
+        sub: '拓星 Agent 正在预读目标知乎帖子、提炼前置知识并生成 2~3 个背景调查问题...',
       },
-      async () =>
-        api('/api/exploration/warp/select', {
-          method: 'POST',
-          body: { warpId, targetKey: target.key, target },
-        }),
     );
-
-    const backBtn = $('readerBackToWarp');
-    const pipeChip = $('readerPipelineChip');
-    if (backBtn) backBtn.hidden = false;
-    if (pipeChip) {
-      pipeChip.hidden = false;
-      pipeChip.disabled = true;
-      pipeChip.className = 'reader-pipeline-chip';
-      pipeChip.textContent = '✦ 已写入用户库，正在生成新星球...';
-    }
-
-    $('readerBackdrop').hidden = false;
-    $('readerModal').hidden = false;
-    renderReaderArticle(res);
   } catch (err) {
-    toast(`跃迁失败：${err.message}`);
+    toast(`启动跃迁拓星失败：${err.message}`);
   } finally {
     if (triggerBtn) triggerBtn.disabled = false;
   }
@@ -1609,6 +1569,7 @@ function connectSse() {
   });
 
   es.addEventListener('collection.logged_in', () => {
+    pioneerController?.handleLoggedInEvent();
     if (!$('readerModal').hidden && state.currentReaderArticle) {
       stopReaderQrPoll();
       $('readerQrBar').hidden = true;
@@ -1714,6 +1675,7 @@ function bindEvents() {
 
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (pioneerController?.handleEscape()) return;
     if (!$('readerModal').hidden) {
       closeReaderModal();
       return;
@@ -1743,6 +1705,37 @@ function bindEvents() {
 
 async function bootstrap() {
   cosmicTransition.playArrivalIfPending();
+  pioneerController = createPioneerController({
+    api,
+    toast,
+    onPioneerCompleted: async (result) => {
+      if (result?.starMap) {
+        state.starMap = result.starMap;
+      } else {
+        state.starMap = await api('/api/starmap');
+      }
+      if (!galaxy.classList.contains('on')) {
+        openGalaxy({ skipBlackHole: true });
+      } else {
+        pushStarMapToOriginalGalaxy({ resetCamera: result.sourceMode === 'frontier' });
+      }
+      const lit = result?.litPlanet;
+      toast(
+        result.sourceMode === 'frontier'
+          ? `拓星开拓成功！「${result?.subMap?.name || '新迷雾星图'}」第一颗星球已点亮`
+          : `拓星开拓成功！已在星图中点亮「${lit?.knowledgePoint || '新知识星球'}」`,
+      );
+      if (lit?.id && galaxyScene) {
+        setTimeout(() => {
+          try {
+            galaxyScene.selectNodeById(lit.id);
+          } catch {
+            // ignore
+          }
+        }, 360);
+      }
+    },
+  });
   if (planetCanvas) {
     createLiquidPlanet(planet, planetCanvas, new URL('./assets/planet-second.webp', import.meta.url).href);
   }
@@ -1754,6 +1747,22 @@ async function bootstrap() {
   } else if (location.hash === '#frontier') {
     openGalaxy({ skipBlackHole: true });
     openFrontierModal({ tab: 'hot' });
+  } else if (location.hash.startsWith('#pioneer-suggestion=')) {
+    const sugId = decodeURIComponent(location.hash.slice('#pioneer-suggestion='.length));
+    openGalaxy({ skipBlackHole: true });
+    history.replaceState(null, '', '/#galaxy');
+    if (sugId) {
+      pioneerController
+        .launch(
+          { sourceMode: 'frontier', route: 'suggestion', suggestionId: sugId },
+          {
+            kicker: 'NEW DOMAIN PIONEER · 新领域拓星引导',
+            title: '正在检视新领域星球全貌',
+            sub: '拓星 Agent 正在读取你的最新浏览记录并归纳前置知识...',
+          },
+        )
+        .catch((err) => toast(`启动拓星失败：${err.message}`));
+    }
   }
 }
 

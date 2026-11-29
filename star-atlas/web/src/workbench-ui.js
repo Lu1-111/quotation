@@ -586,32 +586,11 @@ function bindEvents() {
     const banner = $('wbFrontierBanner');
     const suggestionId = banner?.dataset?.suggestionId;
     if (!suggestionId) return;
-    const btn = $('btnAcceptWbFrontier');
-    btn.disabled = true;
-    try {
-      await cosmicTransition.run(
-        {
-          mode: 'frontier',
-          kicker: 'NEW DOMAIN IGNITION · 新领域迷雾开拓',
-          title: '正在开辟全新领域的黑暗迷雾星图',
-          sub: '正在以你的最新阅读记录为源数据点亮第一颗种子星球...',
-          minDurationMs: 750,
-        },
-        async () =>
-          api('/api/exploration/frontier/accept-suggestion', {
-            method: 'POST',
-            body: { suggestionId },
-          }),
-      );
-      cosmicTransition.navigate('/#galaxy', {
-        kicker: 'FRONTIER SECTOR · 进入迷雾星图',
-        title: '抵达新开拓的黑暗迷雾星域',
-        sub: '第一颗种子星球已点亮...',
-      });
-    } catch (err) {
-      toast(`开启开拓星图失败：${err.message}`);
-      btn.disabled = false;
-    }
+    cosmicTransition.navigate(`/#pioneer-suggestion=${encodeURIComponent(suggestionId)}`, {
+      kicker: 'PIONEER GATE · 进入新领域拓星检视',
+      title: '前往星球俯瞰检视与拓星引导',
+      sub: '正在载入新领域源数据与四阶段拓星引导舱...',
+    });
   });
 
   $('btnDismissWbFrontier')?.addEventListener('click', async () => {

@@ -227,7 +227,7 @@ export function createFrontierAgent({ searchTool, starMapStore, planetsDb, userD
   }
 
   // 根据源帖子提炼第一颗种子星球，创建全新迷雾探索子星图并立即落图
-  async function launchExplorationFromSource({ mode, topicTitle, domainHint, sourcePost, sourceRecord = null }) {
+  async function launchExplorationFromSource({ mode, topicTitle, domainHint, sourcePost, sourceRecord = null, preDistilled = null }) {
     const post = sourcePost || {
       key: sourceRecord?.key || `custom:${Date.now()}`,
       contentId: sourceRecord?.contentId || String(Date.now()),
@@ -240,44 +240,53 @@ export function createFrontierAgent({ searchTool, starMapStore, planetsDb, userD
       commentCount: sourceRecord?.commentCount ?? null,
     };
 
-    const { model } = await getModel();
-    let distilled = {
-      subMapName: `${topicTitle || domainHint || '未知领域'} · 开拓星图`,
-      domain: canonicalizeDomainName(domainHint || topicTitle || '未知探索'),
-      knowledgePoint: String(topicTitle || post.title || '新领域起点')
-        .replace(/\s*-\s*知乎$/, '')
-        .replace(/[？?！!]+$/, '')
-        .slice(0, 24),
-      summary: (post.excerpt || `围绕「${topicTitle || post.title}」展开的开拓探索起点知识点。`).slice(0, 160),
-    };
-
-    if (model) {
-      try {
-        const json = await generateStructuredJson({
-          model,
-          instructions: SEED_DISTILL_INSTRUCTIONS,
-          prompt: [
-            `【开拓主题】${topicTitle || domainHint || post.title}`,
-            `【代表性帖子标题】${post.title}`,
-            post.excerpt ? `【帖子摘要】${post.excerpt.slice(0, 360)}` : '',
-            '',
-            '请提炼出用于开启这片未知迷雾星图的第一颗核心种子知识点。',
-          ]
-            .filter(Boolean)
-            .join('\n'),
-          temperature: 0.25,
-          timeoutMs: 35_000,
-        });
-        if (json?.knowledgePoint) {
-          distilled = {
-            subMapName: String(json.subMapName || distilled.subMapName).trim().slice(0, 28),
-            domain: String(json.domain || distilled.domain).trim().slice(0, 24),
-            knowledgePoint: String(json.knowledgePoint).trim().slice(0, 32),
-            summary: String(json.summary || distilled.summary).trim().slice(0, 220),
-          };
+    let distilled = preDistilled?.knowledgePoint
+      ? {
+          subMapName: String(preDistilled.subMapName || `${topicTitle || domainHint || '未知领域'} · 开拓星图`).trim().slice(0, 28),
+          domain: canonicalizeDomainName(preDistilled.domain || domainHint || topicTitle || '未知探索'),
+          knowledgePoint: String(preDistilled.knowledgePoint).trim().slice(0, 32),
+          summary: String(preDistilled.summary || post.excerpt || '').trim().slice(0, 220),
         }
-      } catch {
-        // 回退默认提炼
+      : {
+          subMapName: `${topicTitle || domainHint || '未知领域'} · 开拓星图`,
+          domain: canonicalizeDomainName(domainHint || topicTitle || '未知探索'),
+          knowledgePoint: String(topicTitle || post.title || '新领域起点')
+            .replace(/\s*-\s*知乎$/, '')
+            .replace(/[？?！!]+$/, '')
+            .slice(0, 24),
+          summary: (post.excerpt || `围绕「${topicTitle || post.title}」展开的开拓探索起点知识点。`).slice(0, 160),
+        };
+
+    if (!preDistilled?.knowledgePoint) {
+      const { model } = await getModel();
+      if (model) {
+        try {
+          const json = await generateStructuredJson({
+            model,
+            instructions: SEED_DISTILL_INSTRUCTIONS,
+            prompt: [
+              `【开拓主题】${topicTitle || domainHint || post.title}`,
+              `【代表性帖子标题】${post.title}`,
+              post.excerpt ? `【帖子摘要】${post.excerpt.slice(0, 360)}` : '',
+              '',
+              '请提炼出用于开启这片未知迷雾星图的第一颗核心种子知识点。',
+            ]
+              .filter(Boolean)
+              .join('\n'),
+            temperature: 0.25,
+            timeoutMs: 35_000,
+          });
+          if (json?.knowledgePoint) {
+            distilled = {
+              subMapName: String(json.subMapName || distilled.subMapName).trim().slice(0, 28),
+              domain: String(json.domain || distilled.domain).trim().slice(0, 24),
+              knowledgePoint: String(json.knowledgePoint).trim().slice(0, 32),
+              summary: String(json.summary || distilled.summary).trim().slice(0, 220),
+            };
+          }
+        } catch {
+          // 回退默认提炼
+        }
       }
     }
 
@@ -455,12 +464,95 @@ export function createFrontierAgent({ searchTool, starMapStore, planetsDb, userD
     pendingNewDomainSuggestions = pendingNewDomainSuggestions.filter((s) => s.suggestionId !== suggestionId);
   }
 
+  // 供「拓星」阅读引导模块先解析开拓源帖子（暂不写入星图，待第 4 阶段用户点击「开拓」时正式落图）
+  async function resolveSourceForPioneer({ route, topicId, customTopic, suggestionId, signal } = {}) {
+    if (route === 'suggestion' || suggestionId) {
+      const sug = pendingNewDomainSuggestions.find((s) => s.suggestionId === suggestionId);
+      if (!sug) {
+        throw Object.assign(new Error('该新领域开拓建议已失效或已开启。'), { status: 404 });
+      }
+      return {
+        mode: 'sync_new_domain',
+        topicTitle: sug.domain,
+        domainHint: sug.domain,
+        sourcePost: {
+          key: sug.sourceRecord?.key || `frontier:${sug.planetId}`,
+          contentId: sug.sourceRecord?.contentId || '',
+          contentType: sug.sourceRecord?.contentType || 'article',
+          title: sug.sourceRecord?.title || sug.knowledgePoint,
+          excerpt: sug.sourceRecord?.summary || sug.summary || '',
+          url: sug.sourceRecord?.url || null,
+          author: sug.sourceRecord?.author || '',
+        },
+        sourceRecord: sug.sourceRecord,
+        suggestionId: sug.suggestionId,
+      };
+    }
+
+    if (route === 'hot_topic') {
+      const cached = hotTopicCache.get(topicId);
+      if (!cached) {
+        throw Object.assign(new Error('该热点话题已过期，请刷新热点列表后重试。'), { status: 404 });
+      }
+      return {
+        mode: 'hot_topic',
+        topicTitle: cached.title,
+        domainHint: cached.domain,
+        sourcePost: cached.representativePost,
+        sourceRecord: null,
+        suggestionId: null,
+      };
+    }
+
+    if (route === 'custom_topic') {
+      const query = String(customTopic || '').replace(/\s+/g, ' ').trim();
+      if (query.length < 2) {
+        throw Object.assign(new Error('请输入至少 2 个字的感兴趣主题。'), { status: 400 });
+      }
+      const res = await searchTool.search(`${query} 原理 科普`, { limit: 8, signal });
+      let candidates = (res.items || []).filter(isUsefulPost).sort((a, b) => scorePost(b) - scorePost(a));
+      if (candidates.length === 0) {
+        const res2 = await searchTool.search(query, { limit: 8, signal });
+        candidates = (res2.items || []).filter(isUsefulPost).sort((a, b) => scorePost(b) - scorePost(a));
+      }
+      if (candidates.length === 0) {
+        throw Object.assign(new Error(`未能通过知乎搜索找到与「${query}」相关的知识帖子，请换个关键词重试。`), { status: 404 });
+      }
+      return {
+        mode: 'custom_topic',
+        topicTitle: query,
+        domainHint: query,
+        sourcePost: candidates[0],
+        sourceRecord: null,
+        suggestionId: null,
+      };
+    }
+
+    throw Object.assign(new Error('不支持的开拓发起类型。'), { status: 400 });
+  }
+
+  async function commitExplorationFromPioneer({ mode, topicTitle, domainHint, sourcePost, sourceRecord, suggestionId, preDistilled }) {
+    if (suggestionId) {
+      dismissSuggestion(suggestionId);
+    }
+    return launchExplorationFromSource({
+      mode,
+      topicTitle,
+      domainHint,
+      sourcePost,
+      sourceRecord,
+      preDistilled,
+    });
+  }
+
   return {
     listHotTopics,
     startProactive,
     recordNewDomainSuggestions,
     startFromSuggestion,
     dismissSuggestion,
+    resolveSourceForPioneer,
+    commitExplorationFromPioneer,
     getSuggestions: () => [...pendingNewDomainSuggestions],
   };
 }

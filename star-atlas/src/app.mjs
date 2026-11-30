@@ -529,6 +529,17 @@ export async function createStarAtlasApp({
         return sendJson(res, 200, updated);
       }
 
+      if (req.method === 'POST' && pathname === '/api/starmap/fold') {
+        const body = await readJsonBody(req);
+        const folded = await starMapStore.foldSubMaps(body.baseSubMapId, body.mergeSubMapId);
+        pushLog(
+          '星域折叠',
+          `已将「${folded.mergedSubMapName}」折叠并入「${folded.baseSubMap?.name || ''}」并更新星域主星`,
+        );
+        broadcast('starmap.updated', { stats: null, newlyPlacedIds: [], starMap: folded.starMap });
+        return sendJson(res, 200, folded);
+      }
+
       if (req.method === 'POST' && pathname === '/api/starmap/rebuild') {
         pushLog('星图写入 Agent', '开始根据星球数据库重建完整 3D 星图...');
         const stats = await starWriterAgent.rebuildAll();

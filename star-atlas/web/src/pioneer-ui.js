@@ -3,7 +3,8 @@
 // 阶段 2: 卫星扩展（搜索生成细分前置知识卫星，环绕在可拖拽 3D 星球周围，点击即可展开阅览）
 // 阶段 3: 星球探索（主文章完整站内阅读页 + 右侧「卫星检视」页签，随时点击展开卫星小窗）
 // 阶段 4: 星球开拓（回到 3D 星球检视页，点击「开拓」点亮星图中的对应星球）
-import { cosmicTransition } from './cosmic-transition.js';
+import { cosmicTransition } from './cosmic-transition.js?v=2';
+import { pickCosmicCopy } from './cosmic-copy.js?v=1';
 import { createPioneerPlanetViewer } from './pioneer-planet.js';
 
 const $ = (id) => document.getElementById(id);
@@ -316,10 +317,8 @@ export function createPioneerController({ api, toast, onPioneerCompleted }) {
     try {
       const res = await cosmicTransition.run(
         {
-          mode: 'submap',
-          kicker: 'SATELLITE SYNTHESIS · 正在扩展知识卫星',
-          title: '正在为您生成环绕知识卫星',
-          sub: '拓星 Agent 正在评估您的前置知识储备，并并行调用知乎搜索工具生成细分前置卫星内容...',
+          mode: 'pioneer',
+          ...pickCosmicCopy('satellites'),
           minDurationMs: 760,
         },
         async () =>
@@ -429,9 +428,7 @@ export function createPioneerController({ api, toast, onPioneerCompleted }) {
     await cosmicTransition.run(
       {
         mode: 'warp',
-        kicker: 'STAGE 03 · 星球探索着陆',
-        title: `正在着陆「${(state.session.planetPreview?.knowledgePoint || '新星球').slice(0, 20)}」`,
-        sub: '正在展开主文观测舱，您的知识卫星已同步挂载至右侧卫星检视页签...',
+        ...pickCosmicCopy('reading'),
         minDurationMs: 560,
       },
       async () => {
@@ -447,10 +444,8 @@ export function createPioneerController({ api, toast, onPioneerCompleted }) {
 
     await cosmicTransition.run(
       {
-        mode: 'submap',
-        kicker: 'STAGE 04 · 返回星球检视轨道',
-        title: '阅读完成 · 准备开拓点亮星球',
-        sub: '正在升空回星球宇宙俯瞰视角，您可以点击「星球开拓」正式点亮星图...',
+        mode: 'pioneer',
+        ...pickCosmicCopy('pioneer'),
         minDurationMs: 520,
       },
       async () => {
@@ -532,13 +527,8 @@ export function createPioneerController({ api, toast, onPioneerCompleted }) {
     try {
       const result = await cosmicTransition.run(
         {
-          mode: 'frontier',
-          kicker: 'PLANET IGNITION · 正在点亮知识星球',
-          title: `点亮「${(s.planetPreview?.knowledgePoint || '新星球').slice(0, 20)}」`,
-          sub:
-            s.sourceMode === 'frontier'
-              ? '正在将种子星球写入全新迷雾星图并驱散初始迷雾...'
-              : '正在写入用户数据库、提炼星链拓扑并在三维星图中点亮新星球...',
+          mode: 'ignite',
+          ...pickCosmicCopy('ignite'),
           minDurationMs: 920,
         },
         async () =>
@@ -560,12 +550,12 @@ export function createPioneerController({ api, toast, onPioneerCompleted }) {
 
   // 对外入口：从「跃迁」或「开拓新星域」启动四阶段拓星引导
   async function launch(payload, transitionCopy = {}) {
+    const baseCopy = pickCosmicCopy(payload.sourceMode === 'frontier' ? 'frontier' : 'pioneer');
     const session = await cosmicTransition.run(
       {
-        mode: payload.sourceMode === 'frontier' ? 'frontier' : 'warp',
-        kicker: transitionCopy.kicker || 'PIONEER INITIATION · 启动拓星引导',
-        title: transitionCopy.title || '正在扫描未知星球全貌',
-        sub: transitionCopy.sub || '拓星 Agent 正在预读目标帖子，归纳学习所需前置知识并构建星球检视视图...',
+        mode: payload.sourceMode === 'frontier' ? 'frontier' : 'pioneer',
+        ...baseCopy,
+        ...transitionCopy,
         minDurationMs: 820,
       },
       async () =>

@@ -241,6 +241,31 @@ function layout(sourceNodes) {
     delete n.vel;
   }
 
+  /* 预设主星（恒星）锚定于星域中心，并确保其余普通星球处于主星预留禁区之外 */
+  const fixedStar = nodes.find((n) => n.isMainStar);
+  if (fixedStar) {
+    const reserveR = Math.max(76, Number(fixedStar.reserveRadius) || 96);
+    fixedStar.pos.x = 0;
+    fixedStar.pos.y = 0;
+    fixedStar.pos.z = 0;
+    for (const n of nodes) {
+      if (n === fixedStar) continue;
+      const dist = Math.hypot(n.pos.x, n.pos.y, n.pos.z);
+      if (dist < reserveR) {
+        let h = 13;
+        for (let i = 0; i < n.id.length; i += 1) h = (h * 31 + n.id.charCodeAt(i)) >>> 0;
+        const a = ((h % 360) * Math.PI) / 180;
+        const dx = dist > 1 ? n.pos.x / dist : Math.cos(a);
+        const dy = dist > 1 ? n.pos.y / dist : Math.sin(a * 1.7) * 0.35;
+        const dz = dist > 1 ? n.pos.z / dist : Math.sin(a);
+        const norm = Math.hypot(dx, dy, dz) || 1;
+        n.pos.x = (dx / norm) * (reserveR + 22);
+        n.pos.y = (dy / norm) * (reserveR + 22);
+        n.pos.z = (dz / norm) * (reserveR + 22);
+      }
+    }
+  }
+
   /* 绕主星均匀分布：按簇分扇区，簇内按半径均匀铺开；主星固定在中心 */
   if (!nodes.some((n) => n.center)) {
     let main = nodes[0];
@@ -1137,10 +1162,12 @@ export function createGalaxy({
     const scaleBreath = 0.5 + 0.5 * Math.sin(t * 0.8);
     const breathScale = 0.988 + 0.024 * scaleBreath;
 
-    /* 大主星 = 承重 S 最大的节点 */
-    let mainStar = null;
-    for (const n of nodes) {
-      if (!mainStar || n.S > mainStar.S) mainStar = n;
+    /* 大主星 = 优先取星域恒星（isMainStar），否则取承重 S 最大的节点 */
+    let mainStar = nodes.find((n) => n.isMainStar) || null;
+    if (!mainStar) {
+      for (const n of nodes) {
+        if (!mainStar || n.S > mainStar.S) mainStar = n;
+      }
     }
     mainStarId = mainStar ? mainStar.id : null;
     const orbitCos = Math.cos(orbitAngle);
@@ -1334,11 +1361,17 @@ export function createGalaxy({
       ctx.globalAlpha = glowA;
       const sprite = isPublicMode
         ? (n.kind === "claim" ? sprites.gold : (sprites[n.relation] || sprites.unknown))
-        : (knowledgeSources && n.kind === "verified" ? sprites.gold : sprites[n.cluster] || sprites.white);
+        : (n.isMainStar || (knowledgeSources && n.kind === "verified") ? sprites.gold : sprites[n.cluster] || sprites.white);
       ctx.drawImage(sprite, item.x - glowSize, item.y - glowSize, glowSize * 2, glowSize * 2);
 
-      if ((isPublicMode && n.kind === "claim") || (!isPublicMode && (n.S >= 10 || (isLiveMode && n.S >= 1)))) {
-        ctx.strokeStyle = `rgba(255,210,122,${(0.38 * alpha * pulse).toFixed(3)})`;
+      // 十字星芒：若节点显式指定 hasCross（按权重前 25%），严格按 hasCross 渲染；恒星主星单独绘制日冕光芒
+      const shouldDrawCross = n.isMainStar
+        ? false
+        : n.hasCross !== undefined
+          ? Boolean(n.hasCross)
+          : ((isPublicMode && n.kind === "claim") || (!isPublicMode && (n.S >= 10 || (isLiveMode && n.S >= 1))));
+      if (shouldDrawCross) {
+        ctx.strokeStyle = `rgba(255,210,122,${(0.4 * alpha * pulse).toFixed(3)})`;
         ctx.lineWidth = 0.85;
         ctx.beginPath();
         ctx.moveTo(item.x - r * 2.6, item.y);
@@ -1351,20 +1384,68 @@ export function createGalaxy({
       ctx.globalCompositeOperation = "source-over";
       ctx.globalAlpha = 1;
 
-      /* 中心高光：中间亮、边缘虚化，替代原来的生硬实心圆 */
-      const coreR = Math.max(2.4, r * 0.95);
-      ctx.globalAlpha = alpha * (steady ? 1 : 0.86 + 0.14 * local);
-      ctx.drawImage(coreSprite, item.x - coreR, item.y - coreR, coreR * 2, coreR * 2);
-      ctx.globalAlpha = 1;
-
-      /* 大主星：额外一层更亮更大的金色辉光 */
-      if (n.id === mainStarId) {
+      /* 中心高光：恒星主星采用炽白金日核与多层日冕射线，普通星球沿用柔光核 */
+      if (n.isMainStar) {
+        const sunR = Math.max(8, r * 1.45);
         ctx.globalCompositeOperation = "lighter";
-        ctx.globalAlpha = alpha * (0.5 + 0.12 * breath);
-        const mainR = glowSize * 1.7;
-        ctx.drawImage(sprites.gold, item.x - mainR, item.y - mainR, mainR * 2, mainR * 2);
-        ctx.globalAlpha = 1;
+        // 外层宽日冕辉光
+        ctx.globalAlpha = alpha * (0.68 + 0.16 * breath);
+        const coronaR = glowSize * 2.1;
+        ctx.drawImage(sprites.gold, item.x - coronaR, item.y - coronaR, coronaR * 2, coronaR * 2);
+
+        // 恒星日芒（主十字长芒 + 缓缓旋动的斜向副芒）
+        ctx.save();
+        ctx.translate(item.x, item.y);
+        const rayLong = sunR * (3.8 + 0.4 * breath);
+        const rayShort = sunR * (2.35 + 0.25 * breath);
+        ctx.strokeStyle = `rgba(255,232,178,${(0.55 * alpha).toFixed(3)})`;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(-rayLong, 0);
+        ctx.lineTo(rayLong, 0);
+        ctx.moveTo(0, -rayLong);
+        ctx.lineTo(0, rayLong);
+        ctx.stroke();
+
+        ctx.rotate(t * 0.08 + Math.PI / 4);
+        ctx.strokeStyle = `rgba(255,210,122,${(0.32 * alpha).toFixed(3)})`;
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(-rayShort, 0);
+        ctx.lineTo(rayShort, 0);
+        ctx.moveTo(0, -rayShort);
+        ctx.lineTo(0, rayShort);
+        ctx.stroke();
+        ctx.restore();
+
+        // 恒星光球本体（中心炽白 -> 亮金 -> 暖琥珀边缘）
         ctx.globalCompositeOperation = "source-over";
+        ctx.globalAlpha = alpha;
+        const sunGrad = ctx.createRadialGradient(item.x, item.y, sunR * 0.1, item.x, item.y, sunR * 1.35);
+        sunGrad.addColorStop(0, "rgba(255, 252, 240, 1)");
+        sunGrad.addColorStop(0.42, "rgba(255, 224, 152, 0.96)");
+        sunGrad.addColorStop(0.75, "rgba(236, 168, 62, 0.45)");
+        sunGrad.addColorStop(1, "rgba(236, 168, 62, 0)");
+        ctx.fillStyle = sunGrad;
+        ctx.beginPath();
+        ctx.arc(item.x, item.y, sunR * 1.35, 0, TAU);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      } else {
+        const coreR = Math.max(2.4, r * 0.95);
+        ctx.globalAlpha = alpha * (steady ? 1 : 0.86 + 0.14 * local);
+        ctx.drawImage(coreSprite, item.x - coreR, item.y - coreR, coreR * 2, coreR * 2);
+        ctx.globalAlpha = 1;
+
+        /* 非预设主星模式下的原版大主星额外辉光保留 */
+        if (n.id === mainStarId) {
+          ctx.globalCompositeOperation = "lighter";
+          ctx.globalAlpha = alpha * (0.5 + 0.12 * breath);
+          const mainR = glowSize * 1.7;
+          ctx.drawImage(sprites.gold, item.x - mainR, item.y - mainR, mainR * 2, mainR * 2);
+          ctx.globalAlpha = 1;
+          ctx.globalCompositeOperation = "source-over";
+        }
       }
 
       if (steady) {
@@ -1397,13 +1478,16 @@ export function createGalaxy({
   function updateCamera(dt) {
     let f = 0;
     let r = 0;
+    let u = 0;
     if (keys.has("w") || keys.has("arrowup")) f += 1;
     if (keys.has("s") || keys.has("arrowdown")) f -= 1;
     if (keys.has("d") || keys.has("arrowright")) r += 1;
     if (keys.has("a") || keys.has("arrowleft")) r -= 1;
-    if (!f && !r) return;
+    if (keys.has("space")) u += 1;
+    if (keys.has("shift")) u -= 1;
+    if (!f && !r && !u) return;
 
-    const speed = (keys.has("shift") ? 640 : 270) * dt;
+    const speed = 320 * dt;
     const cp = Math.cos(camera.pitch);
     const sp = Math.sin(camera.pitch);
     const cy = Math.cos(camera.yaw);
@@ -1416,7 +1500,7 @@ export function createGalaxy({
     const rz = -sy;
 
     camera.x = clamp(camera.x + (fx * f + rx * r) * speed, -2000, 2000);
-    camera.y = clamp(camera.y + fy * f * speed, -1200, 1200);
+    camera.y = clamp(camera.y + (fy * f + u) * speed, -1200, 1200);
     camera.z = clamp(camera.z + (fz * f + rz * r) * speed, -2000, 2000);
   }
 
@@ -1445,10 +1529,11 @@ export function createGalaxy({
       updateCamera(dt);
     }
 
-    /* 用户按 WASD / 方向键移动时，暂停公转；松开后从当前角度继续 */
+    /* 用户按 WASD / 方向键 / Space / Shift 移动时，暂停公转；松开后从当前角度继续 */
     const orbiting =
       !keys.has("w") && !keys.has("a") && !keys.has("s") && !keys.has("d") &&
-      !keys.has("arrowup") && !keys.has("arrowdown") && !keys.has("arrowleft") && !keys.has("arrowright");
+      !keys.has("arrowup") && !keys.has("arrowdown") && !keys.has("arrowleft") && !keys.has("arrowright") &&
+      !keys.has("space") && !keys.has("shift");
     if (orbiting && !reduceMotion.matches) {
       orbitAngle += dt * 0.05;
     }
@@ -1654,6 +1739,11 @@ export function createGalaxy({
 
   function onKeyDown(e) {
     if (!running || isTyping(e)) return;
+    if (e.code === "Space" || e.key === " ") {
+      keys.add("space");
+      e.preventDefault();
+      return;
+    }
     const k = e.key.toLowerCase();
     if (
       k === "w" || k === "a" || k === "s" || k === "d" ||
@@ -1666,6 +1756,10 @@ export function createGalaxy({
   }
 
   function onKeyUp(e) {
+    if (e.code === "Space" || e.key === " ") {
+      keys.delete("space");
+      return;
+    }
     keys.delete(e.key.toLowerCase());
   }
 

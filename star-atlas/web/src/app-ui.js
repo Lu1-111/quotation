@@ -2,11 +2,12 @@
 // - 100% 沿用远程 origin/main 原版 galaxy.js（零修改）与原版封面/黑洞坍缩交互
 // - 数据桥接：将星图写入 Agent 生成的 star-map.json 按当前子星图（subMaps）映射为原版 galaxy.js 节点
 // - 支持「星球探索」两大子模块：跃迁（Warp + 站内一体化阅读器）与开拓（Frontier 热点/自选/新领域触发 + 黑暗迷雾驱散 + 缩略图子星图切换器）
-import { createGalaxy } from './galaxy.js?v=2';
+import { createGalaxy } from './galaxy.js?v=3';
 import { createLiquidPlanet } from './planet-liquid.js';
 import { createFogOverlay } from './fog-overlay.js?v=5';
-import { cosmicTransition } from './cosmic-transition.js';
-import { createPioneerController } from './pioneer-ui.js?v=1';
+import { cosmicTransition } from './cosmic-transition.js?v=2';
+import { pickCosmicCopy } from './cosmic-copy.js?v=1';
+import { createPioneerController } from './pioneer-ui.js?v=2';
 
 const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
@@ -53,6 +54,8 @@ const state = {
   frontierSeenTitles: [],
   frontierHotTopics: null,
   frontierTab: 'hot',
+  dismissedFoldIds: new Set(),
+  pendingFoldProposal: null,
   renderSeq: 0,
 };
 
@@ -150,16 +153,24 @@ function toOriginalGalaxyNodes(slice) {
     }
   }
 
-  return planets.map((p) => {
+  // 十字星仅按权重前 25% 的星球显示（其余 75% 保持纯净柔光星体）
+  const top25Count = planets.length >= 2 ? Math.max(1, Math.round(planets.length * 0.25)) : (planets.length === 1 ? 1 : 0);
+  const top25Ids = new Set(
+    [...planets]
+      .sort((a, b) => (Number(b.weight) || 0) - (Number(a.weight) || 0) || String(a.id).localeCompare(String(b.id)))
+      .slice(0, top25Count)
+      .map((p) => p.id),
+  );
+
+  const planetNodes = planets.map((p) => {
     const g = galaxyMap.get(p.galaxyId);
     const slot = branchSlot.get(p.branchId) || 1;
     return {
       id: p.id,
-      // 取消大小和亮度区分：所有星球赋予统一承重值 S = 2
       S: 2,
       d: 1,
       cluster: slot,
-      // 故意不传 n.domain，避免原版 galaxy.js 在 3D 画布上绘制常驻领域文字
+      hasCross: top25Ids.has(p.id),
       center: g?.center || p.pos || { x: 0, y: 0, z: 0 },
       name: p.knowledgePoint,
       text: p.summary,
@@ -174,6 +185,32 @@ function toOriginalGalaxyNodes(slice) {
       },
     };
   });
+
+  // 若当前星域已完成点亮（迷雾完全驱散或常规已完成星图），将恒星主星落位在预留中心区
+  const mainStar = slice.subMap?.mainStar;
+  if (mainStar && !slice.subMap?.fogEnabled) {
+    planetNodes.unshift({
+      id: mainStar.id,
+      isMainStar: true,
+      reserveRadius: mainStar.reserveRadius || slice.subMap?.mainStarZone?.radius || 95,
+      S: 7,
+      d: 0,
+      cluster: 2,
+      hasCross: false,
+      center: mainStar.pos || { x: 0, y: 0, z: 0 },
+      name: mainStar.name,
+      text: mainStar.summary,
+      deps: [],
+      sources: {
+        isMainStar: true,
+        mainStar,
+        subMap: slice.subMap,
+        planets,
+      },
+    });
+  }
+
+  return planetNodes;
 }
 
 const CONTENT_TYPE_LABELS = {
@@ -223,8 +260,50 @@ function normalizeZhihuWebUrl(rawUrl, contentType = '', key = '') {
 
 function renderPlanetProvenance(meta) {
   if (!meta || typeof meta !== 'object') return null;
+
+  // 恒星主星检视页面：星域名称（知识领域） - 领域简介 - 已点亮星球（点击立即跳转）
+  if (meta.isMainStar && meta.mainStar) {
+    const star = meta.mainStar;
+    const listPlanets = Array.isArray(meta.planets) ? meta.planets : [];
+    cardCluster.textContent = `星域主星 · ${star.domain || star.name}`;
+    cardMeta.textContent = (star.galaxies || []).length ? `涵盖星系：${star.galaxies.join(' · ')}` : '';
+
+    const wrap = document.createElement('div');
+    wrap.className = 'ks-box';
+
+    const heading = document.createElement('p');
+    heading.className = 'ks-title';
+    heading.textContent = `已点亮星球（${listPlanets.length} 颗 · 点击立即跳转）`;
+    wrap.appendChild(heading);
+
+    if (listPlanets.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'ks-empty';
+      empty.textContent = '星域内暂未点亮其他星球。';
+      wrap.appendChild(empty);
+    } else {
+      const ul = document.createElement('ul');
+      ul.className = 'mainstar-planet-list';
+      for (const p of listPlanets) {
+        const li = document.createElement('li');
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'mainstar-jump-btn';
+        btn.innerHTML = `<span>${escapeHtml(p.knowledgePoint)}</span><em>跃赴 →</em>`;
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (galaxyScene) galaxyScene.selectNodeById(p.id);
+        });
+        li.appendChild(btn);
+        ul.appendChild(li);
+      }
+      wrap.appendChild(ul);
+    }
+    return wrap;
+  }
+
   cardCluster.textContent = meta.branchName ? `${meta.domain} · ${meta.branchName}` : meta.domain || '';
-  cardMeta.textContent = `知识点编号 ${meta.id} · 所属领域：${meta.domain || '未分类'}`;
+  cardMeta.textContent = `所属领域：${meta.domain || '未分类'}`;
 
   const wrap = document.createElement('div');
   wrap.className = 'ks-box';
@@ -323,7 +402,26 @@ function ensureGalaxy() {
 function computeFogDispelPercent(litCount) {
   const n = Math.max(0, Number(litCount) || 0);
   if (n === 0) return 0;
-  return Math.min(100, Math.round(14 + (n - 1) * 12));
+  if (n >= 8) return 100;
+  return Math.min(99, Math.round(14 + (n - 1) * 12));
+}
+
+function getActiveFoldProposals() {
+  return Array.isArray(state.starMap?.foldProposals) ? state.starMap.foldProposals : [];
+}
+
+function renderFoldNotice() {
+  const row = $('galaxyFoldRow');
+  const btn = $('galaxyFoldNoticeBtn');
+  if (!row || !btn) return;
+  const visible = getActiveFoldProposals().filter((p) => !state.dismissedFoldIds.has(p.id));
+  if (visible.length === 0) {
+    row.hidden = true;
+    return;
+  }
+  btn.textContent =
+    visible.length > 1 ? `✦ 可进行星域折叠 (${visible.length})` : `✦ 可进行星域折叠 · ${visible[0].domainLabel}`;
+  row.hidden = false;
 }
 
 function pushStarMapToOriginalGalaxy({ resetCamera = false } = {}) {
@@ -340,67 +438,44 @@ function pushStarMapToOriginalGalaxy({ resetCamera = false } = {}) {
     scene.reset();
   }
 
-  const totalSubMaps = (state.starMap.subMaps || []).length;
-  const totalPlanets = (state.starMap.planets || []).length;
-  const totalGalaxies = (state.starMap.galaxies || []).length;
-
   const emptyEl = $('galaxyEmpty');
   if (emptyEl) {
     emptyEl.hidden = nodes.length > 0;
   }
 
   const eyebrow = $('galaxyEyebrow');
-  const userEl = $('galaxyUser');
   const fogBadge = $('galaxyFogBadge');
   const switchBtn = $('galaxySwitchMapBtn');
 
   if (switchBtn) {
-    switchBtn.textContent = totalSubMaps > 0 ? `✦ 切换星图 (${totalSubMaps})` : '✦ 切换星图';
+    switchBtn.textContent = '✦ 切换星图';
   }
 
   if (slice.subMap) {
-    const isExplore = slice.subMap.mode === 'exploration' || Boolean(slice.subMap.fogEnabled);
+    const isExplore = Boolean(slice.subMap.fogEnabled);
     if (eyebrow) {
-      eyebrow.textContent = isExplore ? `FRONTIER EXPLORATION · ${slice.subMap.name}` : `STAR MAP · ${slice.subMap.name}`;
-    }
-    if (userEl) {
-      const galaxyNames = slice.galaxies.map((g) => g.name).slice(0, 4).join(' / ');
-      userEl.textContent = `${slice.galaxies.length} 个星系 · ${slice.planets.length} 颗星球 · ${slice.links.length} 条连线${galaxyNames ? ` · ${galaxyNames}` : ''}`;
+      eyebrow.textContent = slice.subMap.name || '可知星域';
     }
     if (fogBadge) {
       if (isExplore) {
         const pct = computeFogDispelPercent(slice.planets.length);
-        fogBadge.textContent = `开拓迷雾模式 · 已点亮 ${slice.planets.length} 颗星球 · 迷雾驱散 ${pct}%（点击星球发起跃迁以驱散更多迷雾）`;
+        fogBadge.textContent = `未知暗域 · 暗雾驱散 ${pct}%`;
         fogBadge.hidden = false;
       } else {
         fogBadge.hidden = true;
       }
     }
-    // 仅在星图舞台已展开且当前子星图启用迷雾时运行迷雾渲染层
     const shouldFog = Boolean(isExplore && galaxy.classList.contains('on'));
     fogOverlay.setEnabled(shouldFog, slice.planets.length);
     if (shouldFog) fogOverlay.setLitCount(slice.planets.length);
   } else {
-    if (eyebrow) eyebrow.textContent = 'MIND GALAXY';
-    if (userEl) {
-      userEl.textContent =
-        totalPlanets > 0
-          ? `${totalGalaxies} 个星系 · ${totalPlanets} 颗星球 · ${(state.starMap.links || []).length} 条连线`
-          : '';
-    }
+    if (eyebrow) eyebrow.textContent = '可知星域';
     if (fogBadge) fogBadge.hidden = true;
     fogOverlay.setEnabled(false, 0);
   }
 
-  const foot = $('footStatus');
-  if (foot) {
-    foot.textContent =
-      totalPlanets > 0
-        ? `v0.5 / ${totalSubMaps} 张子星图 · ${totalGalaxies} 星系 · ${totalPlanets} 星球`
-        : 'v0.5 / star-atlas-live';
-  }
+  renderFoldNotice();
 
-  // 若切换星图弹窗正在打开，同步刷新缩略图
   if (!$('subMapModal').hidden) {
     renderSubMapSwitcher();
   }
@@ -528,6 +603,29 @@ function drawSubMapThumbnail(canvasEl, slice) {
     ctx.fill();
   }
 
+  // 4b. 若该星域已诞生恒星主星，在缩略图中心绘制炽金恒星光核
+  if (slice.subMap?.mainStar && !isExplore) {
+    const sx = w * 0.5;
+    const sy = h * 0.5;
+    const sunHalo = ctx.createRadialGradient(sx, sy, 1, sx, sy, 22);
+    sunHalo.addColorStop(0, 'rgba(255, 250, 232, 0.98)');
+    sunHalo.addColorStop(0.32, 'rgba(255, 214, 128, 0.65)');
+    sunHalo.addColorStop(1, 'rgba(255, 210, 122, 0)');
+    ctx.fillStyle = sunHalo;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 22, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(255, 232, 178, 0.55)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(sx - 12, sy);
+    ctx.lineTo(sx + 12, sy);
+    ctx.moveTo(sx, sy - 12);
+    ctx.lineTo(sx, sy + 12);
+    ctx.stroke();
+  }
+
   // 5. 若为「开拓」迷雾探索子星图，以包裹全部星球与连线的统一不规则有机形状驱散迷雾（与主画面一致）
   if (isExplore) {
     const pts = [...projected.values()];
@@ -622,7 +720,116 @@ function drawSubMapThumbnail(canvasEl, slice) {
   }
 }
 
+function renderSubMapFoldSection() {
+  const sec = $('subMapFoldSection');
+  const listEl = $('subMapFoldList');
+  if (!sec || !listEl) return;
+  const proposals = getActiveFoldProposals();
+  if (!proposals.length) {
+    sec.hidden = true;
+    listEl.innerHTML = '';
+    return;
+  }
+  sec.hidden = false;
+  listEl.innerHTML = '';
+  for (const prop of proposals) {
+    const row = document.createElement('div');
+    row.className = 'fold-pair-row';
+    row.innerHTML = `
+      <div class="fold-pair-info">
+        <span class="fold-pair-title">${escapeHtml(prop.baseSubMapName)} ← 并入 ← ${escapeHtml(prop.mergeSubMapName)}</span>
+        <span class="fold-pair-meta">共同领域：${escapeHtml(prop.domainLabel)} · ${prop.basePlanetCount} 颗星球为基础，并入 ${prop.mergePlanetCount} 颗星球并重构主星</span>
+      </div>
+      <button type="button" class="reader-pill-btn accent fold-exec-btn">执行星域折叠 →</button>
+    `;
+    row.querySelector('.fold-exec-btn')?.addEventListener('click', () => openFoldConfirmModal(prop));
+    listEl.appendChild(row);
+  }
+}
+
+function openFoldConfirmModal(proposal) {
+  if (!proposal) return;
+  state.pendingFoldProposal = proposal;
+  const body = $('foldConfirmBody');
+  if (body) {
+    body.innerHTML = `
+      <div class="fold-confirm-box">
+        <div class="fold-compare-grid">
+          <div class="fold-sector-card base">
+            <span class="explore-kicker">BASE SECTOR · 基础星域</span>
+            <h4>${escapeHtml(proposal.baseSubMapName)}</h4>
+            <p>${proposal.basePlanetCount} 颗已点亮星球 · 折叠后保留并更新主星</p>
+          </div>
+          <span class="fold-arrow">←</span>
+          <div class="fold-sector-card">
+            <span class="explore-kicker">MERGE SECTOR · 并入星域</span>
+            <h4>${escapeHtml(proposal.mergeSubMapName)}</h4>
+            <p>${proposal.mergePlanetCount} 颗已点亮星球 · 移入基础星域</p>
+          </div>
+        </div>
+        <p class="pstage-desc">共同归属领域：<strong>${escapeHtml(proposal.domainLabel)}</strong>。确认折叠后，两片星域的所有星球与连线将合而为一，主星信息自动更新。</p>
+        <div class="fold-confirm-actions">
+          <button type="button" class="reader-pill-btn" id="foldCancelBtn">暂不折叠</button>
+          <button type="button" class="reader-pill-btn accent" id="foldConfirmBtn">✦ 确认星域折叠</button>
+        </div>
+      </div>
+    `;
+    $('foldCancelBtn')?.addEventListener('click', () => {
+      state.dismissedFoldIds.add(proposal.id);
+      closeFoldConfirmModal();
+      renderFoldNotice();
+      toast('已暂缓折叠，您随时可在「切换星图」界面再次发起');
+    });
+    $('foldConfirmBtn')?.addEventListener('click', () => executeSectorFold(proposal));
+  }
+  $('foldBackdrop').hidden = false;
+  $('foldConfirmModal').hidden = false;
+}
+
+function closeFoldConfirmModal() {
+  $('foldBackdrop').hidden = true;
+  $('foldConfirmModal').hidden = true;
+}
+
+async function executeSectorFold(proposal) {
+  closeFoldConfirmModal();
+  closeSubMapModal();
+  try {
+    const res = await cosmicTransition.run(
+      {
+        mode: 'fold',
+        ...pickCosmicCopy('fold'),
+        minDurationMs: 1050,
+      },
+      async () =>
+        api('/api/starmap/fold', {
+          method: 'POST',
+          body: {
+            baseSubMapId: proposal.baseSubMapId,
+            mergeSubMapId: proposal.mergeSubMapId,
+          },
+        }),
+    );
+    state.starMap = res.starMap;
+    pushStarMapToOriginalGalaxy({ resetCamera: true });
+    toast(`星域折叠完成！已合入「${res.baseSubMap?.name || ''}」并更新星域主星`);
+    const starId = res.baseSubMap?.mainStar?.id;
+    if (starId && galaxyScene) {
+      setTimeout(() => {
+        try {
+          galaxyScene.selectNodeById(starId);
+        } catch {
+          // ignore
+        }
+      }, 380);
+    }
+  } catch (err) {
+    toast(`星域折叠失败：${err.message}`);
+  }
+}
+
 function renderSubMapSwitcher() {
+  renderSubMapFoldSection();
   const grid = $('subMapGrid');
   if (!grid) return;
   const subMaps = Array.isArray(state.starMap?.subMaps) ? state.starMap.subMaps : [];
@@ -700,15 +907,13 @@ function closeSubMapModal() {
 
 async function switchToSubMap(subMapId) {
   const targetMeta = (state.starMap?.subMaps || []).find((m) => m.id === subMapId);
-  const isExplore = targetMeta?.mode === 'exploration' || Boolean(targetMeta?.fogEnabled);
+  const isExplore = Boolean(targetMeta?.fogEnabled);
   closeSubMapModal();
   try {
     const updated = await cosmicTransition.run(
       {
         mode: isExplore ? 'frontier' : 'submap',
-        kicker: isExplore ? 'FRONTIER SECTOR · 迷雾星域切换' : 'SECTOR SHIFT · 切换知识子星图',
-        title: targetMeta?.name ? `前往「${targetMeta.name}」` : '正在切换星域坐标',
-        sub: isExplore ? '正在校准未知迷雾边界与已点亮星球坐标...' : '正在重新校准星系轨道与星链拓扑...',
+        ...pickCosmicCopy(isExplore ? 'frontier' : 'submap'),
         minDurationMs: 680,
       },
       async () => {
@@ -723,7 +928,7 @@ async function switchToSubMap(subMapId) {
     );
     const active = getActiveSubMap(updated);
     if (active) {
-      toast(`已切换至「${active.name}」${active.fogEnabled ? '（迷雾开拓模式）' : ''}`);
+      toast(`已抵达「${active.name}」`);
     }
   } catch (err) {
     toast(`切换星图失败：${err.message}`);
@@ -788,9 +993,7 @@ async function loadFrontierHotTopics({ nextBatch = false, openModalAfter = false
     const res = await cosmicTransition.run(
       {
         mode: 'frontier',
-        kicker: nextBatch ? 'FRONTIER REFRESH · 扫描新一批星域热点' : 'FRONTIER SCAN · 探索知识前沿热点',
-        title: nextBatch ? '正在为你切换下一批知识热点' : '正在筛选具启发性的前沿知识话题',
-        sub: '正在调用知乎搜索工具并过滤娱乐八卦与非知识噪音，精选 4 个高价值开拓方向...',
+        ...pickCosmicCopy('frontier'),
         minDurationMs: 720,
       },
       async () =>
@@ -908,11 +1111,7 @@ async function startFrontierHotTopic(topic, btn) {
   try {
     await pioneerController.launch(
       { sourceMode: 'frontier', route: 'hot_topic', topicId: topic.topicId },
-      {
-        kicker: 'PIONEER · 开启新星域拓星引导',
-        title: `正在检视「${topic.title}」`,
-        sub: '拓星 Agent 正在预读代表性知乎源帖并归纳学习所需的前置知识与调查问题...',
-      },
+      pickCosmicCopy('frontier'),
     );
   } catch (err) {
     toast(`开启拓星引导失败：${err.message}`);
@@ -928,11 +1127,7 @@ async function startFrontierCustomTopic(customTopic) {
   try {
     await pioneerController.launch(
       { sourceMode: 'frontier', route: 'custom_topic', customTopic },
-      {
-        kicker: 'PIONEER · 探索未知星域',
-        title: `正在检索并检视「${customTopic}」`,
-        sub: '正在调用知乎搜索查找高互动代表帖，预读内容并归纳学习所需前置知识...',
-      },
+      pickCosmicCopy('frontier'),
     );
     $('frontierCustomForm')?.reset();
   } catch (err) {
@@ -950,11 +1145,7 @@ async function acceptTopFrontierSuggestion() {
   try {
     await pioneerController.launch(
       { sourceMode: 'frontier', route: 'suggestion', suggestionId: top.suggestionId },
-      {
-        kicker: 'NEW DOMAIN PIONEER · 新领域拓星引导',
-        title: `正在检视「${top.domain}」新星球`,
-        sub: '拓星 Agent 正在以你的最新浏览记录为源数据归纳前置知识，准备开启四阶段引导...',
-      },
+      pickCosmicCopy('frontier'),
     );
   } catch (err) {
     toast(`启动拓星引导失败：${err.message}`);
@@ -1172,15 +1363,13 @@ async function openGalaxy({ skipBlackHole = false } = {}) {
 
   if (!skipBlackHole && !reduceMotion.matches) {
     const activeMap = getActiveSubMap(state.starMap);
-    const isExplore = activeMap?.mode === 'exploration' || Boolean(activeMap?.fogEnabled);
+    const isExplore = Boolean(activeMap?.fogEnabled);
     bhActive = true;
     try {
       await cosmicTransition.run(
         {
           mode: isExplore ? 'frontier' : 'warp',
-          kicker: isExplore ? 'FRONTIER SECTOR · 迷雾星域启航' : 'MIND GALAXY · 星际轨道启航',
-          title: activeMap?.name ? `正在进入「${activeMap.name}」` : '正在展开你的三维知识星图',
-          sub: '正在校准三维星系坐标与知识星链拓扑...',
+          ...pickCosmicCopy(isExplore ? 'frontier' : 'warp'),
           minDurationMs: 760,
         },
         async () => {
@@ -1206,6 +1395,7 @@ async function closeGalaxy() {
   galaxyClosing = true;
   fogOverlay.stop();
   pioneerController?.close();
+  closeFoldConfirmModal();
   closeReaderModal();
   closeWarpModal();
   closeFrontierModal();
@@ -1214,9 +1404,7 @@ async function closeGalaxy() {
   await cosmicTransition.run(
     {
       mode: 'portal',
-      kicker: 'QUOTATION · 返航主星视角',
-      title: '返回封面星球',
-      sub: '正在切回主星球观测轨道...',
+      ...pickCosmicCopy('portal'),
       forceDark: false,
       minDurationMs: 460,
     },
@@ -1276,9 +1464,7 @@ async function openWarpModal(planetMeta) {
     const session = await cosmicTransition.run(
       {
         mode: 'warp',
-        kicker: isExplore ? 'FRONTIER WARP · 探索航道联想' : 'WARP SCAN · 知识跃迁航道扫描',
-        title: `正在围绕「${pointName.slice(0, 18)}」联想跃迁目标`,
-        sub: '跃迁 Agent 正在结合该知识点与出处调用知乎搜索工具，优选 3 篇高互动知识帖子...',
+        ...pickCosmicCopy('warp'),
         minDurationMs: 760,
       },
       async () =>
@@ -1399,9 +1585,7 @@ async function openProvenanceReader(src) {
     const res = await cosmicTransition.run(
       {
         mode: 'warp',
-        kicker: 'PROVENANCE READER · 正在加载出处全文',
-        title: `打开「${(src.title || '知乎原帖').slice(0, 22)}」`,
-        sub: '正在以你的知乎账号装载站内阅读全文...',
+        ...pickCosmicCopy('reading'),
         minDurationMs: 520,
       },
       async () =>
@@ -1432,11 +1616,7 @@ async function selectWarpTarget(warpId, target, triggerBtn) {
   try {
     await pioneerController.launch(
       { sourceMode: 'warp', warpId, targetKey: target.key, target },
-      {
-        kicker: 'WARP PIONEER · 跃迁至新星球检视',
-        title: `正在抵达「${(target.title || '新知识星球').slice(0, 20)}」`,
-        sub: '拓星 Agent 正在预读目标知乎帖子、提炼前置知识并生成 2~3 个背景调查问题...',
-      },
+      pickCosmicCopy('pioneer'),
     );
   } catch (err) {
     toast(`启动跃迁拓星失败：${err.message}`);
@@ -1580,37 +1760,28 @@ function connectSse() {
 
 function bindEvents() {
   planet.addEventListener('click', () => openGalaxy());
-  $('openKnowledge').addEventListener('click', () => openGalaxy());
-  $('openWorkbench').addEventListener('click', () => {
-    cosmicTransition.navigate('/workbench', {
-      kicker: 'ORBITAL STATION · 前往数据工作台',
-      title: '进入知乎数据采集与 Agent 工作台',
-      sub: '正在建立观测航站连接...',
-    });
-  });
-  $('topWorkbenchBtn').addEventListener('click', () => {
-    cosmicTransition.navigate('/workbench', {
-      kicker: 'ORBITAL STATION · 前往数据工作台',
-      title: '进入知乎数据采集与 Agent 工作台',
-      sub: '正在建立观测航站连接...',
-    });
+  $('topWorkbenchBtn')?.addEventListener('click', () => {
+    cosmicTransition.navigate('/workbench', { mode: 'portal', ...pickCosmicCopy('portal') });
   });
   $('galaxyConnectWorkbench')?.addEventListener('click', (e) => {
     e.preventDefault();
-    cosmicTransition.navigate('/workbench', {
-      kicker: 'ORBITAL STATION · 前往数据工作台',
-      title: '进入知乎数据采集与 Agent 工作台',
-      sub: '正在建立观测航站连接...',
-    });
+    cosmicTransition.navigate('/workbench', { mode: 'portal', ...pickCosmicCopy('portal') });
   });
   galaxyBack.addEventListener('click', () => closeGalaxy());
   galaxyEmptyBack?.addEventListener('click', () => closeGalaxy());
 
-  // 子星图切换器 & 开拓新域入口
+  // 子星图切换器、星域折叠与开拓新域入口
   $('galaxySwitchMapBtn')?.addEventListener('click', openSubMapModal);
   $('subMapModalClose')?.addEventListener('click', closeSubMapModal);
   $('subMapBackdrop')?.addEventListener('click', closeSubMapModal);
   $('subMapOpenFrontierBtn')?.addEventListener('click', () => openFrontierModal({ tab: 'hot' }));
+
+  $('galaxyFoldNoticeBtn')?.addEventListener('click', () => {
+    const visible = getActiveFoldProposals().filter((p) => !state.dismissedFoldIds.has(p.id));
+    if (visible.length > 0) openFoldConfirmModal(visible[0]);
+  });
+  $('foldModalClose')?.addEventListener('click', closeFoldConfirmModal);
+  $('foldBackdrop')?.addEventListener('click', closeFoldConfirmModal);
 
   $('galaxyFrontierBtn')?.addEventListener('click', () => openFrontierModal({ tab: 'hot' }));
   $('frontierModalClose')?.addEventListener('click', closeFrontierModal);
@@ -1676,6 +1847,10 @@ function bindEvents() {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (pioneerController?.handleEscape()) return;
+    if (!$('foldConfirmModal').hidden) {
+      closeFoldConfirmModal();
+      return;
+    }
     if (!$('readerModal').hidden) {
       closeReaderModal();
       return;
@@ -1703,8 +1878,19 @@ function bindEvents() {
   });
 }
 
+function applyRotatingCoverCopy() {
+  const hero = pickCosmicCopy('coverHero');
+  const titleEl = $('coverTitle');
+  const ledeEl = $('coverLede');
+  const stageEl = $('stageLabel');
+  if (titleEl && hero.titleHtml) titleEl.innerHTML = hero.titleHtml;
+  if (ledeEl && hero.lede) ledeEl.textContent = hero.lede;
+  if (stageEl && hero.stage) stageEl.textContent = hero.stage;
+}
+
 async function bootstrap() {
   cosmicTransition.playArrivalIfPending();
+  applyRotatingCoverCopy();
   pioneerController = createPioneerController({
     api,
     toast,
@@ -1755,11 +1941,7 @@ async function bootstrap() {
       pioneerController
         .launch(
           { sourceMode: 'frontier', route: 'suggestion', suggestionId: sugId },
-          {
-            kicker: 'NEW DOMAIN PIONEER · 新领域拓星引导',
-            title: '正在检视新领域星球全貌',
-            sub: '拓星 Agent 正在读取你的最新浏览记录并归纳前置知识...',
-          },
+          pickCosmicCopy('frontier'),
         )
         .catch((err) => toast(`启动拓星失败：${err.message}`));
     }

@@ -800,3 +800,138 @@ test('星球探索 · 拓星阅读引导子模块：四阶段闭环（前置背�
     }
   });
 });
+
+test('主星预留禁区、迷雾完全驱散自动生成主星与同大领域「星域折叠」互斥侦测及合流更新主星', async () => {
+  await withTempDir(async (dir) => {
+    const app = await createStarAtlasApp({
+      dataDir: path.join(dir, 'data'),
+      secretsDir: path.join(dir, '.data'),
+      getModelOverride: async () => ({ model: null, modelName: null }),
+    });
+
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${app.server.address().port}`;
+
+    try {
+      // 1. 演示同步建图 -> 验证已完成点亮的常规星图自动生成主星，且所有星球均位于主星预留禁区外
+      await fetch(`${base}/api/collection/sync-demo`, { method: 'POST' });
+      let sm = await (await fetch(`${base}/api/starmap`)).json();
+      const techSubMap = sm.subMaps.find((m) => m.id === 'submap-tech');
+      assert.ok(techSubMap?.mainStar?.id, '已完成点亮的星域必须自动生成主星（恒星）');
+      assert.ok(techSubMap.mainStarZone?.radius >= 90, '每个星域应预设主星禁区');
+      const techPlanets = sm.planets.filter((p) => p.subMapId === techSubMap.id);
+      assert.ok(
+        techPlanets.every((p) => {
+          const z = techSubMap.mainStarZone;
+          return Math.hypot(p.pos.x - z.center.x, p.pos.y - z.center.y, p.pos.z - z.center.z) >= z.radius;
+        }),
+        '所有星球均不得落入星域预留的主星禁区内',
+      );
+
+      // 2. 创建两个同属「人工智能」的迷雾探索星图：先放入 3 颗星（仍在迷雾中），验证此时不会触发折叠也不会诞生主星
+      const { subMap: ex1 } = await app.starMapStore.createExplorationSubMap({
+        name: '世界模型探索域',
+        topic: '世界模型',
+        domain: '人工智能',
+      });
+      for (let i = 1; i <= 3; i += 1) {
+        await fetch(`${base}/api/planets`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            domain: '人工智能',
+            knowledgePoint: `世界模型机制 ${i}`,
+            summary: `世界模型预测控制原理要点 ${i}`,
+            weight: 70 + i * 5,
+            targetSubMapId: ex1.id,
+          }),
+        });
+      }
+      sm = await (await fetch(`${base}/api/starmap`)).json();
+      const ex1Mid = sm.subMaps.find((m) => m.id === ex1.id);
+      assert.equal(ex1Mid.fogEnabled, true, '未满额驱散前应维持迷雾状态');
+      assert.equal(ex1Mid.mainStar, null, '迷雾未完全驱散前不应生成主星');
+      assert.equal(
+        sm.foldProposals.some((fp) => fp.baseSubMapId === ex1.id || fp.mergeSubMapId === ex1.id),
+        false,
+        '处于迷雾开拓状态的星域不得触发星域折叠',
+      );
+
+      // 3. 继续点亮至 8 颗星 -> 迷雾 100% 完全驱散 -> 自动生成主星，且侦测到与 submap-tech 属于同一大领域触发「星域折叠」
+      for (let i = 4; i <= 8; i += 1) {
+        await fetch(`${base}/api/planets`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            domain: '人工智能',
+            knowledgePoint: `世界模型机制 ${i}`,
+            summary: `世界模型预测控制原理要点 ${i}`,
+            weight: 60 + i * 4,
+            targetSubMapId: ex1.id,
+          }),
+        });
+      }
+      sm = await (await fetch(`${base}/api/starmap`)).json();
+      const ex1Cleared = sm.subMaps.find((m) => m.id === ex1.id);
+      assert.equal(ex1Cleared.fogEnabled, false, '达到阈值后迷雾应完全驱散');
+      assert.ok(ex1Cleared.mainStar?.id, '迷雾完全驱散后必须自动诞生主星');
+
+      // 4. 再点亮第 3 张同属人工智能的已点亮星图 -> 验证同一星域绝不同时出现在多个折叠请求中
+      const { subMap: ex2 } = await app.starMapStore.createExplorationSubMap({
+        name: '具身智能探索域',
+        topic: '具身智能',
+        domain: '人工智能',
+      });
+      for (let i = 1; i <= 8; i += 1) {
+        await fetch(`${base}/api/planets`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            domain: '人工智能',
+            knowledgePoint: `具身智能控制 ${i}`,
+            summary: `具身智能多模态控制要点 ${i}`,
+            weight: 65 + i * 3,
+            targetSubMapId: ex2.id,
+          }),
+        });
+      }
+      sm = await (await fetch(`${base}/api/starmap`)).json();
+      assert.ok(sm.foldProposals.length >= 1, '同大领域的两个已点亮星域应触发星域折叠建议');
+      const seenInFold = new Set();
+      for (const fp of sm.foldProposals) {
+        assert.ok(!seenInFold.has(fp.baseSubMapId), '同一个星域不得同时处于多个折叠请求中');
+        assert.ok(!seenInFold.has(fp.mergeSubMapId), '同一个星域不得同时处于多个折叠请求中');
+        seenInFold.add(fp.baseSubMapId);
+        seenInFold.add(fp.mergeSubMapId);
+        assert.ok(fp.basePlanetCount >= fp.mergePlanetCount, '星球更多的星域必须作为折叠基础');
+      }
+
+      // 5. 执行「星域折叠」-> 星球较少星域并入较多星域，且基础星域主星信息同步更新
+      const targetFold = sm.foldProposals[0];
+      const expectedTotal = targetFold.basePlanetCount + targetFold.mergePlanetCount;
+      const foldRes = await fetch(`${base}/api/starmap/fold`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          baseSubMapId: targetFold.baseSubMapId,
+          mergeSubMapId: targetFold.mergeSubMapId,
+        }),
+      }).then((r) => r.json());
+
+      assert.equal(foldRes.ok, true);
+      assert.equal(foldRes.baseSubMap.id, targetFold.baseSubMapId);
+      assert.equal(
+        foldRes.baseSubMap.mainStar.planetIds.length,
+        expectedTotal,
+        '折叠完成后基础星域的主星信息必须更新包含合并后的全部星球',
+      );
+      assert.equal(
+        foldRes.starMap.subMaps.some((m) => m.id === targetFold.mergeSubMapId),
+        false,
+        '被并入的旧星域应已折叠移除',
+      );
+    } finally {
+      await app.close();
+    }
+  });
+});

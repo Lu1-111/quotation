@@ -1,5 +1,6 @@
 // 独立数据工作台页面控制器（支持浏览器内知乎官方 OAuth 授权 + 工作台页面内扫码登录 + 实时多智能体管线）
-import { cosmicTransition } from './cosmic-transition.js';
+import { cosmicTransition } from './cosmic-transition.js?v=2';
+import { pickCosmicCopy } from './cosmic-copy.js?v=1';
 
 const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
@@ -384,9 +385,7 @@ function bindEvents() {
       await cosmicTransition.run(
         {
           mode: 'submap',
-          kicker: 'OFFICIAL SYNC · 知乎官方接口同步',
-          title: '正在同步官方创作与收藏至知识星图',
-          sub: '正在拉取授权数据并触发画像、转换与星图写入 Agent...',
+          ...pickCosmicCopy('sync'),
           minDurationMs: 760,
         },
         async () => {
@@ -426,9 +425,7 @@ function bindEvents() {
       await cosmicTransition.run(
         {
           mode: 'submap',
-          kicker: 'DATA SYNC · 正在同步知乎浏览星轨',
-          title: '高速采集浏览历史并生成三维星图',
-          sub: '正在同步知乎阅读记录 → 生成知识画像 → 提炼知识点 → 实时写入 3D 星图...',
+          ...pickCosmicCopy('sync'),
           minDurationMs: 820,
         },
         async () => {
@@ -451,9 +448,7 @@ function bindEvents() {
       await cosmicTransition.run(
         {
           mode: 'submap',
-          kicker: 'DEMO SYNC · 演示星图构建',
-          title: '正在编织示例知识星系',
-          sub: '正在串联画像、数据转换与星图写入 Agent 构建完整 3D 星图...',
+          ...pickCosmicCopy('sync'),
           minDurationMs: 760,
         },
         async () => {
@@ -473,9 +468,7 @@ function bindEvents() {
       await cosmicTransition.run(
         {
           mode: 'portal',
-          kicker: 'PROFILE AGENT · 知识画像演算',
-          title: '正在重新分析你的知识偏好画像',
-          sub: '画像 Agent 正在归纳你的领域分布与核心主题...',
+          ...pickCosmicCopy('sync'),
           forceDark: false,
           minDurationMs: 680,
         },
@@ -514,9 +507,7 @@ function bindEvents() {
       await cosmicTransition.run(
         {
           mode: 'submap',
-          kicker: 'ATLAS REBUILD · 星图拓扑重构',
-          title: '正在重新排布全部三维知识星系',
-          sub: '星图写入 Agent 正在重新计算领域归并与星链拓扑...',
+          ...pickCosmicCopy('submap'),
           minDurationMs: 740,
         },
         async () => {
@@ -554,30 +545,18 @@ function bindEvents() {
     }
   });
 
-  // 跨页链接启用宇宙星际轨道转场（平滑衔接加载过程）
+  // 跨页链接启用情境宇宙转场
   document.querySelectorAll('a[href="/"], a[href="/#galaxy"], a[href="/#frontier"]').forEach((link) => {
     link.addEventListener('click', (e) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
       const href = link.getAttribute('href');
       if (href === '/#frontier') {
-        cosmicTransition.navigate(href, {
-          kicker: 'FRONTIER GATE · 开启开拓航道',
-          title: '前往未知领域开拓星图',
-          sub: '正在加载知识热点与探索控制台...',
-        });
+        cosmicTransition.navigate(href, { mode: 'frontier', ...pickCosmicCopy('frontier') });
       } else if (href === '/#galaxy') {
-        cosmicTransition.navigate(href, {
-          kicker: 'MIND GALAXY · 返回三维星图',
-          title: '正在跃迁至你的知识星系',
-          sub: '正在载入最新星图坐标与星链拓扑...',
-        });
+        cosmicTransition.navigate(href, { mode: 'warp', ...pickCosmicCopy('warp') });
       } else {
-        cosmicTransition.navigate(href, {
-          kicker: 'QUOTATION · 返回封面星球',
-          title: '返回星图首页',
-          sub: '正在切回主星球视角...',
-        });
+        cosmicTransition.navigate(href, { mode: 'portal', ...pickCosmicCopy('portal') });
       }
     });
   });
@@ -587,9 +566,8 @@ function bindEvents() {
     const suggestionId = banner?.dataset?.suggestionId;
     if (!suggestionId) return;
     cosmicTransition.navigate(`/#pioneer-suggestion=${encodeURIComponent(suggestionId)}`, {
-      kicker: 'PIONEER GATE · 进入新领域拓星检视',
-      title: '前往星球俯瞰检视与拓星引导',
-      sub: '正在载入新领域源数据与四阶段拓星引导舱...',
+      mode: 'frontier',
+      ...pickCosmicCopy('frontier'),
     });
   });
 

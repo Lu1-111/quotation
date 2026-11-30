@@ -7,6 +7,7 @@
 // 5. 权重视觉编码：星球大小与亮度严格随权重单调递增（权重越高，星球越大越亮）。
 import { EventEmitter } from 'node:events';
 import { generateStructuredJson } from './llm.mjs';
+import { DEFAULT_MAIN_STAR_ZONE, enforceOutsideMainStarZone } from '../db/star-map-store.mjs';
 
 // 12 组高对比、协调的星图分支 RGB 色板（确保不同分支色彩鲜明区分，同分支严格同色）
 export const BRANCH_PALETTE = Object.freeze([
@@ -140,14 +141,16 @@ function pickDistinctBranchColor(galaxy, allGalaxies) {
   return [...BRANCH_PALETTE[totalBranches % BRANCH_PALETTE.length]];
 }
 
-// 为星球计算位于其所属星系与分支扇区内的无碰撞 3D 坐标
-function computePlanetPosition(galaxy, branch, existingPlanets, weight) {
+// 为星球计算位于其所属星系与分支扇区内的无碰撞 3D 坐标（严格排除星域预留的主星禁区）
+function computePlanetPosition(galaxy, branch, existingPlanets, weight, mainStarZone = DEFAULT_MAIN_STAR_ZONE) {
   const branchIndex = Math.max(0, (galaxy.branches || []).findIndex((b) => b.id === branch.id));
   const branchCount = Math.max(1, (galaxy.branches || []).length);
   const baseAngle = branch.sectorAngle ?? (branchIndex * 2.3999632) % (Math.PI * 2);
 
   const peersInBranch = existingPlanets.filter((p) => p.galaxyId === galaxy.id && p.branchId === branch.id);
   const rank = peersInBranch.length;
+  const zone = mainStarZone || DEFAULT_MAIN_STAR_ZONE;
+  const minZoneDist = (Number(zone.radius) || 95) + 16;
 
   // 权重越高越靠近分支主干与星系内圈，形成星核—星臂层次感
   const weightPull = 1 - ((Math.max(1, Math.min(100, weight)) - 1) / 99) * 0.42;
@@ -156,14 +159,21 @@ function computePlanetPosition(galaxy, branch, existingPlanets, weight) {
   for (let attempt = 0; attempt < 28; attempt += 1) {
     const spread = ((attempt % 7) - 3) * 0.16 + (rank % 3 - 1) * 0.22;
     const angle = baseAngle + spread + Math.floor(attempt / 7) * 0.35;
-    const radialDist = (44 + rank * 22 + attempt * 7) * weightPull + (branchCount > 1 ? 18 : 0);
+    const radialDist = (64 + rank * 24 + attempt * 8) * weightPull + (branchCount > 1 ? 22 : 0);
     const yOffset = Math.sin((rank + attempt + 1) * 1.7 + branchIndex) * (32 + rank * 6);
 
-    const candidate = {
+    const rawCandidate = {
       x: Number((galaxy.center.x + Math.cos(angle) * radialDist).toFixed(2)),
       y: Number((galaxy.center.y + yOffset).toFixed(2)),
       z: Number((galaxy.center.z + Math.sin(angle) * radialDist).toFixed(2)),
     };
+    const candidate = enforceOutsideMainStarZone(rawCandidate, zone, `${galaxy.id}:${branch.id}:${rank}:${attempt}`);
+    const distToStar = Math.hypot(
+      candidate.x - zone.center.x,
+      candidate.y - zone.center.y,
+      candidate.z - zone.center.z,
+    );
+    if (distToStar < minZoneDist - 1 && attempt < 27) continue;
 
     const minDist = existingPlanets.reduce((min, p) => {
       const dx = p.pos.x - candidate.x;
@@ -403,7 +413,8 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
     const scopedPeers = entry.targetSubMapId
       ? starMap.planets.filter((p) => p.subMapId === entry.targetSubMapId)
       : starMap.planets;
-    const pos = computePlanetPosition(galaxy, branch, scopedPeers, metrics.weight);
+    const ownerSubMap = (starMap.subMaps || []).find((m) => m.id === (entry.targetSubMapId || galaxy.subMapId));
+    const pos = computePlanetPosition(galaxy, branch, scopedPeers, metrics.weight, ownerSubMap?.mainStarZone);
 
     const planet = {
       id: entry.id,

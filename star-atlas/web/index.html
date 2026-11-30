@@ -2,10 +2,10 @@
 <html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="utf-8">
-<title>报价 / QUOTATION</title>
+<title>可知星域 / NOOSPHERE</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#e9edf2">
-<meta name="description" content="从知乎阅读足迹提炼你的三维知识星图与个人知识体系。">
+<meta name="description" content="可知星域 —— 漫游于你亲手点亮的三维认知宇宙。">
 <script>
   /* 沿用原版主题初始化：默认浅色新拟态，支持 ?theme=dark 与 localStorage 记忆 */
   try {
@@ -17,15 +17,15 @@
 </script>
 <link rel="stylesheet" href="./src/theme.css?v=14">
 <link rel="stylesheet" href="./src/cover.css?v=38">
-<link rel="stylesheet" href="./src/atlas.css?v=8">
+<link rel="stylesheet" href="./src/atlas.css?v=9">
 </head>
 <body class="page-cover" data-view="cover">
 
 <header class="topbar">
   <div class="topbar-left">
     <div class="brand">
-      <span class="brand-cn">报价</span>
-      <span class="brand-en">QUOTATION</span>
+      <span class="brand-cn">可知星域</span>
+      <span class="brand-en">NOOSPHERE</span>
     </div>
   </div>
 
@@ -63,33 +63,24 @@
 <main class="cover">
 
   <div class="stage">
-    <p class="galaxy-label">YOUR MIND GALAXY</p>
+    <p class="galaxy-label">NOOSPHERE</p>
     <div class="planet-wrap">
       <div class="orbit" aria-hidden="true"></div>
-      <button class="planet" id="planet" type="button" aria-label="进入我的三维知识星图">
+      <button class="planet" id="planet" type="button" aria-label="步入可知星域">
         <canvas class="planet-liquid" id="planetLiquid" aria-hidden="true"></canvas>
         <span class="planet-glow" aria-hidden="true"></span>
       </button>
     </div>
-    <p class="stage-label" id="stageLabel"><span class="mono">01</span> 世界观</p>
+    <p class="stage-label" id="stageLabel">轻触星核，步入星海</p>
   </div>
 
-  <!-- 原版封面主标题与双按钮入口（已移除旧观点交锋与下滑旧板块） -->
+  <!-- 极简宇宙封面标语（随机诗意轮换，已移除多余按钮与页脚统计） -->
   <section class="intro demo-intro" id="demoCoverIntro">
-    <h1>你的阅读，<br>正在长成一片星图。</h1>
-    <p class="lede">从知乎浏览足迹里过滤噪音、提炼知识点，实时编织属于你的三维知识星系。</p>
-
-    <div class="actions">
-      <button class="btn btn-primary" id="openKnowledge" type="button">我的知识星图</button>
-      <button class="btn btn-ghost" id="openWorkbench" type="button">知乎登录与采集</button>
-    </div>
+    <h1 id="coverTitle">思想落处，<br>皆成星辰。</h1>
+    <p class="lede" id="coverLede">漫游于你亲手点亮的认知深空，听见群星回响。</p>
   </section>
 
 </main>
-
-<footer class="foot">
-  <span class="mono" id="footStatus">v0.4 / star-atlas-live</span>
-</footer>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
@@ -105,13 +96,16 @@
   <canvas class="fog-canvas" id="fogCanvas" aria-hidden="true" hidden></canvas>
 
   <div class="galaxy-hud">
-    <p class="galaxy-eyebrow" id="galaxyEyebrow">MIND GALAXY</p>
-    <p class="galaxy-user" id="galaxyUser"></p>
+    <p class="galaxy-eyebrow" id="galaxyEyebrow">NOOSPHERE</p>
     <div class="galaxy-fog-badge" id="galaxyFogBadge" hidden></div>
     <div class="galaxy-hud-actions">
       <button class="galaxy-reset" id="galaxyReset" type="button">↺ 复位星图</button>
       <button class="galaxy-reset" id="galaxySwitchMapBtn" type="button">✦ 切换星图</button>
       <button class="galaxy-reset primary-pill" id="galaxyFrontierBtn" type="button">✦ 开拓新域</button>
+    </div>
+    <!-- 同大领域已点亮星域侦测到可「星域折叠」时，显示于切换星图正下方 -->
+    <div class="galaxy-fold-row" id="galaxyFoldRow" hidden>
+      <button class="galaxy-reset fold-notice-pill" id="galaxyFoldNoticeBtn" type="button">✦ 可进行星域折叠</button>
     </div>
   </div>
 
@@ -135,7 +129,7 @@
   </div>
 
   <p class="galaxy-hint" id="galaxyHint">
-    <span class="hint-desktop">拖动转视角 · WASD 移动 · 点击节点</span>
+    <span class="hint-desktop">拖动转视角 · WASD 移动 · Space 上升 · Shift 下降 · 点击节点</span>
     <span class="hint-mobile">拖动转视角 · 点击节点</span>
   </p>
 
@@ -171,8 +165,30 @@
       </div>
     </header>
     <div class="explore-body">
+      <!-- 切换星图界面内的「星域折叠」常驻入口（显示全部可进行的星域折叠操作） -->
+      <section class="submap-fold-section" id="subMapFoldSection" hidden>
+        <div class="submap-fold-head">
+          <span class="explore-kicker">SECTOR FOLDING · 同域星域折叠</span>
+          <p class="submap-fold-hint">以下已点亮星域属于同一知识大领域，可折叠合二为一并重构主星。</p>
+        </div>
+        <div class="submap-fold-list" id="subMapFoldList"></div>
+      </section>
       <div class="submap-grid" id="subMapGrid"></div>
     </div>
+  </section>
+
+  <!-- 星域折叠确认弹窗（从星图左上角提示触发） -->
+  <div class="explore-backdrop" id="foldBackdrop" hidden></div>
+  <section class="explore-modal fold-modal" id="foldConfirmModal" role="dialog" aria-modal="true" aria-label="确认星域折叠" hidden>
+    <header class="explore-head">
+      <div>
+        <p class="explore-kicker">SECTOR FOLDING · 维度合流</p>
+        <h2 class="explore-title">侦测到可折叠的同源星域</h2>
+        <p class="explore-sub">两个已点亮星域属于同一知识大领域，将以星球更多者为基础合而为一，并同步更新星域主星。</p>
+      </div>
+      <button class="explore-close" id="foldModalClose" type="button" aria-label="关闭">×</button>
+    </header>
+    <div class="explore-body" id="foldConfirmBody"></div>
   </section>
 
   <!-- 星球探索 · 开拓子模块发起面板（热点知识话题 + 换一批 / 自定义兴趣主题） -->
@@ -351,6 +367,6 @@
   </section>
 </section>
 
-<script type="module" src="./src/app-ui.js?v=13"></script>
+<script type="module" src="./src/app-ui.js?v=14"></script>
 </body>
 </html>

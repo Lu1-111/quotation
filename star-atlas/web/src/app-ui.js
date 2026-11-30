@@ -1,10 +1,12 @@
 // Star Atlas 封面与星图控制器：
-// - 100% 沿用远程 origin/main 原版 galaxy.js（零修改）与原版封面/黑洞坍缩交互
+// - 封面进入分层渲染的知识星图，共用相机处理星体取景、选中和复位。
 // - 数据桥接：将星图写入 Agent 生成的 star-map.json 按当前子星图（subMaps）映射为原版 galaxy.js 节点
 // - 支持「星球探索」两大子模块：跃迁（Warp + 站内一体化阅读器）与开拓（Frontier 热点/自选/新领域触发 + 黑暗迷雾驱散 + 缩略图子星图切换器）
-import { createGalaxy } from './galaxy.js?v=3';
+import { createAtlasOrbits } from './atlas-orbits.js?v=2';
+import { createStellarRenderer } from './stellar-surface.js?v=7';
+import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=12';
 import { createLiquidPlanet } from './planet-liquid.js';
-import { createFogOverlay } from './fog-overlay.js?v=5';
+import { createFogOverlay } from './fog-overlay.js?v=6';
 import { cosmicTransition } from './cosmic-transition.js?v=2';
 import { pickCosmicCopy } from './cosmic-copy.js?v=1';
 import { createPioneerController } from './pioneer-ui.js?v=2';
@@ -60,7 +62,7 @@ const state = {
 };
 
 let galaxyScene = null;
-const fogOverlay = createFogOverlay(fogCanvas, () => (galaxyScene ? galaxyScene.getProjectedNodes() : []));
+const fogOverlay = createFogOverlay(fogCanvas, () => galaxyScene?.getProjectedNodes() || [], () => galaxyScene?.getSceneTime() || 0);
 let pioneerController = null;
 let switching = false;
 let bhActive = false;
@@ -271,6 +273,41 @@ function renderPlanetProvenance(meta) {
     const wrap = document.createElement('div');
     wrap.className = 'ks-box';
 
+    const inspectButton = document.createElement('button');
+    inspectButton.type = 'button';
+    inspectButton.className = 'node-card-collapse';
+    inspectButton.textContent = '近距离观察恒星';
+    const bands = document.createElement('div');
+    bands.className = 'stellar-bands';
+    bands.setAttribute('role', 'group');
+    bands.setAttribute('aria-label', '恒星观测波段');
+    const refreshBand = () => {
+      const current = galaxyScene?.getStellarBand();
+      inspectButton.hidden = Boolean(current);
+      bands.hidden = !current;
+      for (const button of bands.children) {
+        button.setAttribute('aria-pressed', String(current === button.value));
+      }
+    };
+    for (const [value, label] of [['white', '白光'], ['304', '极紫外 304 Å · 伪彩色']]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.value = value;
+      button.textContent = label;
+      button.addEventListener('click', () => {
+        galaxyScene?.inspectNodeById(star.id, value);
+        refreshBand();
+      });
+      bands.appendChild(button);
+    }
+    inspectButton.addEventListener('click', () => {
+      galaxyScene?.inspectNodeById(star.id, '304');
+      refreshBand();
+      bands.lastElementChild.focus({ preventScroll: true });
+    });
+    refreshBand();
+    wrap.append(inspectButton, bands);
+
     const heading = document.createElement('p');
     heading.className = 'ks-title';
     heading.textContent = `已点亮星球（${listPlanets.length} 颗 · 点击立即跳转）`;
@@ -433,6 +470,7 @@ function pushStarMapToOriginalGalaxy({ resetCamera = false } = {}) {
   scene.setGraphData(nodes, {
     graphVersion: state.renderSeq,
     knowledgeSources: renderPlanetProvenance,
+    skyId: slice.subMap?.id || "submap-tech",
   });
   if (resetCamera && typeof scene.reset === 'function') {
     scene.reset();
@@ -443,6 +481,7 @@ function pushStarMapToOriginalGalaxy({ resetCamera = false } = {}) {
     emptyEl.hidden = nodes.length > 0;
   }
 
+  $('galaxyCount').textContent = slice.galaxies.length + ' 个星系　/　' + slice.planets.length + ' 颗知识星球';
   const eyebrow = $('galaxyEyebrow');
   const fogBadge = $('galaxyFogBadge');
   const switchBtn = $('galaxySwitchMapBtn');
@@ -484,240 +523,193 @@ function pushStarMapToOriginalGalaxy({ resetCamera = false } = {}) {
 // ---------- 子星图切换器（缩略图 + 所含星系 + 点击进入） ----------
 const THUMB_BRANCH_COLORS = ['#72bcff', '#ffd27a', '#7ee6b6', '#d8a4ff', '#ff9b9b', '#7be3f0'];
 
-function drawSubMapThumbnail(canvasEl, slice) {
-  const ctx = canvasEl.getContext('2d');
-  const w = canvasEl.width;
-  const h = canvasEl.height;
-  const isExplore = slice.subMap?.mode === 'exploration' || Boolean(slice.subMap?.fogEnabled);
+let thumbnailFrame = 0;
+let thumbnailTick = -1;
+let thumbnailObserver;
+let thumbnailSun;
+const thumbnailPainters = new Map();
 
-  // 1. 深空星幕背景 + 细微天文星盘轨道环（呼应封面宇宙主题）
-  const bg = ctx.createRadialGradient(w * 0.5, h * 0.5, 10, w * 0.5, h * 0.5, w * 0.72);
-  bg.addColorStop(0, isExplore ? '#0d1324' : '#121b33');
-  bg.addColorStop(1, '#05070e');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, h);
-
-  ctx.save();
-  ctx.translate(w * 0.5, h * 0.52);
-  ctx.rotate(-0.22);
-  ctx.strokeStyle = isExplore ? 'rgba(255, 210, 122, 0.16)' : 'rgba(255, 255, 255, 0.08)';
-  ctx.lineWidth = 0.8;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, w * 0.36, h * 0.24, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.restore();
-
-  // 微弱背景星尘（按 subMap id 生成确定性种子）
-  let seed = 0;
-  const idStr = String(slice.subMap?.id || 'map');
-  for (let i = 0; i < idStr.length; i += 1) seed = (seed * 31 + idStr.charCodeAt(i)) >>> 0;
-  const rand = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 0xffffffff;
-  };
-  ctx.fillStyle = 'rgba(215, 228, 255, 0.22)';
-  for (let i = 0; i < 36; i += 1) {
-    ctx.beginPath();
-    ctx.arc(rand() * w, rand() * h, rand() * 1.1 + 0.3, 0, Math.PI * 2);
-    ctx.fill();
+function drawSubMapThumbnail(canvas, slice) {
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width, h = canvas.height;
+  const subMap = slice.subMap;
+  const id = subMap?.id || 'atlas';
+  const foggy = subMap?.fogEnabled ?? (subMap?.mode === 'exploration' && !subMap.mainStar);
+  const star = !foggy && subMap?.mainStar;
+  const planets = slice.planets;
+  const cx = w * .48, cy = h * .56;
+  let seed = 2166136261;
+  for (const char of id) seed = Math.imul(seed ^ char.charCodeAt(0), 16777619);
+  let starSeed = 2166136261;
+  for (const char of String(star?.id || id)) starSeed = Math.imul(starSeed ^ char.charCodeAt(0), 16777619);
+  function random() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+  function layer(width, height) {
+    const image = document.createElement('canvas');
+    image.width = width;
+    image.height = height;
+    return image;
   }
 
-  const planets = slice.planets || [];
-  if (!planets.length) {
-    ctx.fillStyle = 'rgba(232, 236, 244, 0.38)';
-    ctx.font = '12px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('暂无星球', w / 2, h / 2 + 4);
-    return;
+  // 星空、空态文字和雾团纹理只绘制一次；逐帧复用画布与节点轨道。
+  const background = layer(w, h);
+  const bg = background.getContext('2d');
+  const sky = bg.createRadialGradient(cx, cy, 2, cx, cy, w * .59);
+  sky.addColorStop(0, foggy ? '#172333' : '#101a2a');
+  sky.addColorStop(1, '#04070e');
+  bg.fillStyle = sky;
+  bg.fillRect(0, 0, w, h);
+  for (let i=0; i<145; i++) {
+    const light = random();
+    bg.fillStyle = 'rgba(203,220,237,' + (.16 + light * .6) + ')';
+    bg.fillRect(w * random(), h * random(), .5 + light, .5 + light);
   }
-
-  // 2. 将 3D 坐标投影到 2D 缩略图（自动归一化居中）
-  const rawPts = planets.map((p, idx) => {
-    const pos = p.pos || { x: Math.cos(idx * 2.1) * 40, y: Math.sin(idx * 1.7) * 20, z: Math.sin(idx * 2.1) * 40 };
-    return {
-      p,
-      px: Number(pos.x) || 0,
-      py: (Number(pos.z) || 0) * 0.78 + (Number(pos.y) || 0) * 0.45,
-    };
+  const branchColors = new Map();
+  const layoutNodes = layoutAtlasPreview(toOriginalGalaxyNodes(slice), id);
+  const positions = new Map(layoutNodes.map(node => [node.id, node]));
+  const bodies = planets.map((p, i) => {
+    const laidOut = positions.get(p.id);
+    const pos = laidOut?.pos || p.pos || {x: 90*Math.cos(i*2.4), y: 24*Math.sin(i), z: 90*Math.sin(i*2.4)};
+    if (!branchColors.has(p.branchId)) {
+      branchColors.set(p.branchId, THUMB_BRANCH_COLORS[branchColors.size % THUMB_BRANCH_COLORS.length]);
+    }
+    return {...p, pos, atlasOrbitNormal: laidOut?.atlasOrbitNormal, sources: laidOut?.sources, color: branchColors.get(p.branchId)};
   });
-
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minY = Infinity;
-  let maxY = -Infinity;
-  for (const pt of rawPts) {
-    if (pt.px < minX) minX = pt.px;
-    if (pt.px > maxX) maxX = pt.px;
-    if (pt.py < minY) minY = pt.py;
-    if (pt.py > maxY) maxY = pt.py;
+  const main = star && positions.get(star.id);
+  const nodes = main ? [main, ...bodies] : bodies;
+  const sample = createAtlasOrbits(nodes, main, id);
+  const center = main ? main.pos : {x:0,y:0,z:0};
+  if (!main) for (const body of bodies) {
+    center.x += body.pos.x/bodies.length;
+    center.y += body.pos.y/bodies.length;
+    center.z += body.pos.z/bodies.length;
   }
-
-  const pad = 26;
-  const spanX = Math.max(1, maxX - minX);
-  const spanY = Math.max(1, maxY - minY);
-  const projected = new Map();
-
-  for (const pt of rawPts) {
-    const x = planets.length === 1 ? w * 0.5 : pad + ((pt.px - minX) / spanX) * (w - pad * 2);
-    const y = planets.length === 1 ? h * 0.5 : pad + ((pt.py - minY) / spanY) * (h - pad * 2);
-    projected.set(pt.p.id, { x, y, planet: pt.p });
+  let extent = 22;
+  for (const body of bodies) {
+    extent = Math.max(extent, Math.hypot(body.pos.x-center.x,body.pos.y-center.y,body.pos.z-center.z));
   }
-
-  // 3. 绘制星球连线
-  ctx.lineWidth = 1;
-  for (const link of slice.links || []) {
-    const a = projected.get(link.from);
-    const b = projected.get(link.to);
-    if (!a || !b) continue;
-    ctx.strokeStyle = link.crossBranch ? 'rgba(255, 210, 122, 0.34)' : 'rgba(130, 185, 255, 0.28)';
-    ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.stroke();
+  const point = {};
+  function project(body, seconds, output) {
+    sample(body, seconds, point);
+    const x = point.x-center.x, y = point.y-center.y, z = point.z-center.z;
+    output.x = cx + (x*.92 + z*.38) * w*.41 / extent;
+    output.y = cy - (y*.76 + x*.247 - z*.60) * h*.37 / extent;
+    output.depth = -.289*x + .65*y + .70*z;
   }
+  const trails = bodies.map(body => ({
+    body, dots: Array.from({length:5}, () => ({})),
+    radius: 2.5 + Math.min(1.8, Math.sqrt(Number(body.weight) || 1)*.38),
+  }));
+  const byId = new Map(trails.map(trail => [trail.body.id, trail]));
+  const links = slice.links.map(link => [byId.get(link.from),byId.get(link.to),link.crossBranch])
+    .filter(([a,b]) => a && b);
 
-  // 4. 绘制各分支颜色的星球光点
-  const branchColor = new Map();
-  let ci = 0;
-  for (const p of planets) {
-    if (!branchColor.has(p.branchId)) {
-      branchColor.set(p.branchId, THUMB_BRANCH_COLORS[ci % THUMB_BRANCH_COLORS.length]);
-      ci += 1;
+  let fog;
+  if (foggy) {
+    fog = layer(150, 96);
+    const f = fog.getContext('2d');
+    for (let i=0; i<22; i++) {
+      const x=18+random()*114, y=28+random()*40, r=12+random()*24;
+      const haze = f.createRadialGradient(x,y,0,x,y,r);
+      haze.addColorStop(0, 'rgba(85,116,147,.24)');
+      haze.addColorStop(1, 'rgba(53,75,113,0)');
+      f.fillStyle=haze;
+      f.fillRect(x-r,y-r,r*2,r*2);
     }
   }
+  let empty;
+  if (!bodies.length && !main) {
+    empty = layer(w,h);
+    const g = empty.getContext('2d');
+    g.fillStyle = '#c2cedd';
+    g.textAlign = 'center';
+    g.font = '12px sans-serif';
+    g.fillText('暂无星球', w/2, cy);
+  }
+  const phase = random()*Math.PI*2;
+  // 缩略图的太阳使用主舞台同一日面；小半径避免为每张卡片建立大型日珥纹理。
+  if (main && !thumbnailSun) thumbnailSun = createStellarRenderer(() => { thumbnailTick = -1; });
 
-  for (const { x, y, planet: p } of projected.values()) {
-    const color = branchColor.get(p.branchId) || '#ffd27a';
-    const glow = ctx.createRadialGradient(x, y, 0, x, y, isExplore ? 18 : 11);
-    glow.addColorStop(0, color);
-    glow.addColorStop(0.38, 'rgba(255, 224, 155, 0.32)');
-    glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = glow;
+  function drawBody(trail) {
+    const tip = trail.dots[4];
+    ctx.fillStyle = trail.body.color;
+    ctx.shadowColor = trail.body.color;
+    ctx.shadowBlur = 6;
     ctx.beginPath();
-    ctx.arc(x, y, isExplore ? 18 : 11, 0, Math.PI * 2);
+    ctx.arc(tip.x,tip.y,trail.radius,0,Math.PI*2);
     ctx.fill();
-
-    ctx.fillStyle = '#ffffff';
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(255,249,231,.9)';
     ctx.beginPath();
-    ctx.arc(x, y, 2.6, 0, Math.PI * 2);
+    ctx.arc(tip.x-.5,tip.y-.5,trail.radius*.48,0,Math.PI*2);
     ctx.fill();
   }
-
-  // 4b. 若该星域已诞生恒星主星，在缩略图中心绘制炽金恒星光核
-  if (slice.subMap?.mainStar && !isExplore) {
-    const sx = w * 0.5;
-    const sy = h * 0.5;
-    const sunHalo = ctx.createRadialGradient(sx, sy, 1, sx, sy, 22);
-    sunHalo.addColorStop(0, 'rgba(255, 250, 232, 0.98)');
-    sunHalo.addColorStop(0.32, 'rgba(255, 214, 128, 0.65)');
-    sunHalo.addColorStop(1, 'rgba(255, 210, 122, 0)');
-    ctx.fillStyle = sunHalo;
-    ctx.beginPath();
-    ctx.arc(sx, sy, 22, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = 'rgba(255, 232, 178, 0.55)';
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    ctx.moveTo(sx - 12, sy);
-    ctx.lineTo(sx + 12, sy);
-    ctx.moveTo(sx, sy - 12);
-    ctx.lineTo(sx, sy + 12);
-    ctx.stroke();
-  }
-
-  // 5. 若为「开拓」迷雾探索子星图，以包裹全部星球与连线的统一不规则有机形状驱散迷雾（与主画面一致）
-  if (isExplore) {
-    const pts = [...projected.values()];
-    let cx = w * 0.5;
-    let cy = h * 0.5;
-    if (pts.length > 0) {
-      let minPx = Infinity;
-      let maxPx = -Infinity;
-      let minPy = Infinity;
-      let maxPy = -Infinity;
-      for (const pt of pts) {
-        if (pt.x < minPx) minPx = pt.x;
-        if (pt.x > maxPx) maxPx = pt.x;
-        if (pt.y < minPy) minPy = pt.y;
-        if (pt.y > maxPy) maxPy = pt.y;
-      }
-      cx = (minPx + maxPx) * 0.5;
-      cy = (minPy + maxPy) * 0.5;
+  return seconds => {
+    ctx.drawImage(background,0,0);
+    for (let step=0; step<5; step++) {
+      const t = seconds - (4-step)*.95;
+      for (const trail of trails) project(trail.body,t,trail.dots[step]);
     }
-
-    const rays = 32;
-    const pad = 28 + Math.min(20, planets.length * 3);
-    const traceThumbBlob = (g) => {
-      const bx = [];
-      const by = [];
-      for (let k = 0; k < rays; k += 1) {
-        const th = (k / rays) * Math.PI * 2;
-        const ux = Math.cos(th);
-        const uy = Math.sin(th);
-        let maxR = pad;
-        for (const pt of pts) {
-          const dx = pt.x - cx;
-          const dy = pt.y - cy;
-          const proj = dx * ux + dy * uy;
-          const perp2 = dx * dx + dy * dy - proj * proj;
-          if (perp2 < pad * pad) {
-            const tExit = proj + Math.sqrt(Math.max(0, pad * pad - perp2));
-            if (tExit > maxR) maxR = tExit;
-          }
-        }
-        const wave = 1 + 0.1 * Math.sin(th * 3 + 0.7) + 0.06 * Math.cos(th * 5 - 1.3);
-        bx.push(cx + ux * maxR * wave);
-        by.push(cy + uy * maxR * wave);
+    if (fog) {
+      const drift = Math.sin(phase+seconds*.25);
+      ctx.globalAlpha = Math.max(.25,1-bodies.length*.08);
+      ctx.drawImage(fog,-36+15*drift,12,h*1.25,h*.79);
+      ctx.drawImage(fog,w*.51-19*drift,cy-42+11*Math.sin(phase+seconds*.18),w*.67,h*.77);
+      ctx.globalAlpha = 1;
+    }
+    for (const [a,b,cross] of links) {
+      ctx.strokeStyle = cross ? 'rgba(243,198,127,.23)' : 'rgba(143,187,217,.19)';
+      ctx.lineWidth = .7;
+      ctx.beginPath();
+      ctx.moveTo(a.dots[4].x,a.dots[4].y);
+      ctx.lineTo(b.dots[4].x,b.dots[4].y);
+      ctx.stroke();
+    }
+    for (const {dots,body} of trails) {
+      ctx.strokeStyle = body.color;
+      ctx.lineWidth = 1.25;
+      for(let i=1; i<dots.length; i++) {
+        ctx.globalAlpha = i*.099;
+        ctx.beginPath();
+        ctx.moveTo(dots[i-1].x,dots[i-1].y);
+        ctx.lineTo(dots[i].x,dots[i].y);
+        ctx.stroke();
       }
-      g.beginPath();
-      g.moveTo((bx[rays - 1] + bx[0]) * 0.5, (by[rays - 1] + by[0]) * 0.5);
-      for (let k = 0; k < rays; k += 1) {
-        const n = (k + 1) % rays;
-        g.quadraticCurveTo(bx[k], by[k], (bx[k] + bx[n]) * 0.5, (by[k] + by[n]) * 0.5);
-      }
-      g.closePath();
-    };
+    }
+    ctx.globalAlpha = 1;
+    for (const trail of trails) if (!main || trail.dots[4].depth<0) drawBody(trail);
+    if (main) {
+      ctx.save();
+      ctx.translate(cx,cy);
+      thumbnailSun(ctx,14,starSeed,seconds);
+      ctx.restore();
+      for (const trail of trails) if (trail.dots[4].depth>=0) drawBody(trail);
+    }
+    if (empty) ctx.drawImage(empty,0,0);
+  };
+}
 
-    // 内部柔和探索到达微光
-    ctx.save();
-    traceThumbBlob(ctx);
-    ctx.clip();
-    const inner = ctx.createRadialGradient(cx, cy, 4, cx, cy, Math.max(w, h) * 0.52);
-    inner.addColorStop(0, 'rgba(255, 214, 138, 0.14)');
-    inner.addColorStop(0.65, 'rgba(130, 178, 255, 0.07)');
-    inner.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = inner;
-    ctx.fillRect(0, 0, w, h);
-    ctx.restore();
+function stopSubMapPreviews() {
+  cancelAnimationFrame(thumbnailFrame);
+  thumbnailFrame = 0;
+  thumbnailObserver?.disconnect();
+  thumbnailPainters.clear();
+  thumbnailTick = -1;
+}
 
-    const mask = document.createElement('canvas');
-    mask.width = w;
-    mask.height = h;
-    const mctx = mask.getContext('2d');
-    const fogAlpha = Math.max(0.38, 0.9 - Math.max(0, planets.length - 1) * 0.07);
-    mctx.fillStyle = `rgba(4, 6, 13, ${fogAlpha.toFixed(2)})`;
-    mctx.fillRect(0, 0, w, h);
-
-    mctx.save();
-    mctx.globalCompositeOperation = 'destination-out';
-    mctx.filter = 'blur(12px)';
-    traceThumbBlob(mctx);
-    mctx.fillStyle = '#000';
-    mctx.fill();
-    mctx.restore();
-
-    ctx.drawImage(mask, 0, 0);
-
-    // 柔和不规则边界微光
-    ctx.save();
-    ctx.filter = 'blur(3px)';
-    traceThumbBlob(ctx);
-    ctx.strokeStyle = 'rgba(255, 210, 122, 0.2)';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-    ctx.restore();
+function animateSubMapPreviews() {
+  if ($('subMapModal').hidden || !thumbnailPainters.size) return;
+  const seconds = galaxyScene?.getSceneTime?.() ?? 0;
+  const tick = Math.floor(seconds*16);
+  if (tick !== thumbnailTick) {
+    for (const preview of thumbnailPainters.values()) {
+      if (preview.visible) preview.paint(seconds);
+    }
+    thumbnailTick = tick;
   }
+  thumbnailFrame = requestAnimationFrame(animateSubMapPreviews);
 }
 
 function renderSubMapFoldSection() {
@@ -829,6 +821,7 @@ async function executeSectorFold(proposal) {
 }
 
 function renderSubMapSwitcher() {
+  stopSubMapPreviews();
   renderSubMapFoldSection();
   const grid = $('subMapGrid');
   if (!grid) return;
@@ -845,6 +838,13 @@ function renderSubMapSwitcher() {
   }
 
   grid.innerHTML = '';
+  thumbnailObserver = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      const preview = thumbnailPainters.get(entry.target);
+      if (preview) preview.visible = entry.isIntersecting;
+    }
+    thumbnailTick = -1;
+  });
   let idx = 0;
   for (const sm of subMaps) {
     idx += 1;
@@ -887,20 +887,24 @@ function renderSubMapSwitcher() {
     `;
 
     const thumbCanvas = card.querySelector('.submap-thumb');
-    drawSubMapThumbnail(thumbCanvas, slice);
+    const paint = drawSubMapThumbnail(thumbCanvas, slice);
+    thumbnailPainters.set(thumbCanvas, {paint, visible:true});
+    thumbnailObserver.observe(thumbCanvas);
 
     card.addEventListener('click', () => switchToSubMap(sm.id));
     grid.appendChild(card);
   }
+  animateSubMapPreviews();
 }
 
 function openSubMapModal() {
-  renderSubMapSwitcher();
   $('subMapBackdrop').hidden = false;
   $('subMapModal').hidden = false;
+  renderSubMapSwitcher();
 }
 
 function closeSubMapModal() {
+  stopSubMapPreviews();
   $('subMapBackdrop').hidden = true;
   $('subMapModal').hidden = true;
 }
@@ -946,6 +950,10 @@ function renderFrontierSuggestionBanner() {
     return;
   }
   const top = list[0];
+  const details = $('frontierSuggestDetails');
+  if (details.dataset.domain !== top.domain) details.open = false;
+  details.dataset.domain = top.domain;
+  $('frontierSuggestDomain').textContent = top.domain || '待探索领域';
   const srcTitle = top.sourceRecord?.title || top.knowledgePoint;
   const extra = list.length > 1 ? `（另有 ${list.length - 1} 个新领域待开拓）` : '';
   textEl.textContent = `最新同步中出现了全新领域「${top.domain}」（源自《${srcTitle}》）${extra}，是否以该记录为源数据开启迷雾星图？`;

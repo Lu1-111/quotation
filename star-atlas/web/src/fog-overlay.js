@@ -5,7 +5,7 @@
 // - 采用 3 阶大跨度羽化（约 180–220px 渐隐过渡带）叠加云密度自然溶解，
 //   将已点亮的全部星球与连线整体平滑托出，探索区内部清澈通透、外围深邃流动、边界无任何突兀感。
 
-export function createFogOverlay(fogCanvas, getProjectedNodes) {
+export function createFogOverlay(fogCanvas, getProjectedNodes, getSceneTime) {
   if (!fogCanvas || typeof getProjectedNodes !== 'function') {
     return { setEnabled() {}, setLitCount() {}, stop() {} };
   }
@@ -152,6 +152,7 @@ export function createFogOverlay(fogCanvas, getProjectedNodes) {
   }
 
   function resize() {
+    lastFogFrame = null;
     const rect = fogCanvas.getBoundingClientRect();
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     width = Math.max(1, Math.floor(rect.width || window.innerWidth));
@@ -330,11 +331,23 @@ export function createFogOverlay(fogCanvas, getProjectedNodes) {
     g.restore();
   }
 
+  let lastFogFrame = null;
+
   function frame(now) {
     if (!enabled) return;
 
     const env = computeExactConstellationEnvelope();
     const targetVis = env.visible ? 1 : 0;
+    const tick = Math.floor((getSceneTime ? getSceneTime() : now * .001) * 20);
+    const t = tick / 20;
+    const settled = !env.visible || (hasSmoothState && Math.abs(env.cx - smoothCx) < .05 &&
+      Math.abs(env.cy - smoothCy) < .05 && smoothRadii.every((r, i) => Math.abs(r - targetRadii[i]) < .05));
+    if (settled && Math.abs(targetVis - smoothVisibility) < .001 && lastFogFrame?.tick === tick &&
+        lastFogFrame.count === litCount && lastFogFrame.visible === env.visible) {
+      rafId = requestAnimationFrame(frame);
+      return;
+    }
+    lastFogFrame = { tick, count: litCount, visible: env.visible };
 
     if (env.visible) {
       if (!hasSmoothState) {
@@ -353,7 +366,6 @@ export function createFogOverlay(fogCanvas, getProjectedNodes) {
     }
     smoothVisibility += (targetVis - smoothVisibility) * 0.14;
 
-    const t = now * 0.001;
     const sx = layerW / width;
 
     // 1. 三阶超宽丝绒羽化遮罩（总过渡带长达 ~180–220px，彻底消除突兀分界线！）

@@ -8,6 +8,12 @@
 
 import { graph as staticGraph } from "./quotation-case.js";
 
+import { createAtlasOrbits, layoutAtlasOrbits } from "./atlas-orbits.js?v=2";
+import { createDeepSky } from "./deep-sky.js?v=3";
+import { createStellarRenderer } from "./stellar-surface.js?v=7";
+import { atlasFlightPose, atlasHomeCamera, atlasInspectCamera, atlasMovementPose, stellarWorldRadius } from "./atlas-framing.js";
+import { createPlanetSurface, drawPlanetPhase } from "./planet-surface.js?v=3";
+
 const TAU = Math.PI * 2;
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -370,6 +376,12 @@ function layout(sourceNodes) {
 }
 
 /* ---------- 辉光贴图 ---------- */
+export function layoutAtlasPreview(sourceNodes, skyId) {
+  const { nodes } = layout(sourceNodes);
+  layoutAtlasOrbits(nodes, skyId);
+  return nodes;
+}
+
 function makeGlow(color, size = 64) {
   const c = document.createElement("canvas");
   c.width = c.height = size;
@@ -596,7 +608,62 @@ export function createGalaxy({
   const coreSprite = makeGlow([255, 255, 255], 32);
 
   const camera = { ...HOME };
+  let sky;
+  let skyId = "";
+  let skyOrigin = { x: 0, y: 0, z: 0 };
+  let skyDistance = HOME.z;
+  let inspectionOrigin = null;
+  let starInspected = false;
+  let stellarBand = 'white';
+  let primaryRadius = 0;
+  let atlasHome = null;
+  let stellarRenderer;
+  let sampleOrbit = null;
+  let sceneTime = 0;
+  let motionEnabled = !reduceMotion.matches;
+  let motionOverride = false;
+  const motionButton = document.getElementById("galaxyMotion");
+  function updateMotionButton() {
+    if (motionButton) motionButton.textContent = motionEnabled ? "暂停动态" : "播放动态";
+  }
+  updateMotionButton();
+  motionButton?.addEventListener("click", () => {
+    motionOverride = true;
+    motionEnabled = !motionEnabled;
+    updateMotionButton();
+  });
+  reduceMotion.addEventListener("change", () => {
+    if (!motionOverride) motionEnabled = !reduceMotion.matches;
+    updateMotionButton();
+  });
+  document.addEventListener("visibilitychange", () => {
+    last = performance.now();
+    if (document.hidden) {
+      keys.clear();
+      touchPoints.clear();
+      pinchDistance = 0;
+      stopCameraMotion();
+    }
+  });
   const keys = new Set();
+  const velocity = { x: 0, y: 0, z: 0 };
+  const touchPoints = new Map();
+  let pinchDistance = 0;
+  let zoomRemaining = 0;
+
+  function stopCameraMotion() {
+    velocity.x = velocity.y = velocity.z = 0;
+    zoomRemaining = 0;
+  }
+
+  function interruptFlight() {
+    if (!cameraReturn) return;
+    cameraReturn = null;
+    if (resetButton) {
+      resetButton.disabled = false;
+      resetButton.textContent = "↺ 复位星图";
+    }
+  }
   let W = 0;
   let H = 0;
   let focal = 1;
@@ -605,12 +672,15 @@ export function createGalaxy({
   let last = 0;
   let selected = null;
   let hovered = null;
+  let hoverPoint = null;
   let projected = [];
+  let lastOverlay = null;
   let dragging = false;
   let pointerId = null;
   let downX = 0;
   let downY = 0;
   let downAt = 0;
+  let downNode = null;
   let moved = 0;
   let hintTimer = 0;
   let cameraReturn = null;
@@ -618,10 +688,25 @@ export function createGalaxy({
   let mainStarId = null;
   let selectedAt = 0;
 
+  function isAtAtlasHome() {
+    return atlasHome && Math.hypot(camera.x - atlasHome.x, camera.y - atlasHome.y, camera.z - atlasHome.z) < .01
+      && Math.cos(camera.yaw - atlasHome.yaw) > .999999 && Math.abs(camera.pitch - atlasHome.pitch) < .001;
+  }
+
   function rebuildGraphState(sourceNodes, options = {}) {
+    const frameUpdatedMap = running && skyId && skyId === options.skyId && !cameraReturn &&
+      (isAtAtlasHome() || nodes.length === 0);
+    const previousRadius = selected && worldRadius(selected);
     isLiveMode = Boolean(options.live);
     isPublicMode = Boolean(options.publicMode);
     knowledgeSources = options.knowledgeSources ?? null;
+    const nextSky = options.skyId || "";
+    if (nextSky !== skyId) {
+      inspectionOrigin = null;
+      clearSelection();
+      orbitAngle = 0;
+    }
+    skyId = nextSky;
     publicEdges = Array.isArray(options.edges) ? options.edges.slice() : [];
     currentGraphVersion = Number.isInteger(options.graphVersion) ? options.graphVersion : 0;
     boundFocusNodeId = options.boundFocusNodeId ?? null;
@@ -632,10 +717,15 @@ export function createGalaxy({
       ]),
     );
 
+    projected = [];
     const laidOut = layout(sourceNodes);
     nodes = laidOut.nodes;
+    if (skyId) layoutAtlasOrbits(nodes, skyId);
+    for (const n of nodes) n.orbitPos = { ...n.pos };
     clusterCenters = laidOut.clusterCenters;
     dependents = laidOut.dependents;
+    calibrateSky();
+    if (frameUpdatedMap && atlasHome) Object.assign(camera, atlasHome);
 
     const mainThreshold = isPublicMode ? 999 : (isLiveMode ? 1 : 5);
     mainIds = new Set(nodes.filter((n) => n.S >= mainThreshold).map((n) => n.id));
@@ -704,8 +794,15 @@ export function createGalaxy({
 
     if (selected) {
       const refreshedSelected = nodeById.get(selected.id) || null;
-      if (refreshedSelected) selectNode(refreshedSelected);
-      else clearSelection();
+      if (refreshedSelected) {
+        const p = selected.orbitPos, q = refreshedSelected.orbitPos;
+        if (skyId && (Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) > .01 ||
+            Math.abs(worldRadius(refreshedSelected) - previousRadius) > .01)) {
+          inspectionOrigin = atlasHome && { ...atlasHome };
+          inspect(refreshedSelected);
+        }
+        selectNode(refreshedSelected);
+      } else clearSelection();
     }
   }
 
@@ -904,6 +1001,7 @@ export function createGalaxy({
   }
 
   function resize() {
+    lastOverlay = null;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     W = canvas.clientWidth || window.innerWidth;
     H = canvas.clientHeight || window.innerHeight;
@@ -911,6 +1009,7 @@ export function createGalaxy({
     canvas.height = Math.max(1, Math.round(H * dpr));
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     focal = H / 2 / Math.tan(FOV / 2);
+    calibrateSky();
   }
 
   function depthAlpha(z, base) {
@@ -1064,10 +1163,12 @@ export function createGalaxy({
 
     style = "";
     for (const star of stars) {
-      const p = projectInto(star.x, star.y, star.z, scratch);
+      const p = skyId
+        ? projectInto(camera.x + star.x, camera.y + star.y, camera.z + star.z, scratch)
+        : projectInto(star.x, star.y, star.z, scratch);
       if (!p) continue;
       const s = Math.sin(t * star.speed + star.phase);
-      const tw = 0.4 + 0.6 * s;
+      const tw = skyId ? .88 + .12 * s : Math.max(0, .4 + .6 * s);
       ctx.globalAlpha = star.a * tw * clamp(p.scale * 1.4, 0.25, 1);
       const color = star.gold ? "rgba(255,210,122,1)" : "rgba(226,236,255,1)";
       if (color !== style) {
@@ -1146,12 +1247,33 @@ export function createGalaxy({
     return radius;
   }
 
+  function linkedNodes(n) {
+    if (skyId && n?.isMainStar) return nodes.filter(node => node.id !== n.id).map(node => node.id);
+    return [...(neighbors.get(n?.id) || [])];
+  }
+
   function drawScene(t = 0) {
+    const now = performance.now();
     updateViewCache();
-    drawBackground();
-    drawAmbientDust(t);
-    drawNebula(t);
-    drawStars(t);
+    const hasSky = skyId && sky?.draw(camera, skyOrigin, skyDistance, W, H, focal, skyId, t);
+    if (skyId) {
+      // 相机和指针变化即时绘制，静止视角按场景时钟更新。
+      const revealing = selected && now < selectedAt + LINK_REVEAL_MS + Math.min(linkedNodes(selected).length * 25, 650);
+      const animating = cameraReturn || revealing || collapsedMains.size || returningStars.size;
+      const state = [hasSky, Math.floor(t * 30), camera.x, camera.y, camera.z, camera.yaw, camera.pitch, nodes, selected, hovered, boundFocusNodeId, starInspected, stellarBand];
+      if (!animating && lastOverlay && state.every((value, i) => value === lastOverlay[i])) return;
+      lastOverlay = animating ? null : state;
+    }
+    if (hasSky) {
+      ctx.clearRect(0, 0, W, H);
+    } else {
+      drawBackground();
+      if (!skyId) {
+        drawAmbientDust(t);
+        drawNebula(t);
+      }
+      drawStars(t);
+    }
 
     if (nodes.length === 0) {
       projected = [];
@@ -1160,7 +1282,7 @@ export function createGalaxy({
 
     const breath = 0.5 + 0.5 * Math.sin(t * 1.2);
     const scaleBreath = 0.5 + 0.5 * Math.sin(t * 0.8);
-    const breathScale = 0.988 + 0.024 * scaleBreath;
+    const breathScale = skyId ? 1 : 0.988 + 0.024 * scaleBreath;
 
     /* 大主星 = 优先取星域恒星（isMainStar），否则取承重 S 最大的节点 */
     let mainStar = nodes.find((n) => n.isMainStar) || null;
@@ -1176,7 +1298,6 @@ export function createGalaxy({
     const omz = mainStar ? mainStar.pos.z : 0;
 
     projected = [];
-    const now = performance.now();
     for (const [id, state] of rewindingMains) {
       if (progressSince(state.start, now) < 1) continue;
       rewindingMains.delete(id);
@@ -1203,12 +1324,12 @@ export function createGalaxy({
         ? returning.fromScale + (1 - returning.fromScale) * returnProgress : 1;
       const { x, y, z } = absorption
         ? absorbedPosition(n, absorption, now)
-        : returning ? returningPosition(n, returning, now) : n.pos;
+        : returning ? returningPosition(n, returning, now) : skyId ? n.orbitPos : n.pos;
       /* 全部节点（含坍缩、吸收、回溯）绕大主星公转；大主星是旋转中心 */
       let wx = x;
       let wy = y;
       let wz = z;
-      if (mainStar && n.id !== mainStar.id) {
+      if (!skyId && mainStar && n.id !== mainStar.id) {
         const dx = x - omx;
         const dz = z - omz;
         wx = omx + dx * orbitCos - dz * orbitSin;
@@ -1218,7 +1339,9 @@ export function createGalaxy({
       if (p) {
         projected.push({
           n,
+          bodyRadius: skyId ? projectedRadius(n, p.scale) : 0,
           ...p,
+          world: { x: wx, y: wy, z: wz },
           absorption,
           absorbProgress,
           returning,
@@ -1229,15 +1352,30 @@ export function createGalaxy({
       }
     }
 
+    projected.sort((a, b) => a.z - b.z);
+    if (!dragging && !cameraReturn && hoverPoint) {
+      hovered = pick(hoverPoint.x, hoverPoint.y);
+      canvas.style.cursor = hovered ? "pointer" : "grab";
+    }
     const focus = selected || hovered;
+    // 模拟接近强光时的曝光调整，让远方星空逐渐退出视野。
+    const exposureSun = skyId && projected.find(item => item.n.isMainStar);
+    if (exposureSun) {
+      const exposure = clamp((exposureSun.bodyRadius / Math.min(W, H) - .065) * 2.55, 0, .80);
+      if (exposure > 0) {
+        ctx.globalCompositeOperation = "source-over";
+        ctx.fillStyle = `rgba(2, 4, 8, ${exposure})`;
+        ctx.fillRect(0, 0, W, H);
+      }
+    }
 
     /* 选中后，直接相连的邻居被逐个点亮，先明后暗 */
     let linkLitAt = null;
     if (selected && !isPublicMode) {
       linkLitAt = new Map();
-      const nbrs = [...(neighbors.get(selected.id) || [])];
+      const nbrs = linkedNodes(selected);
       nbrs.forEach((nbrId, idx) => {
-        linkLitAt.set(nbrId, selectedAt + idx * 90 + LINK_REVEAL_MS);
+        linkLitAt.set(nbrId, selectedAt + Math.min(idx * 25, 650) + LINK_REVEAL_MS);
       });
     }
 
@@ -1261,27 +1399,29 @@ export function createGalaxy({
     } else if (selected) {
       const selItem = projected.find((q) => q.n.id === selected.id);
       if (selItem && !selItem.absorption && !selItem.returning && !collapsedMains.has(selected.id)) {
-        const nbrs = [...(neighbors.get(selected.id) || [])];
+        const nbrs = linkedNodes(selected);
         nbrs.forEach((nbrId, idx) => {
           const target = projected.find((q) => q.n.id === nbrId);
           if (!target || target.absorption || target.returning) return;
 
           /* 整条线由暗到明线性淡入，不做端点生长 */
           const progress = clamp(
-            (now - selectedAt - idx * 80) / LINK_REVEAL_MS,
+            (now - selectedAt - Math.min(idx * 25, 650)) / LINK_REVEAL_MS,
             0,
             1
           );
           if (progress <= 0) return;
 
           /* 纵深：两端平均深度，近亮远暗 */
-          const depthK = depthAlpha(Math.min(selItem.z, target.z), 1);
+          const angularRadius = selItem.bodyRadius / Math.min(W, H);
+          const mapOpacity = skyId && selected.isMainStar ? 1 - .95 * clamp((angularRadius - .105) / .21, 0, 1) : 1;
+          const depthK = depthAlpha(Math.min(selItem.z, target.z), 1) * mapOpacity;
 
           /* 方向渐变：从选中节点（亮）伸向邻居（渐隐），能量随距离衰减 */
           const glow = ctx.createLinearGradient(selItem.x, selItem.y, target.x, target.y);
           glow.addColorStop(0, `rgba(255,214,150,${(0.9 * progress * depthK).toFixed(3)})`);
           glow.addColorStop(0.55, `rgba(255,205,130,${(0.4 * progress * depthK).toFixed(3)})`);
-          glow.addColorStop(1, `rgba(255,190,110,${(0.04 * progress * depthK).toFixed(3)})`);
+          glow.addColorStop(1, `rgba(255,190,110,${(0.38 * progress * depthK).toFixed(3)})`);
 
           ctx.lineCap = "round";
           ctx.strokeStyle = glow;
@@ -1295,7 +1435,7 @@ export function createGalaxy({
           const core = ctx.createLinearGradient(selItem.x, selItem.y, target.x, target.y);
           core.addColorStop(0, `rgba(255,240,200,${(0.95 * progress * depthK).toFixed(3)})`);
           core.addColorStop(0.6, `rgba(255,220,170,${(0.35 * progress * depthK).toFixed(3)})`);
-          core.addColorStop(1, "rgba(255,200,150,0)");
+          core.addColorStop(1, `rgba(255,210,145,${(0.35 * progress * depthK).toFixed(3)})`);
           ctx.strokeStyle = core;
           ctx.lineWidth = 1.1;
           ctx.beginPath();
@@ -1308,7 +1448,7 @@ export function createGalaxy({
     ctx.globalCompositeOperation = "source-over";
 
     /* 节点：远处先画 */
-    projected.sort((a, b) => a.z - b.z);
+    const visibleSun = skyId ? projected.find(item => item.n.isMainStar) : null;
 
     for (const item of projected) {
       const n = item.n;
@@ -1334,6 +1474,10 @@ export function createGalaxy({
         continue;
       }
 
+      if (skyId) {
+        drawAtlasNode(item, focus, t, visibleSun);
+        continue;
+      }
       const pubVis = isPublicMode
         ? (n.kind === "claim" ? PUBLIC_RELATION_VISUALS.claim : (PUBLIC_RELATION_VISUALS[n.relation] || PUBLIC_RELATION_VISUALS.unknown))
         : null;
@@ -1474,7 +1618,208 @@ export function createGalaxy({
     ctx.globalAlpha = 1;
   }
 
+  function worldRadius(n) {
+    if (n.isMainStar) return primaryRadius;
+    const weight = clamp(Number(n.sources?.weight) || 1, 1, 10);
+    // 同一星域内保持体积关系；迷雾星域点亮主星之前仍可独立观测行星。
+    return primaryRadius ? Math.max(1.5, primaryRadius * (.032 + .012 * Math.sqrt(weight))) : 5 + Math.sqrt(weight);
+  }
+
+  function projectedRadius(n, scale) {
+    const r = worldRadius(n) * scale;
+    return n.isMainStar ? r : clamp(r, 1.9, Math.max(122, Math.min(W, H) * .4));
+  }
+
+  function planetLight(item) {
+    const dx = skyOrigin.x - item.world.x, dy = skyOrigin.y - item.world.y, dz = skyOrigin.z - item.world.z;
+    const distance = Math.hypot(dx, dy, dz) || 1;
+    const vx = camera.x - item.world.x, vy = camera.y - item.world.y, vz = camera.z - item.world.z;
+    const viewLength = Math.hypot(vx, vy, vz) || 1;
+    const v = { x: vx / viewLength, y: vy / viewLength, z: vz / viewLength };
+    const cameraRight = { x: viewCy, y: 0, z: -viewSy };
+    const projection = cameraRight.x * v.x + cameraRight.z * v.z;
+    const rx = cameraRight.x - projection * v.x, ry = -projection * v.y, rz = cameraRight.z - projection * v.z;
+    const rightLength = Math.hypot(rx, ry, rz) || 1;
+    const r = { x: rx / rightLength, y: ry / rightLength, z: rz / rightLength };
+    const u = { x: v.y * r.z - v.z * r.y, y: v.z * r.x - v.x * r.z, z: v.x * r.y - v.y * r.x };
+    const depth = (dx * v.x + dy * v.y + dz * v.z) / distance;
+    const angle = Math.atan2(dx * u.x + dy * u.y + dz * u.z, dx * r.x + dy * r.y + dz * r.z);
+    return {
+      depth, angle,
+      angularSize: clamp(primaryRadius / distance, 0, .95),
+      irradiance: primaryRadius ? clamp((6 * primaryRadius / distance) ** 2, .45, 1.25) : 1,
+    };
+  }
+
+  function surfaceFor(item, radius, color, time, light) {
+    const { depth, angularSize, irradiance } = light;
+    const phase = Math.round(clamp(depth, -1, 1) * 10) / 10;
+    const angle = Math.round(light.angle * 12 / Math.PI) * Math.PI / 12;
+    const resolution = radius < 32 ? 64 : radius < 56 ? 128 : 224;
+    if (radius >= 32) {
+      const seed = hashString(item.n.id);
+      const speed = .082 + (seed % 47) * .001;
+      const rotation = Math.floor(time * 16) / 16 * speed;
+      const lightAngle = Math.round(light.angle * 128) / 128;
+      const lightDepth = Math.round(clamp(depth, -1, 1) * 128) / 128;
+      return createPlanetSurface(seed, lightAngle, color, lightDepth, resolution, rotation, irradiance, angularSize);
+    }
+    return createPlanetSurface(hashString(item.n.id), angle, color, phase, resolution, 0, irradiance, angularSize);
+  }
+
+  function drawAtlasNode(item, focus, time, sun) {
+    const n = item.n;
+    const color = CLUSTERS[n.cluster]?.color || [213, 223, 237];
+    const radius = item.bodyRadius;
+    const margin = n.isMainStar ? radius * 2.5 : radius + 35;
+    if (item.x < -margin || item.x > W + margin || item.y < -margin || item.y > H + margin) return;
+    const inspecting = n === selected;
+    const highlight = inspecting || n === hovered;
+    ctx.save();
+    ctx.translate(item.x, item.y);
+    const alpha = (focus && !focus.isMainStar && !n.isMainStar && !highlight && !neighbors.get(focus.id)?.has(n.id) ? .65 : 1)
+      * item.returnVisibility * (1 - item.absorbProgress);
+    if (n.isMainStar) {
+      stellarRenderer ||= createStellarRenderer(() => { lastOverlay = null; });
+      ctx.globalAlpha = alpha;
+      stellarRenderer(ctx, radius, hashString(n.id), time, { x: camera.x - item.world.x, y: camera.y - item.world.y, z: camera.z - item.world.z, yaw: camera.yaw, frameFraction: radius / Math.min(W, H) }, inspecting && starInspected && stellarBand === '304');
+    } else {
+      const transit = sun && item.z > sun.z &&
+        Math.hypot(item.x - sun.x, item.y - sun.y) < sun.bodyRadius + radius;
+      if (transit) {
+        // 凌星时未受光的半球遮住光球；即使缩小到一个点，也保留实心剪影。
+        ctx.fillStyle = "#0b0c11";
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, TAU);
+        ctx.fill();
+      }
+      const surfaceMix = clamp((radius - 8) / 12, 0, 1);
+      if (!transit && surfaceMix < 1) {
+        // 远景保留柔和的定位光，让微小和背光的星球都能被发现。
+        ctx.globalAlpha = alpha * (1 - surfaceMix) * .82;
+        const haloSize = Math.max(12, radius * 5);
+        ctx.drawImage(sprites[n.cluster] || sprites.white, -haloSize, -haloSize, haloSize * 2, haloSize * 2);
+      }
+      if (!primaryRadius && !transit && surfaceMix < 1) {
+        ctx.globalAlpha = alpha * (1 - surfaceMix);
+        const r = Math.max(1.55, radius * .62);
+        const halo = r * 4;
+        ctx.drawImage(sprites[n.cluster] || sprites.white, -halo, -halo, halo * 2, halo * 2);
+        if (n.hasCross) {
+          const spike = r * 3.1;
+          ctx.save();
+          ctx.rotate(-.11);
+          const ray = ctx.createLinearGradient(0, 0, spike, 0);
+          ray.addColorStop(0, "rgba(255,240,208,.8)");
+          ray.addColorStop(1, "rgba(255,240,208,0)");
+          ctx.fillStyle = ray;
+          for (let i = 0; i < 4; i++) {
+            ctx.beginPath();
+            ctx.moveTo(0, -.65);
+            ctx.lineTo(spike, 0);
+            ctx.lineTo(0, .65);
+            ctx.fill();
+            ctx.rotate(Math.PI / 2);
+          }
+          ctx.restore();
+        }
+        ctx.fillStyle = "rgb(" + color.join(",") + ")";
+        ctx.beginPath();
+        ctx.arc(0, 0, r * .72, 0, TAU);
+        ctx.fill();
+      }
+      const light = planetLight(item);
+      if (primaryRadius && radius <= 7) {
+        ctx.globalAlpha = alpha;
+        drawPlanetPhase(ctx, radius, light.angle, color, light.depth, light.irradiance, light.angularSize);
+      } else if (surfaceMix > 0 || primaryRadius) {
+        ctx.globalAlpha = alpha * (primaryRadius ? 1 : surfaceMix);
+        ctx.drawImage(surfaceFor(item, radius, color, time, light), -radius, -radius, radius * 2, radius * 2);
+      }
+    }
+    if (highlight && !(n.isMainStar && inspecting)) {
+      ctx.globalAlpha = 1;
+      const ring = radius + (inspecting ? 8 : 4);
+      ctx.strokeStyle = "rgba(222,204,165,.72)";
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 4; i++) {
+        const start = i * Math.PI / 2 + .3;
+        ctx.beginPath();
+        ctx.arc(0, 0, ring, start, start + .27);
+        ctx.stroke();
+      }
+      ctx.font = "12px system-ui,sans-serif";
+      ctx.textAlign = "center";
+      ctx.shadowColor = "#03060c";
+      ctx.shadowBlur = 5;
+      ctx.fillStyle = "#eee5d5";
+      const name = Array.from(n.name);
+      ctx.fillText(name.slice(0, 18).join("") + (name.length > 18 ? "…" : ""), 0, ring + 18);
+    }
+    ctx.restore();
+  }
+
+  function calibrateSky() {
+    atlasHome = null;
+    primaryRadius = 0;
+    sampleOrbit = null;
+    if (!skyId || !H) return;
+    const main = mainStarNode();
+    skyOrigin = main?.pos || { x: 0, y: 0, z: 0 };
+    primaryRadius = main?.isMainStar ? stellarWorldRadius(nodes, main) : 0;
+    sampleOrbit = createAtlasOrbits(nodes, main, skyId, worldRadius);
+    for (const n of nodes) sampleOrbit(n, sceneTime, n.orbitPos);
+    if (main) frameCurrentOrbits(main);
+    const home = atlasHome || HOME;
+    skyDistance = Math.max(1, Math.hypot(home.x - skyOrigin.x, home.y - skyOrigin.y, home.z - skyOrigin.z));
+  }
+
+  function frameCurrentOrbits(main) {
+    const bodies = nodes.map(n => ({ id: n.id, pos: n.orbitPos, atlasWorldRadius: n.atlasWorldRadius }));
+    atlasHome = atlasHomeCamera(bodies, bodies.find(n => n.id === main.id), W, H, focal);
+  }
+
+  // 取景位置留出详情卡空间，移动端把选中的星球安排在上半屏。
+  function inspect(n) {
+    if (!running || !skyId) return;
+    stopCameraMotion();
+    if (!inspectionOrigin) inspectionOrigin = { ...camera };
+    starInspected = Boolean(n.isMainStar);
+    const to = atlasInspectCamera({ ...n, pos: n.orbitPos }, camera, W, H, focal, worldRadius(n), skyOrigin, primaryRadius);
+    cameraReturn = { start: performance.now(), duration: reduceMotion.matches ? 1 : 950, from: { ...camera }, to, tracking: n.id };
+  }
+
   /* ---------- 相机 ---------- */
+  function distanceToBodies() {
+    let nearest = Infinity;
+    for (const node of nodes) {
+      const p = node.orbitPos || node.pos;
+      const distance = Math.hypot(camera.x - p.x, camera.y - p.y, camera.z - p.z) - worldRadius(node);
+      nearest = Math.min(nearest, Math.max(0, distance));
+    }
+    return Number.isFinite(nearest) ? nearest : skyDistance;
+  }
+
+  function moveCamera(next) {
+    let safe = atlasMovementPose(camera, next, skyOrigin, primaryRadius);
+    if (skyId) {
+      for (const node of nodes) {
+        if (node.isMainStar) continue;
+        safe = atlasMovementPose(camera, safe, node.orbitPos, worldRadius(node));
+      }
+    }
+    const blocked = Math.hypot(safe.x - next.x, safe.y - next.y, safe.z - next.z) > .01;
+    Object.assign(camera, safe);
+    if (blocked) stopCameraMotion();
+  }
+
+  function queueZoom(amount) {
+    if (!running || !skyId || !Number.isFinite(amount)) return;
+    interruptFlight();
+    const distance = clamp(distanceToBodies(), 20, skyDistance);
+    zoomRemaining = clamp(zoomRemaining + amount * distance, -distance * 2, distance * 2);
+  }
+
   function updateCamera(dt) {
     let f = 0;
     let r = 0;
@@ -1485,39 +1830,78 @@ export function createGalaxy({
     if (keys.has("a") || keys.has("arrowleft")) r -= 1;
     if (keys.has("space")) u += 1;
     if (keys.has("shift")) u -= 1;
-    if (!f && !r && !u) return;
 
-    const speed = 320 * dt;
     const cp = Math.cos(camera.pitch);
     const sp = Math.sin(camera.pitch);
     const cy = Math.cos(camera.yaw);
     const sy = Math.sin(camera.yaw);
+    const forward = { x: -sy * cp, y: sp, z: -cy * cp };
+    const inputLength = Math.hypot(f, r, u) || 1;
+    const speed = skyId ? clamp(distanceToBodies() * .65, 28, 460) : 320;
+    const blend = !skyId || reduceMotion.matches ? 1 : 1 - Math.exp(-dt * (f || r || u ? 5 : 4));
+    const target = {
+      x: (forward.x * f + cy * r) * speed / inputLength,
+      y: (forward.y * f + u) * speed / inputLength,
+      z: (forward.z * f - sy * r) * speed / inputLength,
+    };
+    velocity.x += (target.x - velocity.x) * blend;
+    velocity.y += (target.y - velocity.y) * blend;
+    velocity.z += (target.z - velocity.z) * blend;
+    if (Math.hypot(velocity.x, velocity.y, velocity.z) < .01 && !f && !r && !u) {
+      velocity.x = velocity.y = velocity.z = 0;
+    }
 
-    const fx = -sy * cp;
-    const fy = sp;
-    const fz = -cy * cp;
-    const rx = cy;
-    const rz = -sy;
+    const zoom = zoomRemaining * (reduceMotion.matches ? 1 : 1 - Math.exp(-dt * 9));
+    zoomRemaining -= zoom;
+    const targetPosition = selected?.orbitPos;
+    const zoomVector = targetPosition ? {
+      x: targetPosition.x - camera.x,
+      y: targetPosition.y - camera.y,
+      z: targetPosition.z - camera.z,
+    } : forward;
+    const zoomLength = Math.hypot(zoomVector.x, zoomVector.y, zoomVector.z) || 1;
+    if (Math.abs(zoomRemaining) < .01) zoomRemaining = 0;
+    if (!velocity.x && !velocity.y && !velocity.z && !zoom) return;
+    const limit = skyId ? Math.max(2000, skyDistance * 1.6) : 2000;
+    const heightLimit = skyId ? limit : 1200;
+    const next = {
+      x: clamp(camera.x + velocity.x * dt + zoomVector.x / zoomLength * zoom, -limit, limit),
+      y: clamp(camera.y + velocity.y * dt + zoomVector.y / zoomLength * zoom, -heightLimit, heightLimit),
+      z: clamp(camera.z + velocity.z * dt + zoomVector.z / zoomLength * zoom, -limit, limit),
+    };
+    moveCamera(next);
+  }
 
-    camera.x = clamp(camera.x + (fx * f + rx * r) * speed, -2000, 2000);
-    camera.y = clamp(camera.y + (fy * f + u) * speed, -1200, 1200);
-    camera.z = clamp(camera.z + (fz * f + rz * r) * speed, -2000, 2000);
+  function advanceOrbits(seconds) {
+    sceneTime += seconds;
+    if (!sampleOrbit) return;
+    // 检视时镜头与行星同速平移，飞行中的目标点也随公转更新。
+    const tracked = selected && (!cameraReturn || cameraReturn.tracking === selected.id);
+    const previous = tracked && { ...selected.orbitPos };
+    for (const n of nodes) sampleOrbit(n, sceneTime, n.orbitPos);
+    if (!tracked) return;
+    const target = cameraReturn ? cameraReturn.to : camera;
+    const next = {
+      x: target.x + (selected.orbitPos.x - previous.x),
+      y: target.y + (selected.orbitPos.y - previous.y),
+      z: target.z + (selected.orbitPos.z - previous.z),
+    };
+    Object.assign(target, atlasMovementPose(target, next, skyOrigin, primaryRadius));
   }
 
   function frame(now) {
     if (!running) return;
-    const dt = Math.min(0.05, (now - last) / 1000 || 0.016);
+    const elapsed = Math.max(0, (now - last) / 1000);
+    const dt = Math.min(.05, elapsed);
     last = now;
+    if (motionEnabled && !document.hidden) advanceOrbits(elapsed);
     if (cameraReturn) {
       const p = clamp((now - cameraReturn.start) / cameraReturn.duration, 0, 1);
       const k = cameraReturn.easing === "out"
         ? 1 - Math.pow(1 - p, 3)
         : ease(p);
-      for (const key of ["x", "y", "z", "yaw", "pitch"]) {
-        camera[key] = cameraReturn.from[key] + (cameraReturn.to[key] - cameraReturn.from[key]) * k;
-      }
+      Object.assign(camera, atlasFlightPose(cameraReturn.from, cameraReturn.to, k, skyOrigin, primaryRadius));
       if (p >= 1) {
-        Object.assign(camera, cameraReturn.to);
         cameraReturn = null;
         if (resetButton) {
           resetButton.disabled = false;
@@ -1534,16 +1918,41 @@ export function createGalaxy({
       !keys.has("w") && !keys.has("a") && !keys.has("s") && !keys.has("d") &&
       !keys.has("arrowup") && !keys.has("arrowdown") && !keys.has("arrowleft") && !keys.has("arrowright") &&
       !keys.has("space") && !keys.has("shift");
-    if (orbiting && !reduceMotion.matches) {
+    if (orbiting && !skyId && motionEnabled) {
       orbitAngle += dt * 0.05;
     }
 
-    drawScene(reduceMotion.matches ? 0 : now / 1000);
+    drawScene(sceneTime);
     raf = requestAnimationFrame(frame);
   }
 
   /* ---------- 节点卡片 ---------- */
+  function showStarOverview(n) {
+    stopCameraMotion();
+    inspectionOrigin = null;
+    starInspected = false;
+    frameCurrentOrbits(n);
+    const target = { ...atlasHome };
+    if (W <= 760 && !(H <= 510 && W >= 600)) {
+      const dx = n.orbitPos.x - target.x, dy = n.orbitPos.y - target.y, dz = n.orbitPos.z - target.z;
+      const depth = dy * Math.sin(target.pitch) - (dx * Math.sin(target.yaw) + dz * Math.cos(target.yaw)) * Math.cos(target.pitch);
+      const offset = H * .19 * depth / focal;
+      target.x -= Math.sin(target.yaw) * Math.sin(target.pitch) * offset;
+      target.y -= Math.cos(target.pitch) * offset;
+      target.z -= Math.cos(target.yaw) * Math.sin(target.pitch) * offset;
+      inspectionOrigin = { ...atlasHome };
+    }
+    if (!isAtAtlasHome() || inspectionOrigin) {
+      cameraReturn = { start: performance.now(), duration: reduceMotion.matches ? 1 : 700,
+        from: { ...camera }, to: target };
+    }
+  }
+
   function selectNode(n) {
+    if (selected?.id !== n.id) {
+      if (skyId && n.isMainStar) showStarOverview(n);
+      else inspect(n);
+    }
     selected = n;
     selectedAt = performance.now();
     card.hidden = false;
@@ -1646,6 +2055,13 @@ export function createGalaxy({
   }
 
   function clearSelection() {
+    stopCameraMotion();
+    if (inspectionOrigin && running) {
+      cameraReturn = { start: performance.now(), duration: reduceMotion.matches ? 1 : 700,
+        from: { ...camera }, to: inspectionOrigin };
+    }
+    inspectionOrigin = null;
+    starInspected = false;
     selected = null;
     selectedAt = 0;
     card.hidden = true;
@@ -1661,13 +2077,17 @@ export function createGalaxy({
     const y = clientY - rect.top;
     let best = null;
     let bestD = Infinity;
-    for (const item of projected) {
+    // 从前向后检查实体遮挡。盘面后的行星仍可通过主星列表访问。
+    for (let i = projected.length - 1; i >= 0; i--) {
+      const item = projected[i];
       if (item.absorption || item.returning) continue;
       const d = Math.hypot(item.x - x, item.y - y);
-      const radius = collapsedMains.has(item.n.id)
+      const solid = skyId && !collapsedMains.has(item.n.id) ? item.bodyRadius : 0;
+      if (solid && d <= solid) return best || item.n;
+      const hitRadius = solid ? Math.max(18, solid + 3) : collapsedMains.has(item.n.id)
         ? (item.n === selected ? 35 : 25)
-        : Math.max(18, clamp((2.2 + item.n.S * 0.5) * item.scale, 1.5, 16) + 12);
-      if (d < radius && d < bestD) {
+        : Math.max(18, clamp((2.2 + item.n.S * .5) * item.scale, 1.5, 16) + 12);
+      if (d < hitRadius && d < bestD) {
         best = item.n;
         bestD = d;
       }
@@ -1677,12 +2097,25 @@ export function createGalaxy({
 
   /* ---------- 交互 ---------- */
   function onPointerDown(e) {
-    if (!running || cameraReturn || e.button !== 0) return;
+    if (!running || e.button !== 0) return;
+    interruptFlight();
+    if (e.pointerType === "touch") {
+      touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      canvas.setPointerCapture(e.pointerId);
+      if (touchPoints.size === 2) {
+        const [a, b] = touchPoints.values();
+        pinchDistance = Math.hypot(a.x - b.x, a.y - b.y);
+        moved = 999;
+        return;
+      }
+      if (touchPoints.size > 2) return;
+    }
     dragging = true;
     pointerId = e.pointerId;
     downX = e.clientX;
     downY = e.clientY;
     downAt = performance.now();
+    downNode = pick(e.clientX, e.clientY);
     moved = 0;
     canvas.setPointerCapture(e.pointerId);
     canvas.style.cursor = "grabbing";
@@ -1690,24 +2123,72 @@ export function createGalaxy({
 
   function onPointerMove(e) {
     if (!running || cameraReturn) return;
+    if (touchPoints.has(e.pointerId)) {
+      touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touchPoints.size >= 2) {
+        const [a, b] = touchPoints.values();
+        const distance = Math.hypot(a.x - b.x, a.y - b.y);
+        if (pinchDistance > 0 && distance > 0) queueZoom(clamp(Math.log(distance / pinchDistance) * .45, -.12, .12));
+        pinchDistance = distance;
+        return;
+      }
+    }
     if (dragging && e.pointerId === pointerId) {
       const dx = e.clientX - downX;
       const dy = e.clientY - downY;
       if (dx || dy) {
-        camera.yaw -= dx * 0.0032;
-        camera.pitch = clamp(camera.pitch - dy * 0.0028, -1.4, 1.4);
+        const pivot = skyId && selected?.orbitPos;
+        const oldYaw = camera.yaw, oldPitch = camera.pitch;
+        camera.yaw -= dx * .0032;
+        camera.pitch = clamp(camera.pitch - dy * .0028, -1.4, 1.4);
+        if (pivot) {
+          // 保存焦点在镜头坐标中的位置；环绕中也保留为详情卡留出的画幅。
+          const px = camera.x - pivot.x, py = camera.y - pivot.y, pz = camera.z - pivot.z;
+          const x = px * Math.cos(oldYaw) - pz * Math.sin(oldYaw);
+          const z = px * Math.sin(oldYaw) + pz * Math.cos(oldYaw);
+          const y = py * Math.cos(oldPitch) + z * Math.sin(oldPitch);
+          const depth = z * Math.cos(oldPitch) - py * Math.sin(oldPitch);
+          const rotated = y * Math.sin(camera.pitch) + depth * Math.cos(camera.pitch);
+          const next = {
+            x: pivot.x + x * Math.cos(camera.yaw) + rotated * Math.sin(camera.yaw),
+            y: pivot.y + y * Math.cos(camera.pitch) - depth * Math.sin(camera.pitch),
+            z: pivot.z - x * Math.sin(camera.yaw) + rotated * Math.cos(camera.yaw),
+          };
+          Object.assign(camera, atlasMovementPose(camera, next, skyOrigin, primaryRadius));
+        }
         downX = e.clientX;
         downY = e.clientY;
         moved += Math.abs(dx) + Math.abs(dy);
       }
       return;
     }
+    hoverPoint = e.pointerType === "touch" ? null : { x: e.clientX, y: e.clientY };
     hovered = pick(e.clientX, e.clientY);
     canvas.style.cursor = hovered ? "pointer" : "grab";
   }
 
   function onPointerUp(e) {
-    if (!running || e.pointerId !== pointerId) return;
+    if (!running) return;
+    if (touchPoints.has(e.pointerId)) {
+      const wasPinching = touchPoints.size >= 2;
+      touchPoints.delete(e.pointerId);
+      if (wasPinching) {
+        pinchDistance = 0;
+        moved = 999;
+        if (touchPoints.size) {
+          const [id, point] = touchPoints.entries().next().value;
+          pointerId = id;
+          downX = point.x;
+          downY = point.y;
+          dragging = true;
+        } else {
+          pointerId = null;
+          dragging = false;
+        }
+        return;
+      }
+    }
+    if (e.pointerId !== pointerId) return;
     const wasDragging = dragging;
     dragging = false;
     pointerId = null;
@@ -1717,15 +2198,23 @@ export function createGalaxy({
       // 忽略
     }
 
-    if (wasDragging && moved < 6 && performance.now() - downAt < 500) {
-      const n = pick(e.clientX, e.clientY);
+    if (e.type !== "pointercancel" && wasDragging && moved < 6 && performance.now() - downAt < 500) {
+      const n = downNode && nodeById.get(downNode.id);
       if (n) selectNode(n);
       else clearSelection();
     }
     canvas.style.cursor = hovered ? "pointer" : "grab";
   }
 
+  function onWheel(e) {
+    if (!running || !skyId) return;
+    e.preventDefault();
+    const pixels = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? H : 1);
+    queueZoom(-clamp(pixels / 500, -.5, .5));
+  }
+
   function onPointerLeave() {
+    hoverPoint = null;
     if (!dragging) {
       hovered = null;
       canvas.style.cursor = "grab";
@@ -1739,7 +2228,10 @@ export function createGalaxy({
 
   function onKeyDown(e) {
     if (!running || isTyping(e)) return;
+    if (e.target.closest?.("details, [role=dialog]:not(.galaxy), .node-card")) return;
+    if (e.code === "Space" && e.target.closest?.("button, a, summary")) return;
     if (e.code === "Space" || e.key === " ") {
+      interruptFlight();
       keys.add("space");
       e.preventDefault();
       return;
@@ -1750,6 +2242,7 @@ export function createGalaxy({
       k === "arrowup" || k === "arrowdown" || k === "arrowleft" || k === "arrowright" ||
       k === "shift"
     ) {
+      interruptFlight();
       keys.add(k);
       if (k.startsWith("arrow")) e.preventDefault();
     }
@@ -1772,17 +2265,37 @@ export function createGalaxy({
   }
 
   function onResize() {
+    const wasHome = isAtAtlasHome();
     resize();
+    if (!running || !atlasHome) return;
+    if (selected?.isMainStar && !starInspected) {
+      showStarOverview(selected);
+    } else if (selected) {
+      inspectionOrigin = { ...atlasHome };
+      inspect(selected);
+    } else if (wasHome || cameraReturn) {
+      Object.assign(camera, atlasHome);
+      cameraReturn = null;
+      if (resetButton) {
+        resetButton.disabled = false;
+        resetButton.textContent = "↺ 复位星图";
+      }
+    }
   }
 
   function onBlur() {
     keys.clear();
+    touchPoints.clear();
+    pinchDistance = 0;
+    stopCameraMotion();
     dragging = false;
     pointerId = null;
   }
 
   /* ---------- 生命周期 ---------- */
   function mainStarNode() {
+    const star = nodes.find(n => n.isMainStar);
+    if (star) return star;
     let main = null;
     for (const n of nodes) {
       if (!main || n.S > main.S) main = n;
@@ -1792,6 +2305,7 @@ export function createGalaxy({
 
   /* 以主星为中心，算刚好装下所有星星的镜头距离 */
   function getHome() {
+    if (atlasHome) return { ...atlasHome };
     const main = mainStarNode();
     if (!main) return { ...HOME };
 
@@ -1825,24 +2339,24 @@ export function createGalaxy({
   function start() {
     if (running) return;
     running = true;
+    if (sky === undefined && skyId) sky = createDeepSky(document.getElementById("deepSky"));
     resize();
 
     const home = getHome();
     const main = mainStarNode();
 
     if (main && !reduceMotion.matches) {
-      /* 从主星正前方近距离出发，主星保持在画面中心，缓慢拉开 */
-      const from = {
-        x: main.pos.x,
-        y: main.pos.y,
-        z: main.pos.z + 130,
-        yaw: 0,
-        pitch: 0,
-      };
+      // 从沿用同一光轴的近处轻缓拉开，避免环绕视角在入场时突然翻转。
+      const from = skyId ? {
+        ...home,
+        x: main.pos.x + (home.x - main.pos.x) * .78,
+        y: main.pos.y + (home.y - main.pos.y) * .78,
+        z: main.pos.z + (home.z - main.pos.z) * .78,
+      } : { x: main.pos.x, y: main.pos.y, z: main.pos.z + 130, yaw: 0, pitch: 0 };
       Object.assign(camera, from);
       cameraReturn = {
         start: performance.now(),
-        duration: 2600,
+        duration: skyId ? 1950 : 2600,
         easing: "out",
         from: { ...from },
         to: { ...home },
@@ -1854,6 +2368,10 @@ export function createGalaxy({
     } else {
       Object.assign(camera, home);
       cameraReturn = null;
+      if (resetButton) {
+        resetButton.disabled = false;
+        resetButton.textContent = "↺ 复位星图";
+      }
     }
 
     clearSelection();
@@ -1866,6 +2384,9 @@ export function createGalaxy({
   }
 
   function stop() {
+    stopCameraMotion();
+    touchPoints.clear();
+    pinchDistance = 0;
     running = false;
     cancelAnimationFrame(raf);
     keys.clear();
@@ -1882,9 +2403,12 @@ export function createGalaxy({
   }
 
   function reset() {
-    if (cameraReturn) return;
+    stopCameraMotion();
+    if (cameraReturn && !skyId) return;
+    inspectionOrigin = null;
     const now = performance.now();
     rewindMains([...collapsedMains.keys()], now);
+    if (skyId && nodes.length) frameCurrentOrbits(mainStarNode());
     const home = getHome();
     const yaw = (((home.yaw - camera.yaw + Math.PI) % TAU) + TAU) % TAU - Math.PI;
     cameraReturn = {
@@ -1895,7 +2419,7 @@ export function createGalaxy({
     };
     if (resetButton) {
       resetButton.disabled = true;
-      resetButton.textContent = "↶ 时间回溯中";
+      resetButton.textContent = skyId ? "复位中…" : "↶ 时间回溯中";
     }
     keys.clear();
     hovered = null;
@@ -1988,6 +2512,7 @@ export function createGalaxy({
   canvas.addEventListener("pointerup", onPointerUp);
   canvas.addEventListener("pointercancel", onPointerUp);
   canvas.addEventListener("pointerleave", onPointerLeave);
+  canvas.addEventListener("wheel", onWheel, { passive: false });
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
   window.addEventListener("keydown", onKeyDownCapture, true);
@@ -2030,6 +2555,14 @@ export function createGalaxy({
     setPublicGraphData,
     setKnowledgeMap,
     selectNodeById,
+    inspectNodeById: (id, band = 'white') => {
+      const node = nodeById.get(id);
+      if (!node) return;
+      stellarBand = band;
+      if (!node.isMainStar || !starInspected || selected !== node) inspect(node);
+    },
+    getStellarBand: () => starInspected && selected?.isMainStar ? stellarBand : null,
+    getSceneTime: () => sceneTime,
     getNodes: () => nodes.slice(),
     getProjectedNodes: () => projected.map((item) => ({ id: item.n.id, x: item.x, y: item.y, z: item.z, scale: item.scale })),
   };

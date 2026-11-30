@@ -17,7 +17,7 @@
 </script>
 <link rel="stylesheet" href="./src/theme.css?v=14">
 <link rel="stylesheet" href="./src/cover.css?v=38">
-<link rel="stylesheet" href="./src/atlas.css?v=9">
+<link rel="stylesheet" href="./src/atlas.css?v=13">
 </head>
 <body class="page-cover" data-view="cover">
 
@@ -88,17 +88,19 @@
 <div class="bh-veil" id="bhVeil" aria-hidden="true"></div>
 <div class="black-hole" id="blackHole" aria-hidden="true"></div>
 
-<!-- 原版全屏 3D 星图舞台（与仓库 origin/main 完全一致，直接接入原版 galaxy.js） -->
-<section class="galaxy" id="galaxy" role="dialog" aria-modal="true" aria-label="Mind Galaxy" aria-hidden="true">
+<!-- 全屏星图观测视窗 -->
+<section class="galaxy" id="galaxy" role="dialog" aria-modal="true" aria-labelledby="galaxyEyebrow" aria-hidden="true">
+  <canvas id="deepSky" aria-hidden="true" hidden></canvas>
   <canvas class="galaxy-canvas" id="galaxyCanvas" role="img"
-          aria-label="世界观承重星图"></canvas>
+          aria-label="可拖动旋转的知识星图"></canvas>
   <!-- 「开拓」探索模式黑暗迷雾覆盖层（独立叠加，不改动原版 galaxy.js） -->
   <canvas class="fog-canvas" id="fogCanvas" aria-hidden="true" hidden></canvas>
 
   <div class="galaxy-hud">
-    <p class="galaxy-eyebrow" id="galaxyEyebrow">NOOSPHERE</p>
+    <h2 class="galaxy-eyebrow" id="galaxyEyebrow">可知星域</h2>
+    <div class="galaxy-status"><p class="galaxy-count" id="galaxyCount"></p><button class="galaxy-motion" id="galaxyMotion" type="button">暂停动态</button></div>
     <div class="galaxy-fog-badge" id="galaxyFogBadge" hidden></div>
-    <div class="galaxy-hud-actions">
+    <div class="galaxy-hud-actions" role="group" aria-label="星图操作">
       <button class="galaxy-reset" id="galaxyReset" type="button">↺ 复位星图</button>
       <button class="galaxy-reset" id="galaxySwitchMapBtn" type="button">✦ 切换星图</button>
       <button class="galaxy-reset primary-pill" id="galaxyFrontierBtn" type="button">✦ 开拓新域</button>
@@ -111,14 +113,16 @@
 
   <!-- 同步数据发现全新领域时，系统自动推送的「开拓」发起提示条 -->
   <aside class="frontier-suggest-banner" id="frontierSuggestBanner" hidden>
-    <div class="frontier-suggest-copy">
-      <span class="frontier-suggest-kicker">NEW DOMAIN DETECTED · 发现未知新领域</span>
-      <p class="frontier-suggest-text" id="frontierSuggestText"></p>
-    </div>
-    <div class="frontier-suggest-actions">
-      <button class="reader-pill-btn accent" id="frontierSuggestAccept" type="button">开启迷雾星图开拓 →</button>
-      <button class="reader-pill-btn" id="frontierSuggestDismiss" type="button">暂不探索</button>
-    </div>
+    <details id="frontierSuggestDetails">
+      <summary>发现新领域 · <span id="frontierSuggestDomain"></span></summary>
+      <div class="frontier-suggest-copy">
+        <p class="frontier-suggest-text" id="frontierSuggestText"></p>
+      </div>
+      <div class="frontier-suggest-actions">
+        <button class="reader-pill-btn accent" id="frontierSuggestAccept" type="button">开启迷雾星图开拓 →</button>
+        <button class="reader-pill-btn" id="frontierSuggestDismiss" type="button">暂不探索</button>
+      </div>
+    </details>
   </aside>
 
   <div class="galaxy-empty-overlay" id="galaxyEmpty" hidden>
@@ -129,23 +133,27 @@
   </div>
 
   <p class="galaxy-hint" id="galaxyHint">
-    <span class="hint-desktop">拖动转视角 · WASD 移动 · Space 上升 · Shift 下降 · 点击节点</span>
-    <span class="hint-mobile">拖动转视角 · 点击节点</span>
+    <span class="hint-desktop">拖动转视角 · 滚轮前进 / 后退 · WASD 移动 · Space 上升 · Shift 下降 · 点击星球</span>
+    <span class="hint-mobile">拖动转视角 · 双指缩放 · 点击星球</span>
   </p>
 
-  <aside class="node-card" id="nodeCard" hidden>
-    <button class="node-card-close" id="nodeCardClose" type="button" aria-label="关闭">×</button>
-    <p class="node-card-cluster" id="cardCluster"></p>
-    <p class="node-card-id mono" id="cardNodeId" hidden></p>
-    <h3 class="node-card-name" id="cardName"></h3>
-    <p class="node-card-text" id="cardText"></p>
-    <p class="node-card-meta" id="cardMeta"></p>
-    <p class="node-card-evidence" id="cardEvidence" hidden></p>
-    <div id="knowledgeSources" hidden></div>
-    <button class="node-card-collapse node-card-focus" id="nodeCardLocateCitation" type="button" hidden>在对话里看这条出处</button>
-    <button class="node-card-collapse node-card-focus" id="nodeCardFocus" type="button" hidden>以此节点为焦点</button>
-    <button class="node-card-collapse" id="nodeCardCollapse" type="button" hidden>坍缩这颗主星</button>
-    <button class="node-card-collapse node-card-rewind" id="nodeCardRewind" type="button" hidden>回溯这颗主星</button>
+  <p class="sky-credits"><a href="https://www.eso.org/public/images/eso0932a/" target="_blank" rel="noopener">ESO/S. Brunier</a><span aria-hidden="true"> · </span><a href="https://sdo.gsfc.nasa.gov/data/" target="_blank" rel="noopener">NASA/SDO</a></p>
+
+  <aside class="node-card" id="nodeCard" aria-labelledby="cardName" hidden>
+    <button class="node-card-close" id="nodeCardClose" type="button" aria-label="关闭星球详情">×</button>
+    <div class="node-card-content" tabindex="0" role="region" aria-labelledby="cardName">
+      <p class="node-card-cluster" id="cardCluster"></p>
+      <p class="node-card-id mono" id="cardNodeId" hidden></p>
+      <h3 class="node-card-name" id="cardName"></h3>
+      <p class="node-card-text" id="cardText"></p>
+      <p class="node-card-meta" id="cardMeta"></p>
+      <p class="node-card-evidence" id="cardEvidence" hidden></p>
+      <div id="knowledgeSources" hidden></div>
+      <button class="node-card-collapse node-card-focus" id="nodeCardLocateCitation" type="button" hidden>在对话里看这条出处</button>
+      <button class="node-card-collapse node-card-focus" id="nodeCardFocus" type="button" hidden>以此节点为焦点</button>
+      <button class="node-card-collapse" id="nodeCardCollapse" type="button" hidden>坍缩这颗主星</button>
+      <button class="node-card-collapse node-card-rewind" id="nodeCardRewind" type="button" hidden>回溯这颗主星</button>
+    </div>
   </aside>
 
   <button class="galaxy-back" id="galaxyBack" type="button">← 返回</button>
@@ -367,6 +375,6 @@
   </section>
 </section>
 
-<script type="module" src="./src/app-ui.js?v=14"></script>
+<script type="module" src="./src/app-ui.js?v=23"></script>
 </body>
 </html>

@@ -674,6 +674,28 @@ body.galaxy-open .atlas-form textarea {
   padding-top: 12px;
   border-top: 1px solid rgba(255, 255, 255, 0.12);
 }
+.stellar-bands {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid #494235;
+  border-radius: 8px;
+}
+.stellar-bands[hidden], .ks-box .node-card-collapse[hidden] { display: none; }
+.stellar-bands button {
+  flex: auto;
+  min-height: 38px;
+  font: inherit;
+  font-size: 12px;
+  color: #bdc3ce;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.stellar-bands button[aria-pressed="true"] { background: #413427; color: #ffdda3; }
+.stellar-bands button:focus-visible { outline: 2px solid #ffdda3; }
+@media (pointer: coarse) { .stellar-bands button { min-height: 44px; } }
 .ks-title {
   margin: 0 0 8px;
   font-family: var(--font-mono);
@@ -2603,4 +2625,230 @@ body:has(.pioneer-view:not([hidden])) .toast {
     width: auto;
     bottom: 16px;
   }
+}
+
+/* 星图观测视窗 */
+#deepSky {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.galaxy {
+  --atlas-gutter: clamp(20px, 4vw, 60px);
+  --atlas-top: max(clamp(22px, 5vh, 54px), env(safe-area-inset-top));
+  --atlas-bottom: max(clamp(16px, 3.8vh, 38px), env(safe-area-inset-bottom));
+}
+.galaxy .galaxy-hud {
+  top: var(--atlas-top);
+  left: var(--atlas-gutter);
+  max-width: calc(100% - 2 * var(--atlas-gutter));
+  text-shadow: 0 1px 10px #04070e, 0 0 32px #04070e;
+}
+.galaxy-eyebrow {
+  margin: 0;
+  color: #f4ede1;
+  font-family: "Songti SC", "Noto Serif CJK SC", "STSong", serif;
+  font-size: clamp(24px, 2.65vw, 40px);
+  font-weight: 500;
+  letter-spacing: .06em;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.galaxy-count {
+  margin: 8px 0 16px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #bdc6d3;
+  letter-spacing: .065em;
+}
+.galaxy-hud-actions {
+  display: inline-flex;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  gap: 0;
+  max-width: 100%;
+  border: 1px solid #a3adc236;
+  border-radius: 7px;
+  background: rgba(7, 13, 22, .8);
+}
+.galaxy-hud-actions .galaxy-reset {
+  margin: 0;
+  min-height: 36px;
+  border: 0;
+  border-radius: 6px;
+  padding: 0 12px;
+  background: transparent;
+  color: #d8dfe8;
+  font-size: 12px;
+  letter-spacing: .025em;
+}
+.galaxy-hud-actions .primary-pill { color: #f4d9a7; }
+.galaxy-hud-actions .galaxy-reset:disabled { color: #abb3c0; }
+@media (hover: hover) {
+  .galaxy-hud-actions .galaxy-reset:hover:enabled,
+  .frontier-suggest-banner summary:hover { background: rgba(153, 177, 203, .14); }
+}
+.galaxy .frontier-suggest-banner {
+  inset: var(--atlas-top) var(--atlas-gutter) auto auto;
+  width: max-content;
+  max-width: min(340px, calc(100% - 2 * var(--atlas-gutter)));
+  display: block;
+  padding: 0;
+  border-radius: 7px;
+  border-color: #c7ae804a;
+  box-shadow: none;
+  background: #0a0f19eb;
+  animation: none;
+  transform: none;
+}
+.galaxy .frontier-suggest-banner[hidden] { display: none; }
+.frontier-suggest-banner summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  border-radius: inherit;
+  color: #ead5ae;
+  padding: 0 13px;
+  font-size: 12px;
+  list-style: none;
+}
+.frontier-suggest-banner summary::-webkit-details-marker { display: none; }
+.frontier-suggest-banner summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: translateY(-1px) rotate(45deg);
+  margin-left: 5px;
+}
+.frontier-suggest-banner details[open] summary { border-bottom: 1px solid #acb7ca26; }
+.frontier-suggest-banner details[open] summary::after { transform: translateY(2px) rotate(225deg); }
+.frontier-suggest-banner details[open] .frontier-suggest-copy { padding: 12px 14px 0; }
+.frontier-suggest-banner details[open] .frontier-suggest-actions { padding: 12px 14px; }
+.galaxy .galaxy-back { left: var(--atlas-gutter); bottom: var(--atlas-bottom); }
+.galaxy .galaxy-hint {
+  right: var(--atlas-gutter);
+  bottom: calc(var(--atlas-bottom) + 24px);
+  color: #d2d8e1;
+  text-shadow: 0 1px 6px #030810, 0 0 18px #030810;
+}
+.galaxy .galaxy-hint.dim { opacity: .65; }
+.galaxy .node-card {
+  right: var(--atlas-gutter);
+  width: clamp(278px, 28vw, 364px);
+  padding: 0;
+  border-color: #aab8ca45;
+  border-radius: 13px;
+  background: #0e1521f5;
+  box-shadow: 0 18px 50px #02040b66;
+}
+.node-card-content {
+  max-height: min(68dvh, 700px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  padding: 22px clamp(18px, 2vw, 27px);
+  scrollbar-width: thin;
+  scrollbar-color: #657184 #121923;
+  border-radius: inherit;
+}
+.galaxy .node-card-close {
+  z-index: 1;
+  top: 5px;
+  right: 5px;
+  border-radius: 50%;
+  width: 38px;
+  height: 38px;
+  background: #0e1521;
+  color: #bec6d2;
+}
+.galaxy .node-card-cluster { padding-right: 27px; color: #d3bc94; }
+.galaxy .node-card-name { margin-right: 12px; color: #f3e7cf; }
+.galaxy .node-card-text { color: #d6dce5; line-height: 1.75; }
+.galaxy .node-card-meta { color: #aab5c4; }
+.galaxy .node-card-content:focus-visible { outline-offset: -4px; }
+.galaxy .node-card-close:focus-visible,
+.galaxy .frontier-suggest-banner summary:focus-visible,
+.galaxy .galaxy-reset:focus-visible { outline: 2px solid #edd3a3; outline-offset: 2px; }
+@media (pointer: coarse), (max-width: 760px) {
+  .galaxy-hud-actions .galaxy-reset,
+  .galaxy .galaxy-back,
+  .frontier-suggest-banner summary,
+  .frontier-suggest-actions button { min-height: 44px; }
+  .galaxy .node-card-close { width: 44px; height: 44px; }
+}
+@media (max-width: 760px) {
+  .galaxy {
+    --atlas-top: max(20px, env(safe-area-inset-top));
+    --atlas-bottom: max(16px, env(safe-area-inset-bottom));
+    --atlas-gutter: max(16px, env(safe-area-inset-left));
+  }
+  .galaxy-count { margin: 5px 0 12px; }
+  .galaxy .frontier-suggest-banner {
+    inset: auto var(--atlas-gutter) calc(var(--atlas-bottom) + 54px) auto;
+  }
+  .galaxy:has(.node-card:not([hidden])) .frontier-suggest-banner { visibility: hidden; }
+  .galaxy .node-card {
+    width: auto;
+    inset: auto var(--atlas-gutter) calc(var(--atlas-bottom) + 54px);
+  }
+  .node-card-content { max-height: 39dvh; padding: 18px 20px; }
+  .galaxy .node-card-name { font-size: 21px; }
+}
+@media (max-height: 510px) and (min-width: 600px) {
+  .galaxy { --atlas-top: 14px; --atlas-bottom: 10px; }
+  .galaxy .node-card { width: min(310px, 38vw); left: auto; bottom: auto; top: 50%; transform: translateY(-50%); animation: none; }
+  .node-card-content { max-height: 72dvh; }
+}
+
+/* 靠近知识星球时降低远景曝光，让亮侧地貌保留层次。 */
+#deepSky { transition: opacity .65s ease; }
+.galaxy:has(.node-card:not([hidden])) #deepSky { opacity: .52; }
+@media (prefers-reduced-motion: reduce) {
+  #deepSky { transition: none; }
+  .galaxy.on { animation: none; clip-path: none; }
+}
+
+.sky-credits {
+  position: absolute;
+  z-index: 4;
+  bottom: var(--atlas-bottom);
+  right: var(--atlas-gutter);
+  margin: 0;
+  color: #adb6c5;
+  font: 11px/1.5 system-ui, sans-serif;
+  text-shadow: 0 1px 5px #03060c;
+}
+.sky-credits a { color: inherit; text-underline-offset: .2em; }
+.sky-credits a:hover, .sky-credits a:focus-visible { color: #fff1d7; }
+
+.galaxy-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  margin: 2px 0 8px;
+}
+.galaxy-status .galaxy-count { margin: 0; }
+.galaxy-motion {
+  pointer-events: auto;
+  padding: 2px 4px;
+  min-height: 28px;
+  border: 0;
+  background: transparent;
+  color: #d8c6a8;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.galaxy-motion:hover { color: #ffedca; }
+.galaxy-motion:focus-visible { outline: 2px solid #edd3a3; outline-offset: 2px; }
+@media (pointer: coarse), (max-width: 760px) {
+  .galaxy-status { margin: 0; }
+  .galaxy-motion { min-height: 44px; }
 }

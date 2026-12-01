@@ -78,40 +78,54 @@ function renderStatus() {
     oauthChip.className = 'status-chip warn';
     btnOAuthLogin.setAttribute('aria-disabled', 'true');
     btnSyncOAuth.disabled = true;
-    btnOAuthLogout.hidden = true;
+    btnOAuthLogout.disabled = true;
     oauthNote.textContent = '未检测到 ZHIHU_OAUTH_APP_ID / ZHIHU_OAUTH_APP_KEY，请检查根目录 .env 配置。';
   } else if (oauth.authenticated) {
     oauthChip.textContent = `已授权 · ${oauth.account?.nickname || '知乎账号'}`;
     oauthChip.className = 'status-chip ok';
     btnOAuthLogin.textContent = '重新授权知乎账号';
     btnSyncOAuth.disabled = false;
-    btnOAuthLogout.hidden = false;
+    btnOAuthLogout.disabled = false;
     oauthNote.textContent = `当前官方授权身份：${oauth.account?.nickname || '知乎用户'}（${oauth.account?.accountId || ''}），回调地址：${oauth.redirectUri}`;
   } else {
     oauthChip.textContent = '就绪 · 可直接授权';
     oauthChip.className = 'status-chip';
     btnOAuthLogin.textContent = '在浏览器打开知乎官方授权';
     btnSyncOAuth.disabled = true;
-    btnOAuthLogout.hidden = true;
+    btnOAuthLogout.disabled = true;
     oauthNote.textContent = `官方授权回调已就绪（${oauth.redirectUri}）。点击按钮将前往知乎官方授权页并自动跳回本工作台。`;
   }
 
   // 2. 浏览历史扫码登录状态
   const col = s.collection || {};
   const qrChip = $('qrStatusChip');
+  const btnCollectionLogout = $('btnCollectionLogout');
+  const canCollectionLogout = Boolean(col.loggedIn || col.waitingLogin || col.hasSavedProfile);
+  if (btnCollectionLogout) {
+    btnCollectionLogout.disabled = !canCollectionLogout;
+  }
   if (col.loggedIn) {
     qrChip.textContent = `已登录 · ${col.account?.nickname || '知乎'}`;
     qrChip.className = 'status-chip ok';
     stopQrPoll();
     $('qrStage').innerHTML = `<p class="muted-note" style="color:#2f8f66">已登录知乎账号：<strong>${escapeHtml(
       col.account?.nickname || '已认证',
-    )}</strong>，现在可以点击下方「同步浏览历史并生成星图」。</p>`;
+    )}</strong>，现在可以点击下方「同步浏览历史并生成星图」，或点击「退出登录」切换账号。</p>`;
   } else if (col.waitingLogin) {
     qrChip.textContent = '等待扫码确认...';
     qrChip.className = 'status-chip warn';
+  } else if (col.hasSavedProfile) {
+    qrChip.textContent = '已保存会话';
+    qrChip.className = 'status-chip ok';
+    if (!qrPollTimer) {
+      $('qrStage').innerHTML = '<p class="muted-note">检测到本地已保存知乎登录会话，可直接同步浏览历史，或点击「退出登录」清除并切换账号。</p>';
+    }
   } else {
     qrChip.textContent = '未登录';
     qrChip.className = 'status-chip';
+    if (!qrPollTimer) {
+      $('qrStage').innerHTML = '<p class="muted-note" id="qrHintText">点击上方「在页面内加载知乎二维码」，用知乎 App 扫码即可完成登录。</p>';
+    }
   }
 
   // 3. 采集选项与统计
@@ -322,6 +336,10 @@ function connectSse() {
     toast(`知乎登录成功（${acc?.nickname || '已认证'}），现在可以点击同步生成星图`);
     await refreshAll();
   });
+  es.addEventListener('collection.logged_out', async () => {
+    stopQrPoll();
+    await refreshAll();
+  });
   es.addEventListener('oauth.authenticated', async (ev) => {
     const acc = JSON.parse(ev.data);
     toast(`知乎官方授权登录成功（${acc?.nickname || '已认证'}）`);
@@ -372,10 +390,28 @@ function bindEvents() {
     }
   });
 
+  $('btnCollectionLogout')?.addEventListener('click', async () => {
+    const btn = $('btnCollectionLogout');
+    btn.disabled = true;
+    try {
+      stopQrPoll();
+      await api('/api/collection/logout', { method: 'POST' });
+      toast('已退出知乎登录并清除本地浏览器登录态');
+      await refreshAll();
+    } catch (err) {
+      toast(err.message);
+      await refreshAll();
+    }
+  });
+
   $('btnOAuthLogout').addEventListener('click', async () => {
-    await api('/auth/zhihu/logout', { method: 'POST' });
-    toast('已退出官方 OAuth 授权会话');
-    await refreshAll();
+    try {
+      await api('/auth/zhihu/logout', { method: 'POST' });
+      toast('已退出官方 OAuth 授权登录');
+      await refreshAll();
+    } catch (err) {
+      toast(err.message);
+    }
   });
 
   $('btnSyncOAuth').addEventListener('click', async () => {

@@ -308,6 +308,8 @@ export async function createStarAtlasApp({
       if (info.state === 'logged_in') {
         pushLog('数据采集', `已检测到知乎登录成功（账号：${info.account?.nickname || '已认证'}），现在可以点击同步`);
         broadcast('collection.logged_in', info.account);
+      } else if (info.state === 'logged_out') {
+        broadcast('collection.logged_out', { at: new Date().toISOString() });
       }
     },
     onSyncComplete: async ({ syncStats }) => {
@@ -642,6 +644,12 @@ export async function createStarAtlasApp({
 
       if (req.method === 'GET' && pathname === '/api/collection/qr-state') {
         return sendJson(res, 200, await collector.getQrSnapshot());
+      }
+
+      if (req.method === 'POST' && pathname === '/api/collection/logout') {
+        const nextState = await collector.logout();
+        pushLog('数据采集', '已退出知乎登录并清除本地浏览器登录态');
+        return sendJson(res, 200, { ok: true, collection: nextState });
       }
 
       if (req.method === 'POST' && pathname === '/api/collection/sync-oauth') {

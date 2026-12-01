@@ -253,7 +253,7 @@
       <div class="btn-row">
         <a class="drawer-btn primary" id="btnOAuthLogin" href="/auth/zhihu/start?returnTo=/workbench" style="text-decoration:none">在浏览器打开知乎官方授权</a>
         <button type="button" class="drawer-btn" id="btnSyncOAuth" disabled>同步官方创作与收藏</button>
-        <button type="button" class="drawer-btn danger" id="btnOAuthLogout" hidden>退出授权</button>
+        <button type="button" class="drawer-btn danger" id="btnOAuthLogout" disabled>退出登录</button>
       </div>
       <p class="muted-note" id="oauthAccountNote" style="margin-top:12px"></p>
     </article>
@@ -269,6 +269,7 @@
       <div class="btn-row">
         <button type="button" class="drawer-btn primary" id="btnStartQr">在页面内加载知乎二维码</button>
         <button type="button" class="drawer-btn" id="btnOpenDesktopWin">弹出独立 Edge 窗口</button>
+        <button type="button" class="drawer-btn danger" id="btnCollectionLogout" disabled>退出登录</button>
       </div>
       <div class="qr-stage" id="qrStage">
         <p class="muted-note" id="qrHintText">点击上方「在页面内加载知乎二维码」，用知乎 App 扫码即可完成登录。</p>
@@ -394,6 +395,6 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script type="module" src="./src/workbench-ui.js?v=6"></script>
+<script type="module" src="./src/workbench-ui.js?v=7"></script>
 </body>
 </html>

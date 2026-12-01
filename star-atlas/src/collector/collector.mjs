@@ -4,7 +4,7 @@
 // - 同步完成后写入用户数据库（user-db.json），并触发绑定回调（如画像 Agent 与数据转换 Agent）
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserSetupError, loadBrowser } from './browser-runtime.mjs';
 import { DATA_KINDS, POLICY_VERSION, hasSelectedKinds, policyAllows, reviewRecord } from './content-policy.mjs';
@@ -190,6 +190,28 @@ export function createBrowserGateway(profileDirectory, channel = 'auto') {
       } catch {
         throw new HistoryError('知乎返回了验证页面，请在专用窗口中确认登录后重试。', 401);
       }
+    },
+    async clearSession() {
+      const activeCtx = context;
+      if (activeCtx) {
+        await activeCtx.clearCookies().catch(() => {});
+        for (const p of activeCtx.pages()) {
+          await p
+            .evaluate(() => {
+              try {
+                localStorage.clear();
+                sessionStorage.clear();
+              } catch {
+                // ignore storage clear error
+              }
+            })
+            .catch(() => {});
+        }
+      }
+      context = null;
+      page = null;
+      currentHeadless = null;
+      await activeCtx?.close().catch(() => {});
     },
     async close() {
       const closing = context;
@@ -729,12 +751,14 @@ export function createCollectorService({
   async function getState() {
     const db = await userDb.read();
     const account = boundAccount?.nickname ? { nickname: boundAccount.nickname } : db.account;
+    const hasSavedProfile = existsSync(browserProfileDir);
     return {
       browserOpen: gateway.active,
       browserChannel: gateway.browserChannel,
       openingLogin,
       waitingLogin,
       loggedIn: Boolean(boundAccount?.id),
+      hasSavedProfile,
       syncing: Boolean(activeJob),
       stage,
       fetched,
@@ -749,6 +773,33 @@ export function createCollectorService({
       syncStats: db.syncStats,
       error: lastError,
     };
+  }
+
+  async function logout() {
+    if (activeJob) {
+      throw new HistoryError('正在同步中，请等待同步完成后再退出登录。', 409);
+    }
+    stopLoginPoller();
+    boundAccount = null;
+    lastError = null;
+    if (typeof gateway.clearSession === 'function') {
+      await gateway.clearSession().catch(() => {});
+    } else {
+      await gateway.close().catch(() => {});
+    }
+    // 清除持久化浏览器配置目录中的知乎登录态，确保切换账号不会自动复用旧会话
+    if (existsSync(browserProfileDir)) {
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        try {
+          await rm(browserProfileDir, { recursive: true, force: true });
+          break;
+        } catch {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+      }
+    }
+    onLoginState?.({ state: 'logged_out', account: null });
+    return getState();
   }
 
   async function close() {
@@ -878,6 +929,7 @@ export function createCollectorService({
     openLoginWindow,
     startQrLogin,
     getQrSnapshot,
+    logout,
     syncFromOAuthRecords,
     ensureAuthenticatedSession,
     getGateway: () => gateway,

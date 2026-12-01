@@ -1632,8 +1632,147 @@ export function createGalaxy({
       return CLUSTERS[node.cluster]?.color || [196, 214, 245];
     }
 
-    /* 连线：默认不显示；公开模式保留柔和弧线，选中节点时呈现融入星空的自然曲线与恒星向外辐射流线 */
+    /* 选中知识星球时，渲染该星球所处的真实三维预设公转轨道线（含近平面精确裁剪，近景与全景皆平滑无畸变） */
+    function drawSelectedPlanetOrbit(selNode, selItem) {
+      if (!skyId || !selNode || selNode.isMainStar || !selItem) return;
+      if (selItem.absorption || selItem.returning || collapsedMains.has(selNode.id)) return;
+      const cx = skyOrigin.x;
+      const cy = skyOrigin.y;
+      const cz = skyOrigin.z;
+      const rx = selItem.world.x - cx;
+      const ry = selItem.world.y - cy;
+      const rz = selItem.world.z - cz;
+      const orbitR = Math.hypot(rx, ry, rz);
+      if (!(orbitR > 1)) return;
+
+      // 单位径向基 e1（指向当前行星位置）与精确三维轨道法向 n
+      const e1x = rx / orbitR;
+      const e1y = ry / orbitR;
+      const e1z = rz / orbitR;
+      let nx = selNode.atlasOrbitNormal?.x ?? 0;
+      let ny = selNode.atlasOrbitNormal?.y ?? 1;
+      let nz = selNode.atlasOrbitNormal?.z ?? 0;
+      // 去除沿 e1 的微小残差并归一化，保证 e1 ⊥ n ⊥ e2
+      const dotNE = nx * e1x + ny * e1y + nz * e1z;
+      nx -= dotNE * e1x;
+      ny -= dotNE * e1y;
+      nz -= dotNE * e1z;
+      let nLen = Math.hypot(nx, ny, nz);
+      if (nLen < 1e-5) {
+        const gx = Math.abs(e1y) < 0.9 ? 0 : 1;
+        const gy = Math.abs(e1y) < 0.9 ? 1 : 0;
+        nx = e1y * 0 - e1z * gy;
+        ny = e1z * gx - e1x * 0;
+        nz = e1x * gy - e1y * gx;
+        nLen = Math.hypot(nx, ny, nz) || 1;
+      }
+      nx /= nLen;
+      ny /= nLen;
+      nz /= nLen;
+
+      // e2 = n × e1（严格沿开普勒公转切向）
+      const e2x = ny * e1z - nz * e1y;
+      const e2y = nz * e1x - nx * e1z;
+      const e2z = nx * e1y - ny * e1x;
+
+      const fadeIn = clamp((now - selectedAt) / 480, 0, 1);
+      if (fadeIn <= 0.005) return;
+
+      const [br, bg, bb] = nodeLinkRgb(selNode);
+      // 柔和融合行星分支色与暖象牙星光金，贴合宇宙背景与体积雾
+      const or = Math.round(br * 0.56 + 255 * 0.44);
+      const og = Math.round(bg * 0.56 + 224 * 0.44);
+      const ob = Math.round(bb * 0.56 + 172 * 0.44);
+
+      const segments = 144;
+      const camPts = new Array(segments + 1);
+      for (let i = 0; i <= segments; i++) {
+        const theta = (i / segments) * TAU;
+        const ct = Math.cos(theta);
+        const st = Math.sin(theta);
+        const wx = (cx + orbitR * (ct * e1x + st * e2x)) * breathScale;
+        const wy = (cy + orbitR * (ct * e1y + st * e2y)) * breathScale;
+        const wz = (cz + orbitR * (ct * e1z + st * e2z)) * breathScale;
+        const dx = wx - camera.x;
+        const dy = wy - camera.y;
+        const dz = wz - camera.z;
+        const x1 = dx * viewCy - dz * viewSy;
+        const z1 = dx * viewSy + dz * viewCy;
+        const y2 = dy * viewCp + z1 * viewSp;
+        const z2 = -dy * viewSp + z1 * viewCp;
+        camPts[i] = { x: x1, y: y2, z: z2, theta };
+      }
+
+      const clipZ = -NEAR - 0.5;
+      const toScreen = (pt) => {
+        const inv = focal / -pt.z;
+        return { x: W / 2 + pt.x * inv, y: H / 2 - pt.y * inv, z: pt.z };
+      };
+
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.lineCap = "round";
+
+      for (let i = 0; i < segments; i++) {
+        let a = camPts[i];
+        let b = camPts[i + 1];
+        const aIn = a.z < clipZ;
+        const bIn = b.z < clipZ;
+        if (!aIn && !bIn) continue;
+
+        if (!aIn) {
+          const frac = (clipZ - a.z) / (b.z - a.z);
+          a = { x: a.x + (b.x - a.x) * frac, y: a.y + (b.y - a.y) * frac, z: clipZ, theta: a.theta };
+        } else if (!bIn) {
+          const frac = (clipZ - a.z) / (b.z - a.z);
+          b = { x: a.x + (b.x - a.x) * frac, y: a.y + (b.y - a.y) * frac, z: clipZ, theta: b.theta };
+        }
+
+        const sa = toScreen(a);
+        const sb = toScreen(b);
+        if (
+          (sa.x < -80 && sb.x < -80) ||
+          (sa.x > W + 80 && sb.x > W + 80) ||
+          (sa.y < -80 && sb.y < -80) ||
+          (sa.y > H + 80 && sb.y > H + 80)
+        ) {
+          continue;
+        }
+
+        // 沿轨道形成优雅亮度层次：选中行星附近清晰明亮，远端柔和消隐入深空
+        const midTheta = (a.theta + b.theta) * 0.5;
+        const proximity = 0.5 + 0.5 * Math.cos(midTheta); // 行星处为 1，对侧为 0
+        const trailLift = Math.sin(midTheta) < 0 ? 0.14 * Math.pow(proximity, 1.4) : 0; // 行星尾迹略增柔辉
+        const segDepth = depthAlpha((a.z + b.z) * 0.5, 1);
+        const energy = (0.30 + 0.70 * Math.pow(proximity, 1.35) + trailLift) * segDepth * fadeIn;
+
+        // 外层极柔轨道辉雾
+        ctx.strokeStyle = `rgba(${or},${og},${ob},${(0.16 * energy).toFixed(3)})`;
+        ctx.lineWidth = 3.4;
+        ctx.beginPath();
+        ctx.moveTo(sa.x, sa.y);
+        ctx.lineTo(sb.x, sb.y);
+        ctx.stroke();
+
+        // 内层纤细清晰的星轨主线
+        ctx.strokeStyle = `rgba(${Math.min(255, or + 22)},${Math.min(255, og + 20)},${Math.min(255, ob + 18)},${(0.54 * energy).toFixed(3)})`;
+        ctx.lineWidth = 1.05;
+        ctx.beginPath();
+        ctx.moveTo(sa.x, sa.y);
+        ctx.lineTo(sb.x, sb.y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    /* 连线：默认不显示；公开模式保留柔和弧线，选中节点时呈现融入星空的自然曲线、恒星向外辐射流线与行星公转轨道线 */
     ctx.globalCompositeOperation = "lighter";
+    if (selected && !isPublicMode) {
+      const selOrbitItem = projected.find((q) => q.n.id === selected.id);
+      if (selOrbitItem && !selected.isMainStar) {
+        drawSelectedPlanetOrbit(selected, selOrbitItem);
+      }
+    }
     if (isPublicMode && publicEdges.length > 0) {
       const projById = new Map(projected.map((item) => [item.n.id, item]));
       for (const edge of publicEdges) {

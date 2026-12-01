@@ -137,6 +137,9 @@ export function createPlanetExplorationModule({
     proposeWarp,
     selectWarp,
     reloadPost,
+    resetSessionState: () => {
+      frontierAgent.clearSuggestions?.();
+    },
     listHotTopics: (opts) => frontierAgent.listHotTopics(opts),
     startFrontier: (opts) => frontierAgent.startProactive(opts),
     recordNewDomainSuggestions: (opts) => frontierAgent.recordNewDomainSuggestions(opts),

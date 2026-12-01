@@ -43,6 +43,8 @@ const pageChrome = [
 ].filter(Boolean);
 
 const state = {
+  authenticated: false,
+  activeAccount: null,
   starMap: { activeSubMapId: null, subMaps: [], galaxies: [], planets: [], links: [] },
   planetsDb: { records: [] },
   profile: null,
@@ -1576,7 +1578,47 @@ function playBlackHole(cx, cy) {
   );
 }
 
+function handleLoggedOutState({ notify = true } = {}) {
+  state.authenticated = false;
+  state.activeAccount = null;
+  state.starMap = { activeSubMapId: null, subMaps: [], galaxies: [], planets: [], links: [] };
+  state.frontierSuggestions = [];
+  closeRenameSubMapModal?.();
+  closeMovePlanetModal?.();
+  closeFoldConfirmModal?.();
+  closeReaderModal?.();
+  closeWarpModal?.();
+  closeFrontierModal?.();
+  closeSubMapModal?.();
+  if (galaxy.classList.contains('on') || bhActive) {
+    closeGalaxy();
+  }
+  if (location.hash === '#galaxy' || location.hash === '#frontier' || location.hash.startsWith('#pioneer-suggestion=')) {
+    history.replaceState(null, '', '/');
+  }
+  pushStarMapToOriginalGalaxy();
+  renderFrontierSuggestionBanner();
+  if (notify) {
+    toast('当前账号已退出登录，请先前往观测航站登录账号后再进入专属星图');
+  }
+}
+
+function requireAuthenticatedForGalaxy({ redirect = true } = {}) {
+  if (state.authenticated) return true;
+  if (location.hash === '#galaxy' || location.hash === '#frontier' || location.hash.startsWith('#pioneer-suggestion=')) {
+    history.replaceState(null, '', '/');
+  }
+  toast('当前未登录账号，请先在观测航站登录知乎账号后再进入专属星图');
+  if (redirect) {
+    setTimeout(() => {
+      cosmicTransition.navigate('/workbench', { mode: 'portal', ...pickCosmicCopy('portal') });
+    }, 520);
+  }
+  return false;
+}
+
 async function openGalaxy({ skipBlackHole = false } = {}) {
+  if (!requireAuthenticatedForGalaxy({ redirect: true })) return;
   if (switching || bhActive || galaxy.classList.contains('on')) return;
   setAbout(false);
   galaxyOpener = document.activeElement;
@@ -1915,6 +1957,12 @@ async function refreshStarMap() {
     api('/api/starmap'),
     api('/api/exploration/frontier/suggestions').catch(() => ({ suggestions: [] })),
   ]);
+  state.authenticated = Boolean(starMap?.authenticated);
+  state.activeAccount = starMap?.activeAccount || null;
+  if (!state.authenticated) {
+    handleLoggedOutState({ notify: false });
+    return;
+  }
   state.starMap = starMap;
   state.frontierSuggestions = Array.isArray(sugRes?.suggestions) ? sugRes.suggestions : [];
   pushStarMapToOriginalGalaxy();
@@ -1923,8 +1971,31 @@ async function refreshStarMap() {
 
 function connectSse() {
   const es = new EventSource('/api/events');
+  es.addEventListener('account.changed', async (ev) => {
+    const payload = JSON.parse(ev.data || '{}');
+    if (!payload.authenticated) {
+      handleLoggedOutState({ notify: true });
+      return;
+    }
+    state.authenticated = true;
+    state.activeAccount = payload.activeAccount || null;
+    await refreshStarMap();
+  });
+
+  es.addEventListener('collection.logged_out', () => {
+    handleLoggedOutState({ notify: true });
+  });
+
   es.addEventListener('starmap.updated', (ev) => {
     const payload = JSON.parse(ev.data);
+    if (payload.starMap && payload.starMap.authenticated === false) {
+      handleLoggedOutState({ notify: false });
+      return;
+    }
+    if (payload.starMap?.authenticated) {
+      state.authenticated = true;
+      state.activeAccount = payload.starMap.activeAccount || state.activeAccount;
+    }
     state.starMap = payload.starMap;
     pushStarMapToOriginalGalaxy();
     if (payload.stats?.placedCount > 0) {
@@ -2174,23 +2245,30 @@ async function bootstrap() {
   }
   bindEvents();
   connectSse();
+  const initialHash = location.hash;
   await refreshStarMap();
-  if (location.hash === '#galaxy') {
-    openGalaxy({ skipBlackHole: true });
-  } else if (location.hash === '#frontier') {
-    openGalaxy({ skipBlackHole: true });
-    openFrontierModal({ tab: 'hot' });
-  } else if (location.hash.startsWith('#pioneer-suggestion=')) {
-    const sugId = decodeURIComponent(location.hash.slice('#pioneer-suggestion='.length));
-    openGalaxy({ skipBlackHole: true });
-    history.replaceState(null, '', '/#galaxy');
-    if (sugId) {
-      pioneerController
-        .launch(
-          { sourceMode: 'frontier', route: 'suggestion', suggestionId: sugId },
-          pickCosmicCopy('frontier'),
-        )
-        .catch((err) => toast(`启动拓星失败：${err.message}`));
+  if (initialHash === '#galaxy') {
+    if (requireAuthenticatedForGalaxy({ redirect: true })) {
+      openGalaxy({ skipBlackHole: true });
+    }
+  } else if (initialHash === '#frontier') {
+    if (requireAuthenticatedForGalaxy({ redirect: true })) {
+      openGalaxy({ skipBlackHole: true });
+      openFrontierModal({ tab: 'hot' });
+    }
+  } else if (initialHash.startsWith('#pioneer-suggestion=')) {
+    if (requireAuthenticatedForGalaxy({ redirect: true })) {
+      const sugId = decodeURIComponent(initialHash.slice('#pioneer-suggestion='.length));
+      openGalaxy({ skipBlackHole: true });
+      history.replaceState(null, '', '/#galaxy');
+      if (sugId) {
+        pioneerController
+          .launch(
+            { sourceMode: 'frontier', route: 'suggestion', suggestionId: sugId },
+            pickCosmicCopy('frontier'),
+          )
+          .catch((err) => toast(`启动拓星失败：${err.message}`));
+      }
     }
   }
 }

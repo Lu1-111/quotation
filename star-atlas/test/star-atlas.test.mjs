@@ -1078,3 +1078,146 @@ test('全动态星域划分、自定义星域改名（筛选原则不变）、�
     }
   });
 });
+
+test('多账号独立本地数据库隔离：退出登录后禁止访问原账号星图，换号独立分库且回切原账号无损恢复', async () => {
+  await withTempDir(async (dir) => {
+    const dataDir = path.join(dir, 'data');
+    let activeMockUser = null;
+    const mockGw = {
+      active: false,
+      browserChannel: 'mock',
+      async open() {
+        this.active = true;
+      },
+      async gotoSignin() {},
+      async captureLoginQr() {
+        return null;
+      },
+      async request(urlPath) {
+        if (urlPath === '/api/v4/me') {
+          if (!activeMockUser) throw Object.assign(new Error('未登录'), { status: 401 });
+          return { id: activeMockUser.id, url_token: activeMockUser.id, name: activeMockUser.nickname };
+        }
+        return {};
+      },
+      async clearSession() {
+        this.active = false;
+      },
+      async close() {
+        this.active = false;
+      },
+    };
+
+    const app = await createStarAtlasApp({
+      dataDir,
+      secretsDir: path.join(dir, '.data'),
+      getModelOverride: async () => ({ model: null, modelName: null }),
+      gatewayFactory: () => mockGw,
+    });
+
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${app.server.address().port}`;
+
+    try {
+      // 0. 初始未登录状态：不可访问/写入个人星图
+      const initialMap = await (await fetch(`${base}/api/starmap`)).json();
+      assert.equal(initialMap.authenticated, false);
+      assert.equal(initialMap.planets.length, 0);
+      const blockedWrite = await fetch(`${base}/api/planets`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ domain: '物理', knowledgePoint: '未登录测试', summary: '应被拒绝', weight: 60 }),
+      });
+      assert.equal(blockedWrite.status, 401, '未登录状态下禁止写入星球数据');
+
+      // 1. 账号 A 登录并写入专属星球
+      activeMockUser = { id: 'user-alpha', nickname: '知友甲' };
+      const loginA = await (await fetch(`${base}/api/collection/qr-login`, { method: 'POST' })).json();
+      assert.equal(loginA.loggedIn, true);
+      const dirA = app.accountManager.getAccountDir();
+      assert.ok(dirA.includes(path.join('accounts', 'zhihu_user-alpha')), `账号 A 应使用独立目录，实际：${dirA}`);
+
+      const addA = await fetch(`${base}/api/planets`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          domain: '理论物理',
+          knowledgePoint: '量子场论路径积分',
+          summary: '通过对所有历史路径的相位振幅求和构建量子传播子。',
+          weight: 90,
+        }),
+      });
+      assert.equal(addA.status, 201);
+      const mapA = await (await fetch(`${base}/api/starmap`)).json();
+      assert.equal(mapA.authenticated, true);
+      assert.equal(mapA.activeAccount?.nickname, '知友甲');
+      assert.ok(mapA.planets.some((p) => p.knowledgePoint === '量子场论路径积分'));
+
+      // 2. 账号 A 退出登录 -> 彻底阻断访问原账号星图、星球库与探索接口
+      activeMockUser = null;
+      const logoutRes = await (await fetch(`${base}/api/collection/logout`, { method: 'POST' })).json();
+      assert.equal(logoutRes.ok, true);
+      assert.equal(logoutRes.authenticated, false);
+
+      const afterLogoutMap = await (await fetch(`${base}/api/starmap`)).json();
+      assert.equal(afterLogoutMap.authenticated, false);
+      assert.equal(afterLogoutMap.planets.length, 0, '退出登录后不得再返回原账号星图数据');
+      assert.equal(afterLogoutMap.subMaps.length, 0);
+
+      const afterLogoutPlanets = await (await fetch(`${base}/api/planets`)).json();
+      assert.equal(afterLogoutPlanets.authenticated, false);
+      assert.equal(afterLogoutPlanets.records.length, 0, '退出登录后不得再返回原账号星球库');
+
+      const blockedSwitch = await fetch(`${base}/api/starmap/switch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subMapId: mapA.subMaps[0]?.id }),
+      });
+      assert.equal(blockedSwitch.status, 401, '退出登录后不得再操作原账号星图');
+
+      // 3. 账号 B 登录 -> 自动创建独立本地数据库，绝不串号看到账号 A 的星球
+      activeMockUser = { id: 'user-beta', nickname: '知友乙' };
+      const loginB = await (await fetch(`${base}/api/collection/qr-login`, { method: 'POST' })).json();
+      assert.equal(loginB.loggedIn, true);
+      const dirB = app.accountManager.getAccountDir();
+      assert.notEqual(dirA, dirB, '不同账号必须对应各自独立的本地数据库目录');
+      assert.ok(dirB.includes(path.join('accounts', 'zhihu_user-beta')));
+
+      const mapBEmpty = await (await fetch(`${base}/api/starmap`)).json();
+      assert.equal(mapBEmpty.authenticated, true);
+      assert.equal(mapBEmpty.planets.length, 0, '新登录的账号 B 星图初始应为空，不混入账号 A 数据');
+
+      await fetch(`${base}/api/planets`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          domain: '编译原理',
+          knowledgePoint: '静态单赋值 SSA 形式',
+          summary: '保证每个变量仅被赋值一次，大幅简化数据流分析与寄存器分配优化。',
+          weight: 84,
+        }),
+      });
+      const mapB = await (await fetch(`${base}/api/starmap`)).json();
+      assert.equal(mapB.planets.length, 1);
+      assert.equal(mapB.planets[0].knowledgePoint, '静态单赋值 SSA 形式');
+
+      // 4. 退出账号 B 并重新登录账号 A -> 无损恢复账号 A 的独立星图且不含账号 B 数据
+      activeMockUser = null;
+      await fetch(`${base}/api/collection/logout`, { method: 'POST' });
+      activeMockUser = { id: 'user-alpha', nickname: '知友甲' };
+      await fetch(`${base}/api/collection/qr-login`, { method: 'POST' });
+
+      const mapARestored = await (await fetch(`${base}/api/starmap`)).json();
+      assert.equal(mapARestored.authenticated, true);
+      assert.equal(mapARestored.planets.length, 1);
+      assert.equal(mapARestored.planets[0].knowledgePoint, '量子场论路径积分');
+      assert.equal(
+        mapARestored.planets.some((p) => p.knowledgePoint === '静态单赋值 SSA 形式'),
+        false,
+        '回切账号 A 后不得混入账号 B 数据',
+      );
+    } finally {
+      await app.close();
+    }
+  });
+});

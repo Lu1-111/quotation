@@ -101,6 +101,26 @@
     gap: 10px;
     flex-wrap: wrap;
   }
+  .wb-account-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    margin-top: 10px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    color: var(--text-2);
+    border: 1px solid var(--line);
+    background: var(--bg);
+  }
+  .wb-account-pill.active {
+    color: var(--accent);
+    border-color: rgba(212, 166, 86, 0.42);
+  }
+  .is-locked {
+    opacity: 0.48 !important;
+    cursor: not-allowed !important;
+  }
   .wb-grid-2 {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -200,7 +220,7 @@
   </div>
   <div class="topbar-right">
     <a class="topbar-workbench-btn" href="/" style="display:inline-flex;align-items:center;text-decoration:none">星图首页</a>
-    <a class="topbar-workbench-btn" href="/#galaxy" style="display:inline-flex;align-items:center;text-decoration:none;color:var(--accent)">直接看 3D 星图 →</a>
+    <a class="topbar-workbench-btn" id="topStarMapLink" href="/#galaxy" style="display:inline-flex;align-items:center;text-decoration:none;color:var(--accent)">直接看 3D 星图 →</a>
     <button class="theme-toggle" id="themeToggle" type="button" aria-label="切换到夜间模式" aria-pressed="false">
       <svg class="icon icon-sun" viewBox="0 0 24 24" aria-hidden="true">
         <circle cx="12" cy="12" r="4.2"/>
@@ -218,11 +238,12 @@
     <div>
       <p class="wb-hero-kicker">STAR ATLAS WORKBENCH</p>
       <h1>知乎登录、数据采集与星图构建工作台</h1>
-      <p>在当前浏览器页面直接完成知乎授权登录 → 采集写入用户库 → 自动触发画像、转换与星图写入 Agent → 进入三维星图。</p>
+      <p>在当前浏览器页面直接完成知乎授权登录 → 采集写入账号独立本地库 → 自动触发画像、转换与星图写入 Agent → 进入专属三维星图。</p>
+      <div class="wb-account-pill" id="wbActiveAccountBadge">当前账号数据库：未登录（各账号独立存储）</div>
     </div>
     <div class="wb-hero-actions">
       <a class="drawer-btn" href="/">返回星球封面</a>
-      <a class="drawer-btn" href="/#frontier">✦ 开拓新领域星图</a>
+      <a class="drawer-btn" id="heroFrontierBtn" href="/#frontier">✦ 开拓新领域星图</a>
       <a class="drawer-btn primary" href="/#galaxy" id="heroOpenMapBtn">进入 3D 星图（<span id="heroPlanetCount">0</span> 颗星球）→</a>
     </div>
   </section>
@@ -395,6 +416,6 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script type="module" src="./src/workbench-ui.js?v=7"></script>
+<script type="module" src="./src/workbench-ui.js?v=8"></script>
 </body>
 </html>

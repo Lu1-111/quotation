@@ -502,12 +502,13 @@ export function createCollectorService({
   dataDir,
   channel = 'auto',
   gatewayFactory,
+  getDetailCachePath = null,
+  onAccountResolved = null,
   onSyncComplete,
   onProgress,
   onLoginState,
 } = {}) {
   const browserProfileDir = path.join(dataDir, 'browser-profile');
-  const detailCache = createDetailCache(path.join(dataDir, 'detail-cache.json'));
   const gateway = gatewayFactory ? gatewayFactory() : createBrowserGateway(browserProfileDir, channel);
 
   let settings = { ...DEFAULT_SETTINGS };
@@ -516,11 +517,29 @@ export function createCollectorService({
   let waitingLogin = false;
   let loginPollTimer = null;
   let boundAccount = null;
+  let lastAccountKey = null;
   let stage = null;
   let fetched = 0;
   let lastError = null;
   let demoRound = 0;
   let cachedDatasets = { history: [], likes: [], collections: [] };
+
+  async function notifyAccountResolved(account, provider = 'zhihu') {
+    if (!account) return;
+    const keyHint = `${provider}:${account.id || account.accountId || account.slug || account.nickname || ''}`;
+    if (lastAccountKey && lastAccountKey !== keyHint) {
+      cachedDatasets = { history: [], likes: [], collections: [] };
+    }
+    lastAccountKey = keyHint;
+    if (onAccountResolved) {
+      await onAccountResolved({
+        id: account.id || account.accountId || account.slug || '',
+        slug: account.slug || '',
+        nickname: account.nickname || '',
+        provider,
+      });
+    }
+  }
 
   function stopLoginPoller() {
     waitingLogin = false;
@@ -548,6 +567,7 @@ export function createCollectorService({
         const account = await fetchAccount(gateway);
         boundAccount = account;
         stopLoginPoller();
+        await notifyAccountResolved(account, 'zhihu');
         onLoginState?.({ state: 'logged_in', account });
         return;
       } catch {
@@ -632,15 +652,6 @@ export function createCollectorService({
       stage = 'connecting';
       onProgress?.({ stage, fetched });
 
-      await detailCache.load();
-      detailCache.prune();
-
-      const existingDb = await userDb.read();
-      const previousRecords = Array.isArray(existingDb.records) ? existingDb.records : [];
-      if (previousRecords.length && cachedDatasets.history.length === 0) {
-        cachedDatasets.history = previousRecords.filter((r) => (r.kinds || ['history']).includes('history'));
-      }
-
       let activeGw = customGateway;
       let shouldCloseGw = false;
       if (!activeGw) {
@@ -657,6 +668,21 @@ export function createCollectorService({
       try {
         await activeGw.open({ headless: !useDemo });
         const owner = await fetchAccount(activeGw);
+        if (!useDemo) {
+          boundAccount = owner;
+        }
+        await notifyAccountResolved(owner, useDemo ? 'demo' : 'zhihu');
+
+        const detailCachePath = getDetailCachePath ? getDetailCachePath() : path.join(dataDir, 'detail-cache.json');
+        const detailCache = createDetailCache(detailCachePath);
+        await detailCache.load();
+        detailCache.prune();
+
+        const existingDb = await userDb.read();
+        const previousRecords = Array.isArray(existingDb.records) ? existingDb.records : [];
+        if (previousRecords.length && cachedDatasets.history.length === 0) {
+          cachedDatasets.history = previousRecords.filter((r) => (r.kinds || ['history']).includes('history'));
+        }
 
         const isIncremental = previousRecords.length > 0;
         const budgetMs = isIncremental ? INCREMENTAL_BUDGET_MS : INITIAL_BUDGET_MS;
@@ -781,7 +807,10 @@ export function createCollectorService({
     }
     stopLoginPoller();
     boundAccount = null;
+    lastAccountKey = null;
     lastError = null;
+    demoRound = 0;
+    cachedDatasets = { history: [], likes: [], collections: [] };
     if (typeof gateway.clearSession === 'function') {
       await gateway.clearSession().catch(() => {});
     } else {
@@ -823,6 +852,7 @@ export function createCollectorService({
         const already = await fetchAccount(gateway);
         boundAccount = already;
         stopLoginPoller();
+        await notifyAccountResolved(already, 'zhihu');
         onLoginState?.({ state: 'logged_in', account: already });
         return { loggedIn: true, account: already, qrDataUrl: null };
       } catch {
@@ -851,6 +881,7 @@ export function createCollectorService({
       const acc = await fetchAccount(gateway);
       boundAccount = acc;
       stopLoginPoller();
+      await notifyAccountResolved(acc, 'zhihu');
       onLoginState?.({ state: 'logged_in', account: acc });
       return { loggedIn: true, account: acc, waitingLogin: false, qrDataUrl: null };
     } catch {
@@ -863,6 +894,7 @@ export function createCollectorService({
   // 直接从知乎官方 OAuth 数据接口同步创作与收藏到用户数据库（无需浏览历史会话也可独立完成全链路）
   async function syncFromOAuthRecords({ account, oauthRecords = [] }) {
     const startedAt = Date.now();
+    await notifyAccountResolved(account, 'oauth');
     const existingDb = await userDb.read();
     const isIncremental = existingDb.records.length > 0;
     const syncedAt = new Date().toISOString();
@@ -907,6 +939,7 @@ export function createCollectorService({
       try {
         const acc = await fetchAccount(gateway);
         boundAccount = acc;
+        await notifyAccountResolved(acc, 'zhihu');
         return { authenticated: true, account: acc, gateway };
       } catch {
         return { authenticated: false, account: null, gateway };
@@ -919,6 +952,7 @@ export function createCollectorService({
       await gateway.open({ headless: true });
       const acc = await fetchAccount(gateway);
       boundAccount = acc;
+      await notifyAccountResolved(acc, 'zhihu');
       return { authenticated: true, account: acc, gateway };
     } catch {
       return { authenticated: false, account: null, gateway };

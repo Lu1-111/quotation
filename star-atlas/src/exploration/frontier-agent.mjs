@@ -545,12 +545,17 @@ export function createFrontierAgent({ searchTool, starMapStore, planetsDb, userD
     });
   }
 
+  function clearSuggestions() {
+    pendingNewDomainSuggestions.length = 0;
+  }
+
   return {
     listHotTopics,
     startProactive,
     recordNewDomainSuggestions,
     startFromSuggestion,
     dismissSuggestion,
+    clearSuggestions,
     resolveSourceForPioneer,
     commitExplorationFromPioneer,
     getSuggestions: () => [...pendingNewDomainSuggestions],

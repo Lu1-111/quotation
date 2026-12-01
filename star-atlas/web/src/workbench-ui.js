@@ -61,9 +61,37 @@ function renderStatus() {
   const s = state.status;
   if (!s) return;
 
-  const planetTotal = s.counts?.starMapPlanets ?? 0;
+  const isAuth = Boolean(s.authenticated);
+  const activeAcc = s.activeAccount || null;
+
+  const planetTotal = isAuth ? (s.counts?.starMapPlanets ?? 0) : 0;
   $('heroPlanetCount').textContent = String(planetTotal);
-  $('tabPlanetCount').textContent = String(s.counts?.planetsDbTotal ?? 0);
+  $('tabPlanetCount').textContent = String(isAuth ? (s.counts?.planetsDbTotal ?? 0) : 0);
+
+  // 当前独立账号数据库状态提示与星图入口门禁
+  const accBadge = $('wbActiveAccountBadge');
+  if (accBadge) {
+    if (isAuth && activeAcc) {
+      const modeTag = activeAcc.provider === 'demo' ? '演示独立库' : '账号独立库';
+      accBadge.textContent = `当前${modeTag}：${activeAcc.nickname || activeAcc.key}（${activeAcc.key}）`;
+      accBadge.className = 'wb-account-pill active';
+    } else {
+      accBadge.textContent = '当前账号数据库：未登录（退出后已锁定旧账号星图，各账号独立存储）';
+      accBadge.className = 'wb-account-pill';
+    }
+  }
+  for (const id of ['topStarMapLink', 'heroFrontierBtn', 'heroOpenMapBtn']) {
+    const el = $(id);
+    if (!el) continue;
+    el.classList.toggle('is-locked', !isAuth);
+    el.setAttribute('aria-disabled', String(!isAuth));
+  }
+  for (const id of ['btnRefreshProfile', 'btnRebuildMap', 'btnResetAll']) {
+    const el = $(id);
+    if (el) el.disabled = !isAuth;
+  }
+  const addSubmitBtn = $('addPlanetForm')?.querySelector('button[type="submit"]');
+  if (addSubmitBtn) addSubmitBtn.disabled = !isAuth;
 
   // 1. 知乎官方 OAuth 状态
   const oauth = s.oauth || {};
@@ -100,7 +128,7 @@ function renderStatus() {
   const col = s.collection || {};
   const qrChip = $('qrStatusChip');
   const btnCollectionLogout = $('btnCollectionLogout');
-  const canCollectionLogout = Boolean(col.loggedIn || col.waitingLogin || col.hasSavedProfile);
+  const canCollectionLogout = Boolean(col.loggedIn || col.waitingLogin || col.hasSavedProfile || isAuth);
   if (btnCollectionLogout) {
     btnCollectionLogout.disabled = !canCollectionLogout;
   }
@@ -110,10 +138,16 @@ function renderStatus() {
     stopQrPoll();
     $('qrStage').innerHTML = `<p class="muted-note" style="color:#2f8f66">已登录知乎账号：<strong>${escapeHtml(
       col.account?.nickname || '已认证',
-    )}</strong>，现在可以点击下方「同步浏览历史并生成星图」，或点击「退出登录」切换账号。</p>`;
+    )}</strong>，当前数据已隔离保存至该账号专属数据库；点击「退出登录」后将无法再访问本账号星图。</p>`;
   } else if (col.waitingLogin) {
     qrChip.textContent = '等待扫码确认...';
     qrChip.className = 'status-chip warn';
+  } else if (isAuth && activeAcc?.provider === 'demo') {
+    qrChip.textContent = '演示账号已激活';
+    qrChip.className = 'status-chip ok';
+    if (!qrPollTimer) {
+      $('qrStage').innerHTML = '<p class="muted-note">当前处于演示账号独立数据库，可直接体验星图，或点击「退出登录」退出并扫码登录个人知乎账号。</p>';
+    }
   } else if (col.hasSavedProfile) {
     qrChip.textContent = '已保存会话';
     qrChip.className = 'status-chip ok';
@@ -124,7 +158,7 @@ function renderStatus() {
     qrChip.textContent = '未登录';
     qrChip.className = 'status-chip';
     if (!qrPollTimer) {
-      $('qrStage').innerHTML = '<p class="muted-note" id="qrHintText">点击上方「在页面内加载知乎二维码」，用知乎 App 扫码即可完成登录。</p>';
+      $('qrStage').innerHTML = '<p class="muted-note" id="qrHintText">当前未登录。点击上方「在页面内加载知乎二维码」扫码登录，系统将为每个账号自动分配独立本地数据库。</p>';
     }
   }
 
@@ -134,14 +168,18 @@ function renderStatus() {
   $('optCollections').checked = Boolean(col.settings?.collections);
   $('optFilter').checked = col.settings?.knowledgeFilter !== false;
   $('collectStatusChip').textContent = col.syncing ? `采集中 (${col.fetched})` : '就绪';
-  $('statUserCount').textContent = `${col.totalRecords ?? 0} 条`;
+  $('statUserCount').textContent = `${isAuth ? (col.totalRecords ?? 0) : 0} 条`;
 
-  if (col.syncStats) {
+  if (isAuth && col.syncStats) {
     $('statDuration').textContent = `${(col.syncStats.durationMs / 1000).toFixed(2)}s`;
     $('statMode').textContent = col.syncStats.mode === 'initial' ? '初次采集' : '增量同步';
     $('statBudget').textContent = col.syncStats.withinBudget
       ? `达标 (≤${col.syncStats.budgetMs / 1000}s)`
       : `超出 (${col.syncStats.budgetMs / 1000}s)`;
+  } else {
+    $('statDuration').textContent = '—';
+    $('statMode').textContent = '—';
+    $('statBudget').textContent = '—';
   }
 
   // 4. 模型状态
@@ -203,9 +241,13 @@ function renderFrontierBanner(suggestions) {
 
 function renderProfile() {
   const box = $('profileContent');
+  if (!state.status?.authenticated) {
+    box.innerHTML = '<p class="muted-note">当前未登录账号。请先登录知乎账号并同步数据，系统会为每个账号建立独立本地数据库。</p>';
+    return;
+  }
   const p = state.profile;
   if (!p) {
-    box.innerHTML = '<p class="muted-note">尚未生成画像。完成一次采集后画像 Agent 会自动生成并保存。</p>';
+    box.innerHTML = '<p class="muted-note">当前账号尚未生成画像。完成一次采集后画像 Agent 会自动生成并保存。</p>';
     return;
   }
   const domainsHtml = (p.domains || [])
@@ -224,10 +266,14 @@ function renderProfile() {
 }
 
 function renderPlanets() {
-  const records = state.planetsDb?.records || [];
   const box = $('planetsListBox');
+  if (!state.status?.authenticated) {
+    box.innerHTML = '<p class="muted-note">当前未登录账号，无法查看其他账号的星球数据。</p>';
+    return;
+  }
+  const records = state.planetsDb?.records || [];
   if (!records.length) {
-    box.innerHTML = '<p class="muted-note">星球数据库暂无记录。</p>';
+    box.innerHTML = '<p class="muted-note">当前账号的星球数据库暂无记录。</p>';
     return;
   }
   box.innerHTML = '';
@@ -340,6 +386,9 @@ function connectSse() {
     stopQrPoll();
     await refreshAll();
   });
+  es.addEventListener('account.changed', async () => {
+    await refreshAll();
+  });
   es.addEventListener('oauth.authenticated', async (ev) => {
     const acc = JSON.parse(ev.data);
     toast(`知乎官方授权登录成功（${acc?.nickname || '已认证'}）`);
@@ -371,6 +420,16 @@ function connectSse() {
 
 // ---------- 事件绑定 ----------
 function bindEvents() {
+  // 未登录时拦截所有进入 3D 星图与开拓入口，防止访问原账号星图
+  for (const id of ['topStarMapLink', 'heroFrontierBtn', 'heroOpenMapBtn']) {
+    $(id)?.addEventListener('click', (e) => {
+      if (!state.status?.authenticated) {
+        e.preventDefault();
+        toast('当前未登录账号，请先登录知乎账号（或点击演示数据体验）后再进入专属星图');
+      }
+    });
+  }
+
   document.querySelectorAll('[data-wtab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = btn.dataset.wtab;

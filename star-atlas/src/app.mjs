@@ -11,10 +11,7 @@ import { createStarWriterAgent } from './agents/star-writer-agent.mjs';
 import { createZhihuOAuthService } from './auth/zhihu-oauth.mjs';
 import { createCollectorService } from './collector/collector.mjs';
 import { createPlanetExplorationModule } from './exploration/index.mjs';
-import { createPlanetsDatabase } from './db/planets-db.mjs';
-import { createProfileStore } from './db/profile-store.mjs';
-import { createStarMapStore } from './db/star-map-store.mjs';
-import { createUserDatabase } from './db/user-db.mjs';
+import { createAccountDatabaseManager } from './db/account-manager.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..');
@@ -70,18 +67,20 @@ export async function createStarAtlasApp({
   searchToolOverride = null,
   autoWatch = true,
 } = {}) {
-  const userDb = createUserDatabase(path.join(dataDir, 'user-db.json'));
-  const planetsDb = createPlanetsDatabase(path.join(dataDir, 'planets-db.json'));
-  const starMapStore = createStarMapStore(path.join(dataDir, 'star-map.json'));
-  const profileStore = createProfileStore(path.join(dataDir, 'profile.json'));
+  const accountManager = createAccountDatabaseManager({ dataDir });
+  await accountManager.initialize();
+  const { userDb, planetsDb, starMapStore, profileStore } = accountManager;
   const llmConfigStore = createLlmConfigStore(secretsDir);
   const zhihuOAuth = createZhihuOAuthService();
 
-  await Promise.all([
-    userDb.ensureInitialized(),
-    planetsDb.ensureInitialized(),
-    starMapStore.ensureInitialized(),
-  ]);
+  function ensureAuthenticatedAccount() {
+    if (!accountManager.isAuthenticated()) {
+      throw Object.assign(new Error('当前未登录账号，请先在数据工作台登录知乎账号后再访问个人知识星图。'), {
+        status: 401,
+        code: 'AUTH_REQUIRED',
+      });
+    }
+  }
 
   // 为已有星球记录自动回填结构化出处（title / url / author / readDate），确保存量星球也能展示出处溯源与阅读日期
   async function syncBackfilledSources() {
@@ -174,7 +173,11 @@ export async function createStarAtlasApp({
       broadcast('starmap.updated', {
         stats,
         newlyPlacedIds: newlyPlacedPlanets.map((p) => p.id),
-        starMap,
+        starMap: {
+          ...starMap,
+          authenticated: accountManager.isAuthenticated(),
+          activeAccount: accountManager.getActiveAccount(),
+        },
       });
     },
   });
@@ -298,6 +301,10 @@ export async function createStarAtlasApp({
     dataDir,
     channel: browserChannel,
     gatewayFactory,
+    getDetailCachePath: () => accountManager.getDetailCachePath(),
+    async onAccountResolved(accountInfo) {
+      await activateAccount(accountInfo);
+    },
     onProgress(info) {
       pipelineState.collection.status = info.stage === 'completed' ? 'idle' : 'running';
       pipelineState.collection.stage = info.stage;
@@ -318,6 +325,53 @@ export async function createStarAtlasApp({
     },
   });
 
+  async function activateAccount(accountInfo) {
+    const res = await accountManager.switchAccount(accountInfo);
+    if (res.switched) {
+      exploration.resetSessionState?.();
+      await syncBackfilledSources().catch(() => {});
+      const latestMap = await starMapStore.read();
+      pushLog(
+        '账号空间',
+        `已切换至「${res.account.nickname}」独立本地数据库（${res.account.key}）`,
+      );
+      broadcast('account.changed', {
+        authenticated: true,
+        activeAccount: res.account,
+      });
+      broadcast('starmap.updated', {
+        stats: null,
+        newlyPlacedIds: [],
+        starMap: { ...latestMap, authenticated: true, activeAccount: res.account },
+      });
+      broadcast('profile.updated', await profileStore.read());
+    }
+    return res;
+  }
+
+  async function deactivateAccount(reason = 'logout') {
+    const prev = await accountManager.clearActiveAccount();
+    exploration.resetSessionState?.();
+    pipelineState.collection.lastStats = null;
+    pipelineState.converter.lastStats = null;
+    pipelineState.starWriter.lastStats = null;
+    const emptyMap = await starMapStore.read();
+    broadcast('account.changed', {
+      authenticated: false,
+      activeAccount: null,
+      previousAccount: prev ? { key: prev.key, nickname: prev.nickname } : null,
+      reason,
+    });
+    broadcast('starmap.updated', {
+      stats: null,
+      newlyPlacedIds: [],
+      starMap: { ...emptyMap, authenticated: false, activeAccount: null },
+    });
+    broadcast('profile.updated', null);
+    broadcast('frontier.suggested', { suggestions: [] });
+    return prev;
+  }
+
   // 「星球探索」功能模块（首个子模块：跃迁 warp；与采集模块共享一体化知乎登录会话）
   const exploration = createPlanetExplorationModule({
     starMapStore,
@@ -330,9 +384,14 @@ export async function createStarAtlasApp({
     onFrontierSubMapCreated: async ({ subMap }) => {
       await starWriterAgent.processPending();
       const updated = await starMapStore.read();
+      const mapPayload = {
+        ...updated,
+        authenticated: accountManager.isAuthenticated(),
+        activeAccount: accountManager.getActiveAccount(),
+      };
       pushLog('星球探索·开拓', `已开辟新迷雾星图「${subMap.name}」，第一颗种子星球已点亮`);
-      broadcast('starmap.updated', { stats: null, newlyPlacedIds: [], starMap: updated });
-      broadcast('frontier.created', { subMap, starMap: updated });
+      broadcast('starmap.updated', { stats: null, newlyPlacedIds: [], starMap: mapPayload });
+      broadcast('frontier.created', { subMap, starMap: mapPayload });
     },
     onWarpPipelineTrigger: async ({ originPlanet, article }) => {
       pushLog('星球探索·跃迁', `已将「${article.title}」写入用户数据库，立即启动新星球生成流程...`);
@@ -370,7 +429,11 @@ export async function createStarAtlasApp({
           branchName: p.branchName,
           knowledgePoint: p.knowledgePoint,
         })),
-        starMap: afterMap,
+        starMap: {
+          ...afterMap,
+          authenticated: accountManager.isAuthenticated(),
+          activeAccount: accountManager.getActiveAccount(),
+        },
       });
       return { convertResult, writerResult, createdPlanets };
     },
@@ -389,8 +452,13 @@ export async function createStarAtlasApp({
       profileStore.read(),
     ]);
     const oauthSess = req ? zhihuOAuth.getSession(req) : zhihuOAuth.getLatestSession();
+    const authenticated = accountManager.isAuthenticated();
+    const activeAccount = accountManager.getActiveAccount();
     return {
       ok: true,
+      authenticated,
+      activeAccount,
+      accounts: accountManager.listAccounts(),
       model: modelConfig,
       oauth: {
         configured: zhihuOAuth.configured,
@@ -403,16 +471,16 @@ export async function createStarAtlasApp({
       pipeline: pipelineState,
       logs: pipelineLog.slice(0, 20),
       counts: {
-        userRecords: collectionState.totalRecords,
-        planetsDbTotal: planetsData.records.length,
-        planetsDbPending: planetsData.records.filter((r) => r.status !== 'placed').length,
-        starMapSubMaps: (starMap.subMaps || []).length,
-        starMapGalaxies: starMap.galaxies.length,
-        starMapPlanets: starMap.planets.length,
-        starMapLinks: starMap.links.length,
-        hasProfile: Boolean(profile),
+        userRecords: authenticated ? collectionState.totalRecords : 0,
+        planetsDbTotal: authenticated ? planetsData.records.length : 0,
+        planetsDbPending: authenticated ? planetsData.records.filter((r) => r.status !== 'placed').length : 0,
+        starMapSubMaps: authenticated ? (starMap.subMaps || []).length : 0,
+        starMapGalaxies: authenticated ? starMap.galaxies.length : 0,
+        starMapPlanets: authenticated ? starMap.planets.length : 0,
+        starMapLinks: authenticated ? starMap.links.length : 0,
+        hasProfile: authenticated && Boolean(profile),
       },
-      frontierSuggestions: exploration.getFrontierSuggestions(),
+      frontierSuggestions: authenticated ? exploration.getFrontierSuggestions() : [],
     };
   }
 
@@ -482,20 +550,26 @@ export async function createStarAtlasApp({
       }
 
       if (req.method === 'GET' && pathname === '/auth/zhihu/callback') {
-        return await zhihuOAuth.handleCallback(req, res, url, origin, (sess) => {
+        return await zhihuOAuth.handleCallback(req, res, url, origin, async (sess) => {
+          await activateAccount({ id: sess.accountId, nickname: sess.nickname, provider: 'oauth' });
           pushLog('知乎 OAuth', `官方授权登录成功（${sess.nickname} / ${sess.accountId}）`);
           broadcast('oauth.authenticated', { accountId: sess.accountId, nickname: sess.nickname });
         });
       }
 
       if (req.method === 'GET' && pathname === '/auth/zhihu/finish') {
-        return await zhihuOAuth.handleFinish(req, res, url, (sess) => {
+        return await zhihuOAuth.handleFinish(req, res, url, async (sess) => {
+          await activateAccount({ id: sess.accountId, nickname: sess.nickname, provider: 'oauth' });
           pushLog('知乎 OAuth', `官方授权登录成功（${sess.nickname} / ${sess.accountId}）`);
           broadcast('oauth.authenticated', { accountId: sess.accountId, nickname: sess.nickname });
         });
       }
 
       if (req.method === 'POST' && pathname === '/auth/zhihu/logout') {
+        const cur = accountManager.getActiveAccount();
+        if (cur?.provider === 'oauth' || !collector.getGateway()?.active) {
+          await deactivateAccount('oauth_logout');
+        }
         pushLog('知乎 OAuth', '已退出官方授权登录会话');
         return zhihuOAuth.handleLogout(req, res);
       }
@@ -528,41 +602,66 @@ export async function createStarAtlasApp({
       }
 
       if (req.method === 'GET' && pathname === '/api/starmap') {
-        return sendJson(res, 200, await starMapStore.read());
+        const map = await starMapStore.read();
+        return sendJson(res, 200, {
+          ...map,
+          authenticated: accountManager.isAuthenticated(),
+          activeAccount: accountManager.getActiveAccount(),
+        });
       }
 
       if (req.method === 'POST' && pathname === '/api/starmap/switch') {
+        ensureAuthenticatedAccount();
         const body = await readJsonBody(req);
         const updated = await starMapStore.setActiveSubMap(body.subMapId);
-        broadcast('starmap.updated', { stats: null, newlyPlacedIds: [], starMap: updated });
-        return sendJson(res, 200, updated);
+        broadcast('starmap.updated', {
+          stats: null,
+          newlyPlacedIds: [],
+          starMap: { ...updated, authenticated: true, activeAccount: accountManager.getActiveAccount() },
+        });
+        return sendJson(res, 200, {
+          ...updated,
+          authenticated: true,
+          activeAccount: accountManager.getActiveAccount(),
+        });
       }
 
       if (req.method === 'POST' && pathname === '/api/starmap/fold') {
+        ensureAuthenticatedAccount();
         const body = await readJsonBody(req);
         const folded = await starMapStore.foldSubMaps(body.baseSubMapId, body.mergeSubMapId);
         pushLog(
           '星域折叠',
           `已将「${folded.mergedSubMapName}」折叠并入「${folded.baseSubMap?.name || ''}」并更新星域主星`,
         );
-        broadcast('starmap.updated', { stats: null, newlyPlacedIds: [], starMap: folded.starMap });
+        broadcast('starmap.updated', {
+          stats: null,
+          newlyPlacedIds: [],
+          starMap: { ...folded.starMap, authenticated: true, activeAccount: accountManager.getActiveAccount() },
+        });
         return sendJson(res, 200, folded);
       }
 
       // 自定义星域名称（保留内置筛选原则不变）
       const renameMatch = pathname.match(/^\/api\/starmap\/submaps\/([^/]+)$/);
       if ((req.method === 'PATCH' && renameMatch) || (req.method === 'POST' && pathname === '/api/starmap/rename')) {
+        ensureAuthenticatedAccount();
         const body = await readJsonBody(req);
         const targetSubMapId = renameMatch ? decodeURIComponent(renameMatch[1]) : body.subMapId;
         const renamed = await starMapStore.renameSubMap(targetSubMapId, body.name);
         pushLog('星域命名', `已将星域「${renamed.previousName}」更名为「${renamed.subMap?.name || ''}」（内置归类规则保持不变）`);
-        broadcast('starmap.updated', { stats: null, newlyPlacedIds: [], starMap: renamed.starMap });
+        broadcast('starmap.updated', {
+          stats: null,
+          newlyPlacedIds: [],
+          starMap: { ...renamed.starMap, authenticated: true, activeAccount: accountManager.getActiveAccount() },
+        });
         return sendJson(res, 200, renamed);
       }
 
       // 将特定星球移至其他星域（移动后的星系、分支、3D 位置与连线由星图写入 Agent 决定）
       const moveMatch = pathname.match(/^\/api\/starmap\/planets\/([^/]+)\/move$/);
       if ((req.method === 'POST' && moveMatch) || (req.method === 'POST' && pathname === '/api/starmap/move-planet')) {
+        ensureAuthenticatedAccount();
         const body = await readJsonBody(req);
         const targetPlanetId = moveMatch ? decodeURIComponent(moveMatch[1]) : body.planetId;
         const moved = await starWriterAgent.movePlanetToSubMap({
@@ -573,21 +672,32 @@ export async function createStarAtlasApp({
           '星图写入 Agent',
           `已将星球「${moved.planet?.knowledgePoint || targetPlanetId}」从「${moved.fromSubMapName}」迁入「${moved.toSubMapName}」（新分支：${moved.planet?.branchName || '默认'}，新建连线 ${moved.addedLinks.length} 条）`,
         );
-        broadcast('starmap.updated', { stats: null, newlyPlacedIds: [moved.planet?.id].filter(Boolean), starMap: moved.starMap });
+        broadcast('starmap.updated', {
+          stats: null,
+          newlyPlacedIds: [moved.planet?.id].filter(Boolean),
+          starMap: { ...moved.starMap, authenticated: true, activeAccount: accountManager.getActiveAccount() },
+        });
         return sendJson(res, 200, moved);
       }
 
       if (req.method === 'POST' && pathname === '/api/starmap/rebuild') {
+        ensureAuthenticatedAccount();
         pushLog('星图写入 Agent', '开始根据星球数据库重建完整 3D 星图...');
         const stats = await starWriterAgent.rebuildAll();
         return sendJson(res, 200, stats);
       }
 
       if (req.method === 'GET' && pathname === '/api/planets') {
-        return sendJson(res, 200, await planetsDb.read());
+        const data = await planetsDb.read();
+        return sendJson(res, 200, {
+          ...data,
+          authenticated: accountManager.isAuthenticated(),
+          activeAccount: accountManager.getActiveAccount(),
+        });
       }
 
       if (req.method === 'POST' && pathname === '/api/planets') {
+        ensureAuthenticatedAccount();
         const body = await readJsonBody(req);
         const list = Array.isArray(body.records) ? body.records : [body];
         const result = await planetsDb.addPlanets(list);
@@ -598,10 +708,15 @@ export async function createStarAtlasApp({
       }
 
       if (req.method === 'GET' && pathname === '/api/profile') {
-        return sendJson(res, 200, { profile: await profileStore.read() });
+        return sendJson(res, 200, {
+          profile: await profileStore.read(),
+          authenticated: accountManager.isAuthenticated(),
+          activeAccount: accountManager.getActiveAccount(),
+        });
       }
 
       if (req.method === 'POST' && pathname === '/api/profile/refresh') {
+        ensureAuthenticatedAccount();
         pipelineState.profile.status = 'running';
         try {
           const result = await profileAgent.run({ force: true });
@@ -617,7 +732,12 @@ export async function createStarAtlasApp({
       }
 
       if (req.method === 'GET' && pathname === '/api/user-db') {
-        return sendJson(res, 200, await userDb.read());
+        const data = await userDb.read();
+        return sendJson(res, 200, {
+          ...data,
+          authenticated: accountManager.isAuthenticated(),
+          activeAccount: accountManager.getActiveAccount(),
+        });
       }
 
       if (req.method === 'GET' && pathname === '/api/collection/state') {
@@ -648,8 +768,14 @@ export async function createStarAtlasApp({
 
       if (req.method === 'POST' && pathname === '/api/collection/logout') {
         const nextState = await collector.logout();
-        pushLog('数据采集', '已退出知乎登录并清除本地浏览器登录态');
-        return sendJson(res, 200, { ok: true, collection: nextState });
+        await deactivateAccount('collection_logout');
+        pushLog('数据采集', '已退出当前账号并锁定星图访问（原账号独立数据库已安全隔离保留）');
+        return sendJson(res, 200, {
+          ok: true,
+          authenticated: false,
+          activeAccount: null,
+          collection: nextState,
+        });
       }
 
       if (req.method === 'POST' && pathname === '/api/collection/sync-oauth') {
@@ -697,6 +823,7 @@ export async function createStarAtlasApp({
       }
 
       if (req.method === 'POST' && pathname === '/api/pipeline/convert') {
+        ensureAuthenticatedAccount();
         const body = await readJsonBody(req);
         const resConvert = await converterAgent.run({ forceAll: Boolean(body?.forceAll) });
         const writerResult = await starWriterAgent.processPending();
@@ -705,6 +832,7 @@ export async function createStarAtlasApp({
 
       // ===== 星球探索模块（子模块：跃迁 warp + 站内一体化阅读器） =====
       if (req.method === 'POST' && pathname === '/api/exploration/warp/propose') {
+        ensureAuthenticatedAccount();
         const body = await readJsonBody(req);
         pushLog('星球探索·跃迁', `正在基于星球 ${body.planetId || ''} 联想检索高质量知乎知识帖...`);
         const session = await exploration.proposeWarp({ planetId: body.planetId });
@@ -716,6 +844,7 @@ export async function createStarAtlasApp({
       }
 
       if (req.method === 'POST' && pathname === '/api/exploration/warp/select') {
+        ensureAuthenticatedAccount();
         const body = await readJsonBody(req);
         const result = await exploration.selectWarp({
           warpId: body.warpId,
@@ -727,6 +856,7 @@ export async function createStarAtlasApp({
       }
 
       if (req.method === 'POST' && pathname === '/api/exploration/reader/load') {
+        ensureAuthenticatedAccount();
         const body = await readJsonBody(req);
         const result = await exploration.reloadPost(body.target || body);
         return sendJson(res, 200, result);
@@ -734,10 +864,14 @@ export async function createStarAtlasApp({
 
       // ===== 星球探索 · 开拓子模块（frontier） =====
       if (req.method === 'GET' && pathname === '/api/exploration/frontier/suggestions') {
-        return sendJson(res, 200, { suggestions: exploration.getFrontierSuggestions() });
+        if (!accountManager.isAuthenticated()) {
+          return sendJson(res, 200, { suggestions: [], authenticated: false });
+        }
+        return sendJson(res, 200, { suggestions: exploration.getFrontierSuggestions(), authenticated: true });
       }
 
       if (req.method === 'POST' && pathname === '/api/exploration/frontier/hot-topics') {
+        ensureAuthenticatedAccount();
         const body = await readJsonBody(req);
         const result = await exploration.listHotTopics({
           batchIndex: body.batchIndex ?? 0,
@@ -747,6 +881,7 @@ export async function createStarAtlasApp({
       }
 
       if (req.method === 'POST' && pathname === '/api/exploration/frontier/start') {
+        ensureAuthenticatedAccount();
         const body = await readJsonBody(req);
         const result = await exploration.startFrontier({
           route: body.route,
@@ -757,6 +892,7 @@ export async function createStarAtlasApp({
       }
 
       if (req.method === 'POST' && pathname === '/api/exploration/frontier/accept-suggestion') {
+        ensureAuthenticatedAccount();
         const body = await readJsonBody(req);
         const result = await exploration.startFrontierFromSuggestion(body.suggestionId);
         broadcast('frontier.suggested', { suggestions: exploration.getFrontierSuggestions() });
@@ -764,6 +900,7 @@ export async function createStarAtlasApp({
       }
 
       if (req.method === 'POST' && pathname === '/api/exploration/frontier/dismiss-suggestion') {
+        ensureAuthenticatedAccount();
         const body = await readJsonBody(req);
         exploration.dismissFrontierSuggestion(body.suggestionId);
         broadcast('frontier.suggested', { suggestions: exploration.getFrontierSuggestions() });
@@ -772,6 +909,7 @@ export async function createStarAtlasApp({
 
       // ===== 星球探索 · 拓星阅读引导子模块（pioneer） =====
       if (req.method === 'POST' && pathname === '/api/exploration/pioneer/start') {
+        ensureAuthenticatedAccount();
         const body = await readJsonBody(req);
         pushLog('星球探索·拓星', '正在读取目标帖子并归纳学习所需的前置知识与背景调查问题...');
         const session = await exploration.startPioneer({
@@ -792,6 +930,7 @@ export async function createStarAtlasApp({
       }
 
       if (req.method === 'POST' && pathname === '/api/exploration/pioneer/survey') {
+        ensureAuthenticatedAccount();
         const body = await readJsonBody(req);
         pushLog('星球探索·拓星', '正在根据前置知识作答情况调用知乎搜索生成知识卫星...');
         const result = await exploration.submitPioneerSurvey({
@@ -803,17 +942,23 @@ export async function createStarAtlasApp({
       }
 
       if (req.method === 'POST' && pathname === '/api/exploration/pioneer/reload-article') {
+        ensureAuthenticatedAccount();
         const body = await readJsonBody(req);
         const result = await exploration.reloadPioneerArticle({ sessionId: body.sessionId });
         return sendJson(res, 200, result);
       }
 
       if (req.method === 'POST' && pathname === '/api/exploration/pioneer/complete') {
+        ensureAuthenticatedAccount();
         const body = await readJsonBody(req);
         const result = await exploration.completePioneer({ sessionId: body.sessionId });
         broadcast('frontier.suggested', { suggestions: exploration.getFrontierSuggestions() });
         if (result.starMap) {
-          broadcast('starmap.updated', { stats: null, newlyPlacedIds: [], starMap: result.starMap });
+          broadcast('starmap.updated', {
+            stats: null,
+            newlyPlacedIds: [],
+            starMap: { ...result.starMap, authenticated: true, activeAccount: accountManager.getActiveAccount() },
+          });
         }
         pushLog(
           '星球探索·拓星',
@@ -823,14 +968,19 @@ export async function createStarAtlasApp({
       }
 
       if (req.method === 'POST' && pathname === '/api/reset') {
+        ensureAuthenticatedAccount();
         collector.resetDemoRound();
         await Promise.all([userDb.clear(), planetsDb.clear(), starMapStore.clear(), profileStore.clear()]);
         pipelineState.collection.lastStats = null;
         pipelineState.converter.lastStats = null;
         pipelineState.starWriter.lastStats = null;
-        pushLog('系统', '已清空用户数据库、星球数据库、画像与 3D 星图');
+        pushLog('系统', '已清空当前账号的用户数据库、星球数据库、画像与 3D 星图');
         const emptyMap = await starMapStore.read();
-        broadcast('starmap.updated', { stats: null, newlyPlacedIds: [], starMap: emptyMap });
+        broadcast('starmap.updated', {
+          stats: null,
+          newlyPlacedIds: [],
+          starMap: { ...emptyMap, authenticated: true, activeAccount: accountManager.getActiveAccount() },
+        });
         broadcast('profile.updated', null);
         return sendJson(res, 200, { ok: true, status: await buildStatusPayload() });
       }
@@ -859,7 +1009,8 @@ export async function createStarAtlasApp({
   heartbeat.unref?.();
 
   async function startOAuthBridge(publicOrigin) {
-    return zhihuOAuth.startCallbackBridge(publicOrigin, (sess) => {
+    return zhihuOAuth.startCallbackBridge(publicOrigin, async (sess) => {
+      await activateAccount({ id: sess.accountId, nickname: sess.nickname, provider: 'oauth' });
       pushLog('知乎 OAuth', `官方授权登录成功（${sess.nickname} / ${sess.accountId}）`);
       broadcast('oauth.authenticated', { accountId: sess.accountId, nickname: sess.nickname });
     });
@@ -883,6 +1034,7 @@ export async function createStarAtlasApp({
 
   return {
     server,
+    accountManager,
     zhihuOAuth,
     startOAuthBridge,
     userDb,

@@ -766,7 +766,7 @@ export function createGalaxy({
         elev,
         orbitSpeed: (0.0024 + rng() * 0.004) * (rng() < 0.5 ? 1 : -1),
         worldRadius: unitR * (2.4 + rng() * 3.8),
-        baseAlpha: 0.24 + rng() * 0.16,
+        baseAlpha: 0.065 + rng() * 0.055,
         roll: rng() * TAU,
         rollSpeed: (rng() - 0.5) * 0.018,
         stretch: 1.08 + rng() * 0.48,
@@ -1552,7 +1552,8 @@ export function createGalaxy({
         const wy = oy + vol.elev + Math.sin(t * 0.12 + vol.phase) * 16;
         const wz = oz + Math.sin(th) * vol.dist;
         const p = projectInto(wx, wy, wz, {});
-        if (!p || p.z < 95) continue;
+        const distZ = p ? -p.z : 0;
+        if (!p || distZ < 95) continue;
         const screenR = clamp(vol.worldRadius * p.scale, 46, Math.max(W, H) * 0.68);
         if (p.x < -screenR || p.x > W + screenR || p.y < -screenR || p.y > H + screenR) continue;
 
@@ -1567,10 +1568,10 @@ export function createGalaxy({
         const starIllum = clamp(Math.pow((5.5 * starR) / distToStar, 1.35) * forwardScatter, 0.08, 1.25);
 
         // 近镜头柔滑淡出，穿越体积雾时绝不糊屏或遮挡视线
-        const nearFade = clamp((p.z - 115) / 360, 0, 1);
-        const farFade = 1 - clamp((p.z - 4600) / 3200, 0, 1);
+        const nearFade = clamp((distZ - 115) / 360, 0, 1);
+        const farFade = 1 - clamp((distZ - 4600) / 3200, 0, 1);
         let focusClear = 1;
-        if (focusProj && p.z < focusProj.z) {
+        if (focusProj && p.z > focusProj.z) {
           const dFocus = Math.hypot(p.x - focusProj.x, p.y - focusProj.y);
           focusClear = clamp(dFocus / (screenR * 0.82), 0.14, 1);
         }
@@ -1591,7 +1592,9 @@ export function createGalaxy({
           sprite: fogSprites[vol.spriteIdx],
         });
       }
-      renderItems.sort((a, b) => b.z - a.z);
+      // 相机空间 z 为负值（越远越负、越近越接近 0），升序即严格从远到近绘制：
+      // 恒星后方的行星先画并被恒星不透明光球完整遮挡，恒星前方的行星后画呈真实凌日
+      renderItems.sort((a, b) => a.z - b.z);
 
       for (const entry of renderItems) {
         if (entry.kind === "fog") {

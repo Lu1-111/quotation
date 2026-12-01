@@ -176,6 +176,51 @@ function pickDistinctBranchColor(galaxy, allGalaxies) {
 }
 
 // 为星球计算位于其所属星系与分支扇区（或锚点星球邻域）内的无碰撞 3D 坐标（严格排除星域预留的主星禁区）
+export const MAX_SECTOR_ORBITS = 8;
+
+// 与前端 atlas-orbits.js 完全一致的 8 条预设三维轨道（确定性半径 + 和谐空间倾角/升交点）
+export const PRESET_ORBIT_SPECS = Object.freeze([
+  { index: 0, radiusOffset: 42, inclination: 0.244, ascendingNode: 0.262 },
+  { index: 1, radiusOffset: 84, inclination: 0.559, ascendingNode: 2.356 },
+  { index: 2, radiusOffset: 128, inclination: 0.803, ascendingNode: 4.451 },
+  { index: 3, radiusOffset: 174, inclination: 0.384, ascendingNode: 1.309 },
+  { index: 4, radiusOffset: 222, inclination: 0.977, ascendingNode: 3.403 },
+  { index: 5, radiusOffset: 272, inclination: 0.663, ascendingNode: 5.498 },
+  { index: 6, radiusOffset: 324, inclination: 1.152, ascendingNode: 0.785 },
+  { index: 7, radiusOffset: 378, inclination: 0.873, ascendingNode: 2.880 },
+]);
+
+function resolvePresetOrbitIndex(galaxy, branch, existingPlanets, anchorPlanet) {
+  // 1. 若有显式锚点星球且其已分配预设轨道，直接共轨排布
+  if (anchorPlanet && Number.isInteger(anchorPlanet.orbitIndex)) {
+    return Math.max(0, Math.min(MAX_SECTOR_ORBITS - 1, anchorPlanet.orbitIndex));
+  }
+  // 2. 若同一细分分支下已有星球分配了轨道，直接归入同一轨道
+  const sameBranchPeer = existingPlanets.find(
+    (p) => p.galaxyId === galaxy.id && p.branchId === branch.id && Number.isInteger(p.orbitIndex),
+  );
+  if (sameBranchPeer) {
+    return Math.max(0, Math.min(MAX_SECTOR_ORBITS - 1, sameBranchPeer.orbitIndex));
+  }
+  // 3. 若已有空余预设轨道（< 8 条），按序分配下一条空轨道；已满 8 条则并入同星系成员最少轨道
+  const usedCounts = new Map();
+  for (const p of existingPlanets) {
+    if (Number.isInteger(p.orbitIndex)) {
+      usedCounts.set(p.orbitIndex, (usedCounts.get(p.orbitIndex) || 0) + 1);
+    }
+  }
+  for (let idx = 0; idx < MAX_SECTOR_ORBITS; idx += 1) {
+    if (!usedCounts.has(idx)) return idx;
+  }
+  const sameGalaxyOrbits = [...new Set(
+    existingPlanets
+      .filter((p) => p.galaxyId === galaxy.id && Number.isInteger(p.orbitIndex))
+      .map((p) => p.orbitIndex),
+  )];
+  const candidates = sameGalaxyOrbits.length > 0 ? sameGalaxyOrbits : Array.from({ length: MAX_SECTOR_ORBITS }, (_, i) => i);
+  return candidates.sort((a, b) => (usedCounts.get(a) || 0) - (usedCounts.get(b) || 0) || a - b)[0];
+}
+
 function computePlanetPosition(
   galaxy,
   branch,
@@ -184,113 +229,67 @@ function computePlanetPosition(
   mainStarZone = DEFAULT_MAIN_STAR_ZONE,
   anchorPlanet = null,
 ) {
-  const branchIndex = Math.max(0, (galaxy.branches || []).findIndex((b) => b.id === branch.id));
-  const baseNodeLon = branch.sectorAngle ?? ((branchIndex * 2.3999632) % (Math.PI * 2));
-
-  const peersInBranch = existingPlanets.filter((p) => p.galaxyId === galaxy.id && p.branchId === branch.id);
-  const rank = peersInBranch.length;
-  const totalPeers = existingPlanets.length;
   const zone = mainStarZone || DEFAULT_MAIN_STAR_ZONE;
   const cx = Number(zone.center?.x) || 0;
   const cy = Number(zone.center?.y) || 0;
   const cz = Number(zone.center?.z) || 0;
-  const minZoneDist = (Number(zone.radius) || 95) + 22;
+  const minZoneDist = (Number(zone.radius) || 95) + 18;
 
-  // 遵循天文学提丢斯-波得（Titius-Bode）对数壳层与权重引力：高权核心知识更靠近恒星内轨，外围知识分布于外轨
-  const weightNorm = (Math.max(1, Math.min(100, Number(weight) || 55)) - 1) / 99;
-  const shellIndex = totalPeers;
-  const baseRadius = minZoneDist + 24 + (1 - weightNorm * 0.55) * 145 + Math.log1p(shellIndex) * 42;
+  const orbitIdx = resolvePresetOrbitIndex(galaxy, branch, existingPlanets, anchorPlanet);
+  const spec = PRESET_ORBIT_SPECS[orbitIdx];
+  const orbitRadius = minZoneDist + spec.radiusOffset;
 
-  // 四组和谐倾斜的天文轨道面族（浑天仪/谐振倾角结构）：覆盖完整三维空间，既有立体层次又不显杂乱无序
-  const harmonicInclinations = [0.28, 0.72, 0.96, 1.18]; // ~16°, 41°, 55°, 68°
-  const nodeOffsets = [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3, Math.PI / 3];
-  const primaryFamily = (branchIndex + rank) % harmonicInclinations.length;
+  const cosO = Math.cos(spec.ascendingNode);
+  const sinO = Math.sin(spec.ascendingNode);
+  const cosI = Math.cos(spec.inclination);
+  const sinI = Math.sin(spec.inclination);
+  const ux = cosO;
+  const uz = sinO;
+  const vx = -sinO * cosI;
+  const vy = sinI;
+  const vz = cosO * cosI;
 
-  // 统计当前上下半球分布，在择优空位时维持三维视觉平衡
-  const upperCount = existingPlanets.filter((p) => (p.pos?.y ?? 0) >= cy).length;
-  const lowerCount = existingPlanets.length - upperCount;
-  const preferSign = upperCount <= lowerCount ? 1 : -1;
-  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  // 在当前预设轨道圆上找与同轨已有星球角间距最大的相位（无随机性、永不重叠）
+  const sameOrbitPeers = existingPlanets.filter((p) => p.orbitIndex === orbitIdx);
+  const peerAngles = sameOrbitPeers.map((p) => {
+    const rx = (p.pos?.x ?? 0) - cx;
+    const ry = (p.pos?.y ?? 0) - cy;
+    const rz = (p.pos?.z ?? 0) - cz;
+    const pu = rx * ux + rz * uz;
+    const pv = rx * vx + ry * vy + rz * vz;
+    return Math.atan2(pv, pu);
+  });
 
-  let bestPos = null;
-  let bestScore = -Infinity;
-
-  for (let attempt = 0; attempt < 48; attempt += 1) {
-    let rawCandidate;
-    if (anchorPlanet?.pos && attempt < 12) {
-      // 跨星域迁移带锚点时，在锚点附近沿同一三维倾斜球壳寻找最宽敞空位
-      const a = baseNodeLon + attempt * goldenAngle;
-      const elev = ((attempt % 5) - 2) * 0.34;
-      const localR = 54 + Math.floor(attempt / 3) * 18;
-      rawCandidate = {
-        x: Number((anchorPlanet.pos.x + Math.cos(a) * Math.cos(elev) * localR).toFixed(2)),
-        y: Number((anchorPlanet.pos.y + Math.sin(elev) * localR * 1.15).toFixed(2)),
-        z: Number((anchorPlanet.pos.z + Math.sin(a) * Math.cos(elev) * localR).toFixed(2)),
-      };
-    } else {
-      const famIdx = (primaryFamily + Math.floor(attempt / 16)) % harmonicInclinations.length;
-      const incl = harmonicInclinations[famIdx] + (((attempt % 3) - 1) * 0.06);
-      const omega = baseNodeLon + nodeOffsets[famIdx] + Math.floor(attempt / 16) * 0.38;
-      const phase = (shellIndex + 1) * goldenAngle + (attempt % 16) * ((Math.PI * 2) / 16);
-      const radialDist = baseRadius + Math.floor(attempt / 16) * 28;
-
-      const cosO = Math.cos(omega);
-      const sinO = Math.sin(omega);
-      const cosI = Math.cos(incl);
-      const sinI = Math.sin(incl);
-      const cosP = Math.cos(phase);
-      const sinP = Math.sin(phase);
-
-      // 轨道平面正交基：u = (cosΩ, 0, sinΩ), v = (-sinΩ·cosi, sini, cosΩ·cosi)
-      const ux = cosO;
-      const uz = sinO;
-      const vx = -sinO * cosI;
-      const vy = sinI;
-      const vz = cosO * cosI;
-
-      rawCandidate = {
-        x: Number((cx + radialDist * (cosP * ux + sinP * vx)).toFixed(2)),
-        y: Number((cy + radialDist * (sinP * vy)).toFixed(2)),
-        z: Number((cz + radialDist * (cosP * uz + sinP * vz)).toFixed(2)),
-      };
-    }
-
-    const candidate = enforceOutsideMainStarZone(rawCandidate, zone, `${galaxy.id}:${branch.id}:${rank}:${attempt}`);
-    const distToStar = Math.hypot(candidate.x - cx, candidate.y - cy, candidate.z - cz);
-    if (distToStar < minZoneDist - 1) continue;
-
-    // 计算与所有已有星球的最小三维欧氏间距与视觉间距，综合评估最理想空位
-    let min3dDist = Infinity;
-    let min2dDist = Infinity;
-    for (const p of existingPlanets) {
-      const dx = p.pos.x - candidate.x;
-      const dy = p.pos.y - candidate.y;
-      const dz = p.pos.z - candidate.z;
-      const d3 = Math.hypot(dx, dy, dz);
-      const d2 = Math.hypot(dx, dy);
-      if (d3 < min3dDist) min3dDist = d3;
-      if (d2 < min2dDist) min2dDist = d2;
-    }
-    const effectiveMin3d = Number.isFinite(min3dDist) ? Math.min(min3dDist, 180) : 140;
-    const effectiveMin2d = Number.isFinite(min2dDist) ? Math.min(min2dDist, 140) : 110;
-    const hemiBonus = (candidate.y - cy) * preferSign >= 0 ? 14 : 0;
-    const coherenceBonus = attempt < 16 ? 12 : 0;
-    const score = effectiveMin3d * 1.35 + effectiveMin2d * 0.45 + hemiBonus + coherenceBonus;
-
-    if (score > bestScore) {
-      bestScore = score;
-      bestPos = candidate;
+  let chosenPhase = (Math.PI / 8 + orbitIdx * (Math.PI / 4)) % (Math.PI * 2);
+  if (peerAngles.length > 0) {
+    const sorted = peerAngles
+      .map((a) => ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2))
+      .sort((a, b) => a - b);
+    let bestGap = -1;
+    for (let i = 0; i < sorted.length; i += 1) {
+      const a = sorted[i];
+      const b = i + 1 < sorted.length ? sorted[i + 1] : sorted[0] + Math.PI * 2;
+      const gap = b - a;
+      if (gap > bestGap) {
+        bestGap = gap;
+        chosenPhase = (a + gap * 0.5) % (Math.PI * 2);
+      }
     }
   }
 
-  return (
-    bestPos ||
-    enforceOutsideMainStarZone(
-      { x: cx + minZoneDist + 40, y: cy + 52 * preferSign, z: cz + 45 },
-      zone,
-      `${galaxy.id}:${branch.id}:fallback`,
-    )
+  const cp = Math.cos(chosenPhase);
+  const sp = Math.sin(chosenPhase);
+  const pos = enforceOutsideMainStarZone(
+    {
+      x: Number((cx + orbitRadius * (cp * ux + sp * vx)).toFixed(2)),
+      y: Number((cy + orbitRadius * (sp * vy)).toFixed(2)),
+      z: Number((cz + orbitRadius * (cp * uz + sp * vz)).toFixed(2)),
+    },
+    zone,
+    `${galaxy.id}:${branch.id}:orbit-${orbitIdx}`,
   );
+  pos.orbitIndex = orbitIdx;
+  return pos;
 }
 
 function inferBranchFallback(galaxyName, entry) {
@@ -653,13 +652,16 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
 
     const metrics = computeVisualMetricsFromWeight(entry.weight);
     const scopedPeers = starMap.planets.filter((p) => p.subMapId === ownerSubMap.id);
-    const pos = computePlanetPosition(galaxy, branch, scopedPeers, metrics.weight, ownerSubMap.mainStarZone);
+    const posWithOrbit = computePlanetPosition(galaxy, branch, scopedPeers, metrics.weight, ownerSubMap.mainStarZone);
+    const orbitIndex = Number.isInteger(posWithOrbit.orbitIndex) ? posWithOrbit.orbitIndex : 0;
+    const pos = { x: posWithOrbit.x, y: posWithOrbit.y, z: posWithOrbit.z };
 
     const planet = {
       id: entry.id,
       planetDbId: entry.id,
       galaxyId: galaxy.id,
       subMapId: ownerSubMap.id,
+      orbitIndex,
       domain: galaxy.name,
       rawDomain: entry.domain,
       branchId: branch.id,
@@ -801,7 +803,7 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
         const anchorPlanet = decision.anchorPlanetId
           ? targetPlanets.find((p) => p.id === decision.anchorPlanetId) || null
           : null;
-        const newPos = computePlanetPosition(
+        const newPosWithOrbit = computePlanetPosition(
           targetGalaxy,
           targetBranch,
           targetPlanets,
@@ -809,6 +811,7 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
           targetSubMap.mainStarZone,
           anchorPlanet,
         );
+        const newPos = { x: newPosWithOrbit.x, y: newPosWithOrbit.y, z: newPosWithOrbit.z };
 
         const oldGalaxyId = planet.galaxyId;
         planet.subMapId = targetSubMap.id;
@@ -817,6 +820,7 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
         planet.branchId = targetBranch.id;
         planet.branchName = targetBranch.name;
         planet.color = [...targetBranch.color];
+        planet.orbitIndex = Number.isInteger(newPosWithOrbit.orbitIndex) ? newPosWithOrbit.orbitIndex : 0;
         planet.pos = newPos;
         planet.movedAt = new Date().toISOString();
 

@@ -31,120 +31,253 @@ function copyPoint(out,p) {
   return out;
 }
 
-// 遵循天文学提丢斯-波得对数轨道壳层与三维和谐倾斜轨道面族（浑天仪多平面共振结构）：
-// - 打破单平面共面束缚，使星球优雅分布在主恒星周围的完整三维空间中（赤道黄道带 + 升/降倾斜共振面 + 高纬极光环）；
-// - 对每颗行星在其所属轨道壳层上搜索三维空间最宽敞空位（兼顾三维最小净空、镜头正面分离度与上下半球视觉均衡）；
-// - 严格满足开普勒第三定律（内快外慢 ω ∝ r^-1.5）与径向壳层不碰撞约束，且多次调用严格幂等。
+export const MAX_SECTOR_ORBITS = 8;
+
+// 恒星预设 8 条确定性三维天文轨道（零随机抖动；每条轨道拥有独立半径与和谐空间倾角/升交点，按 120°/60° 对称展开）
+export const PRESET_ORBIT_SPECS = Object.freeze([
+  { index: 0, radiusFactor: 4.50, inclination: 0.244, ascendingNode: 0.262 }, // 14°, 15°  核心主黄道内轨
+  { index: 1, radiusFactor: 5.32, inclination: 0.559, ascendingNode: 2.356 }, // 32°, 135° 升交第一倾斜轨
+  { index: 2, radiusFactor: 6.18, inclination: 0.803, ascendingNode: 4.451 }, // 46°, 255° 降交第二倾斜轨
+  { index: 3, radiusFactor: 7.08, inclination: 0.384, ascendingNode: 1.309 }, // 22°, 75°  中轨副黄道面
+  { index: 4, radiusFactor: 8.02, inclination: 0.977, ascendingNode: 3.403 }, // 56°, 195° 高倾角共振中轨
+  { index: 5, radiusFactor: 9.00, inclination: 0.663, ascendingNode: 5.498 }, // 38°, 315° 交错中外轨
+  { index: 6, radiusFactor: 10.02, inclination: 1.152, ascendingNode: 0.785 }, // 66°, 45°  高纬极光星环轨
+  { index: 7, radiusFactor: 11.10, inclination: 0.873, ascendingNode: 2.880 }, // 50°, 165° 远疆外围天球轨
+]);
+
+function orbitBasisFromSpec(spec) {
+  const cosO = Math.cos(spec.ascendingNode);
+  const sinO = Math.sin(spec.ascendingNode);
+  const cosI = Math.cos(spec.inclination);
+  const sinI = Math.sin(spec.inclination);
+  return {
+    uVec: { x: cosO, y: 0, z: sinO },
+    vVec: { x: -sinO * cosI, y: sinI, z: cosO * cosI },
+    normal: { x: sinO * sinI, y: cosI, z: -cosO * sinI },
+  };
+}
+
+function buildUndirectedAdj(planets) {
+  const idSet = new Set(planets.map(n => n.id));
+  const adj = new Map(planets.map(n => [n.id, new Set()]));
+  for (const n of planets) {
+    for (const dep of n.deps || []) {
+      if (dep !== n.id && idSet.has(dep)) {
+        adj.get(n.id).add(dep);
+        adj.get(dep).add(n.id);
+      }
+    }
+  }
+  return adj;
+}
+
+function sharedTokenScore(a, b) {
+  const sa = String(a || '').replace(/\s+/g, '');
+  const sb = String(b || '').replace(/\s+/g, '');
+  if (!sa || !sb) return 0;
+  if (sa === sb) return 6;
+  let hits = 0;
+  for (let i = 0; i < sa.length - 1; i++) {
+    const gram = sa.slice(i, i + 2);
+    if (sb.includes(gram)) hits += 1;
+  }
+  return Math.min(4, hits);
+}
+
+// 将星域内所有行星按“细分领域相近 + 关联连线密切”聚类到至多 8 条预设轨道
+function clusterPlanetsIntoOrbits(planets, adj, distanceOf) {
+  if (planets.length === 0) return [];
+
+  // 1. 先按显式细分领域（domain + branchName/branchId）建立初始簇
+  const byGroup = new Map();
+  for (const node of planets) {
+    const domain = String(node.sources?.domain || node.domain || '').trim();
+    const branch = String(node.sources?.branchName || node.branchName || node.branchId || '').trim();
+    const key = branch ? `${domain}::${branch}` : domain ? `${domain}::__main__` : '__default__';
+    if (!byGroup.has(key)) {
+      byGroup.set(key, { key, domain, branch, members: [] });
+    }
+    byGroup.get(key).members.push(node);
+  }
+
+  let clusters = [...byGroup.values()];
+
+  // 若全部行星属于同一未细分标签，则优先按直接连线连通分量分轨；若仍无连线且数量较多，按内外径向层次有序分为多条预设轨道
+  if (clusters.length === 1 && planets.length > 1) {
+    const visited = new Set();
+    const comps = [];
+    for (const node of planets) {
+      if (visited.has(node.id)) continue;
+      const queue = [node];
+      const members = [];
+      visited.add(node.id);
+      while (queue.length) {
+        const cur = queue.shift();
+        members.push(cur);
+        for (const nbId of adj.get(cur.id) || []) {
+          if (visited.has(nbId)) continue;
+          const nb = planets.find(p => p.id === nbId);
+          if (nb) {
+            visited.add(nb.id);
+            queue.push(nb);
+          }
+        }
+      }
+      comps.push({
+        key: `${clusters[0].key}#c${comps.length}`,
+        domain: clusters[0].domain,
+        branch: clusters[0].branch,
+        members,
+      });
+    }
+
+    const hasExplicitLinks = [...adj.values()].some(s => s.size > 0);
+    if (hasExplicitLinks && comps.length > 1) {
+      clusters = comps;
+    } else if (!hasExplicitLinks && planets.length >= 2) {
+      // 无细分标签且无连线（如未分组测试集合）：保持原有内外顺序，平滑分配至 2..8 条预设轨道
+      const sorted = [...planets].sort((a, b) => distanceOf(a) - distanceOf(b) || String(a.id).localeCompare(String(b.id)));
+      const trackCount = Math.min(MAX_SECTOR_ORBITS, sorted.length);
+      clusters = Array.from({ length: trackCount }, (_, idx) => ({
+        key: `${clusters[0].key}#t${idx}`,
+        domain: clusters[0].domain,
+        branch: clusters[0].branch,
+        members: [],
+      }));
+      for (let i = 0; i < sorted.length; i++) {
+        const bucket = Math.min(trackCount - 1, Math.floor((i * trackCount) / sorted.length));
+        clusters[bucket].members.push(sorted[i]);
+      }
+      clusters = clusters.filter(c => c.members.length > 0);
+    }
+  }
+
+  // 2. 若初始细分组超过 8 个，按“跨组连线数 -> 同领域 -> 细分领域语义相近 -> 优先合并小组”迭代合并至 <= 8 条轨道
+  const countLinksBetween = (a, b) => {
+    const bIds = new Set(b.members.map(n => n.id));
+    let count = 0;
+    for (const n of a.members) {
+      for (const nb of adj.get(n.id) || []) {
+        if (bIds.has(nb)) count += 1;
+      }
+    }
+    return count;
+  };
+
+  while (clusters.length > MAX_SECTOR_ORBITS) {
+    let bestI = 0;
+    let bestJ = 1;
+    let bestScore = -Infinity;
+    for (let i = 0; i < clusters.length; i++) {
+      for (let j = i + 1; j < clusters.length; j++) {
+        const a = clusters[i];
+        const b = clusters[j];
+        const links = countLinksBetween(a, b);
+        const sameDomain = a.domain && a.domain === b.domain ? 1 : 0;
+        const textSim = sharedTokenScore(a.branch || a.domain, b.branch || b.domain);
+        const sizeBalance = 6 / (a.members.length + b.members.length);
+        const score = links * 100 + sameDomain * 28 + textSim * 5 + sizeBalance;
+        if (score > bestScore) {
+          bestScore = score;
+          bestI = i;
+          bestJ = j;
+        }
+      }
+    }
+    const primary = clusters[bestI];
+    const secondary = clusters[bestJ];
+    primary.members = [...primary.members, ...secondary.members];
+    if (secondary.branch && secondary.branch !== primary.branch) {
+      primary.branch = primary.branch ? `${primary.branch}/${secondary.branch}` : secondary.branch;
+    }
+    clusters.splice(bestJ, 1);
+  }
+
+  // 3. 确定性排序：优先按组内最高/平均权重降序（高权核心知识居内轨），若权重一致则按原有平均距星距离升序
+  const avgWeight = c => c.members.reduce((s, n) => s + (Number(n.sources?.weight) || 0), 0) / c.members.length;
+  const maxWeight = c => Math.max(...c.members.map(n => Number(n.sources?.weight) || 0));
+  const avgDist = c => c.members.reduce((s, n) => s + distanceOf(n), 0) / c.members.length;
+
+  clusters.sort((a, b) => {
+    const wDiff = maxWeight(b) - maxWeight(a);
+    if (Math.abs(wDiff) > 1e-6) return wDiff;
+    const awDiff = avgWeight(b) - avgWeight(a);
+    if (Math.abs(awDiff) > 1e-6) return awDiff;
+    const dDiff = avgDist(a) - avgDist(b);
+    if (Math.abs(dDiff) > 1e-6) return dDiff;
+    return b.members.length - a.members.length || a.key.localeCompare(b.key);
+  });
+
+  return clusters;
+}
+
+// 将同一轨道上的行星按关联邻接链有序排列，使联系密切的行星在轨道上紧邻排布
+function orderCoOrbitalMembers(members, adj) {
+  const remaining = [...members].sort((a, b) => {
+    const w = (Number(b.sources?.weight) || 0) - (Number(a.sources?.weight) || 0);
+    if (Math.abs(w) > 1e-6) return w;
+    return String(a.id).localeCompare(String(b.id));
+  });
+  const ordered = [];
+  const memberIds = new Set(remaining.map(n => n.id));
+  while (remaining.length > 0) {
+    let pickIdx = 0;
+    if (ordered.length > 0) {
+      const prev = ordered[ordered.length - 1];
+      const prevLinks = adj.get(prev.id);
+      if (prevLinks && prevLinks.size > 0) {
+        const linkedIdx = remaining.findIndex(n => prevLinks.has(n.id) && memberIds.has(n.id));
+        if (linkedIdx >= 0) pickIdx = linkedIdx;
+      }
+    }
+    ordered.push(remaining.splice(pickIdx, 1)[0]);
+  }
+  return ordered;
+}
+
+// 预设确定性多轨道定位算法（零随机）：
+// - 为恒星预设至多 8 条角度与半径各异的三维天文轨道（PRESET_ORBIT_SPECS）；
+// - 细分领域相近、语义连线密切的星球共处同一轨道，等距有序排布并同速开普勒公转；
+// - 严格无碰撞、无共面扁平化、无杂乱随机性，且多次调用严格幂等。
 export function layoutAtlasOrbits(nodes, skyId) {
   const star = nodes.find(node => node.isMainStar);
   if (!star) return 0;
   const radius = Math.max(36, Math.min(96, (Number(star.reserveRadius) || 96) * .75));
   star.atlasWorldRadius = radius;
   const planets = nodes.filter(node => node !== star);
-  const distance = node => Math.hypot(node.pos.x - star.pos.x, node.pos.y - star.pos.y, node.pos.z - star.pos.z);
-  // 保留原有内外径向排序，确保高权/内轨与外轨层次稳定
-  planets.sort((a, b) => distance(a) - distance(b) || String(a.id).localeCompare(String(b.id)));
+  if (planets.length === 0) return radius;
 
-  const inner = Math.max(4.5, (Number(star.reserveRadius) || 96) / radius + .5);
-  const outer = Math.max(inner, Math.min(12.5, 5.2 + 2 * Math.log1p(planets.length)));
-  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-  const baseLon = TAU * seedFraction(skyId + '/ascending-node');
+  const distanceOf = node => Math.hypot(node.pos.x - star.pos.x, node.pos.y - star.pos.y, node.pos.z - star.pos.z);
+  const adj = buildUndirectedAdj(planets);
+  const clusters = clusterPlanetsIntoOrbits(planets, adj, distanceOf);
 
-  // 四组和谐的三维倾斜天文轨道面族（按黄金角与 120° 交错升交点，既有空间立体感又保持和谐秩序）
-  const familySpecs = [
-    { incl: 0.28, nodeOffset: 0 },                   // ~16° 主黄道安定带
-    { incl: 0.74, nodeOffset: (TAU / 3) },           // ~42° 升交倾斜共振轨道面
-    { incl: 0.96, nodeOffset: (TAU * 2) / 3 },       // ~55° 降交倾斜共振轨道面
-    { incl: 1.20, nodeOffset: TAU / 6 },             // ~69° 高纬极冠星环
-  ];
+  const minInner = Math.max(4.5, (Number(star.reserveRadius) || 96) / radius + .5);
+  const scaleOffset = Math.max(0, minInner - PRESET_ORBIT_SPECS[0].radiusFactor);
 
-  // 为每个知识分支/领域分配一致的基准轨道面，同时在单领域星域中按壳层韵律交错展开，避免塌缩为平面
-  const groupIndexMap = new Map();
-  for (const node of planets) {
-    const groupKey = String(node.branchName || node.sources?.domain || node.domain || 'default');
-    if (!groupIndexMap.has(groupKey)) groupIndexMap.set(groupKey, groupIndexMap.size);
-  }
-  const multiGroup = groupIndexMap.size > 1;
-  const placed = [];
+  for (let k = 0; k < clusters.length; k++) {
+    const spec = PRESET_ORBIT_SPECS[k];
+    const orbitRadius = radius * (spec.radiusFactor + scaleOffset);
+    const { uVec, vVec, normal } = orbitBasisFromSpec(spec);
+    const members = orderCoOrbitalMembers(clusters[k].members, adj);
 
-  for (const [i, node] of planets.entries()) {
-    const domain = node.sources?.domain || node.domain || '';
-    const groupKey = String(node.branchName || domain || 'default');
-    const groupIdx = groupIndexMap.get(groupKey) || 0;
-    const key = skyId + '/' + domain;
+    // 起始相位按轨道序号整齐错开，避免各轨道首颗行星排成机械一条直线
+    const startPhase = members.length === 1
+      ? (Math.PI / 6 + k * ((TAU * 2) / 5)) % TAU
+      : (Math.PI / 8 + k * (Math.PI / 4)) % TAU;
 
-    // 轨道面族分配：多分支时同分支凝聚在相近倾角族，单分支时沿壳层韵律分布到 4 组倾斜轨道面
-    const famIdx = multiGroup
-      ? (groupIdx + Math.floor(i / Math.max(2, groupIndexMap.size))) % familySpecs.length
-      : i % familySpecs.length;
-    const spec = familySpecs[famIdx];
-
-    // 加入微幅自然进动扰动（±4.5°），既保留天文轨道面秩序又避免机械僵硬
-    const incl = spec.incl + (seedFraction(key + '/' + node.id + '/incl') - .5) * .16;
-    const omega = baseLon + spec.nodeOffset + (seedFraction(key + '/node') - .5) * .28;
-
-    const cosO = Math.cos(omega), sinO = Math.sin(omega);
-    const cosI = Math.cos(incl), sinI = Math.sin(incl);
-    // 轨道平面标准正交基：(uVec, vVec) 张成过主星心的倾斜轨道平面，normal = vVec × uVec 为严格单位法向量
-    const uVec = { x: cosO, y: 0, z: sinO };
-    const vVec = { x: -sinO * cosI, y: sinI, z: cosO * cosI };
-    const normal = { x: sinO * sinI, y: cosI, z: -cosO * sinI };
-
-    const rank = i / Math.max(1, planets.length - 1);
-    const orbitRadius = radius * inner * (outer / inner) ** rank;
-
-    // 在当前三维倾斜轨道圆上搜索 36 个候选相位，挑选最合适、最均衡的三维空位
-    const idealPhase = (baseLon * 0.5 + goldenAngle * (i + 1) + (seedFraction(key + '/' + node.id + '/ph') - .5) * .35) % TAU;
-    const upperCount = placed.filter(p => p.y >= star.pos.y).length;
-    const lowerCount = placed.length - upperCount;
-    const preferUpper = upperCount <= lowerCount ? 1 : -1;
-
-    let bestPos = null;
-    let bestScore = -Infinity;
-    const candidates = 36;
-
-    for (let c = 0; c < candidates; c++) {
-      const phase = idealPhase + (c / candidates) * TAU;
-      const cp = Math.cos(phase), sp = Math.sin(phase);
-      const cand = {
+    for (let j = 0; j < members.length; j++) {
+      const node = members[j];
+      const phase = startPhase + (j * TAU) / members.length;
+      const cp = Math.cos(phase);
+      const sp = Math.sin(phase);
+      node.pos = {
         x: star.pos.x + orbitRadius * (cp * uVec.x + sp * vVec.x),
         y: star.pos.y + orbitRadius * (sp * vVec.y),
         z: star.pos.z + orbitRadius * (cp * uVec.z + sp * vVec.z),
       };
-
-      let min3d = Infinity;
-      let min2d = Infinity;
-      for (const p of placed) {
-        const dx = cand.x - p.x;
-        const dy = cand.y - p.y;
-        const dz = cand.z - p.z;
-        const d3 = Math.hypot(dx, dy, dz);
-        const d2 = Math.hypot(dx, dy);
-        if (d3 < min3d) min3d = d3;
-        if (d2 < min2d) min2d = d2;
-      }
-
-      const norm3d = Number.isFinite(min3d) ? Math.min(min3d / orbitRadius, 1.35) : 1.0;
-      const norm2d = Number.isFinite(min2d) ? Math.min(min2d / orbitRadius, 1.15) : 0.9;
-      // 柔和鼓励上下半球立体均衡，并避免全部挤在恒星正前后遮挡视线
-      const relY = (cand.y - star.pos.y) / orbitRadius;
-      const hemiScore = relY * preferUpper > 0 ? 0.14 * Math.min(1, Math.abs(relY) * 1.4) : 0;
-      const silhouetteClear = Math.hypot(cand.x - star.pos.x, cand.y - star.pos.y) / orbitRadius;
-      const lineOfSightBonus = silhouetteClear > 0.34 ? 0.10 : -0.18;
-      // 轻柔贴合黄金角相位序列，使星体较少时也呈现优雅螺旋美感
-      const phaseDiff = Math.abs(Math.atan2(Math.sin(phase - idealPhase), Math.cos(phase - idealPhase)));
-      const goldenTie = 0.08 * (1 - phaseDiff / Math.PI);
-
-      const score = norm3d * 1.30 + norm2d * 0.45 + hemiScore + lineOfSightBonus + goldenTie;
-      if (score > bestScore) {
-        bestScore = score;
-        bestPos = cand;
-      }
+      node.atlasOrbitNormal = { ...normal };
+      node.atlasOrbitIndex = k;
     }
-
-    node.pos = bestPos;
-    node.atlasOrbitNormal = normal;
-    placed.push(bestPos);
   }
   return radius;
 }
@@ -170,6 +303,9 @@ function prepareShell(members, skyId, speedFactor, primaryRadius) {
   const speed = primaryRadius
     ? TAU/180 * speedFactor * (4.5*primaryRadius/Math.max(.1,representative.distance))**1.5
     : Math.min(.24, .068*speedFactor*(180/Math.max(45,representative.distance))**1.5);
+  const sharedPresetTrack = members.length > 1 &&
+    members.every(m => m.node.atlasOrbitNormal && Number.isInteger(m.node.atlasOrbitIndex) &&
+      m.node.atlasOrbitIndex === representative.node.atlasOrbitIndex);
   for (let i=0; i<members.length; i++) {
     const body = members[i];
     let spare = Infinity;
@@ -178,9 +314,11 @@ function prepareShell(members, skyId, speedFactor, primaryRadius) {
       const gap = Math.hypot(body.offset.x-other.offset.x,body.offset.y-other.offset.y,body.offset.z-other.offset.z);
       spare = Math.min(spare, Math.max(0, gap-body.radius-other.radius));
     }
-    // 共轨成员同步绕行；各自轴倾角的最大位移不超过相邻净空的 40%。
-    // 两次旋转轴偏转 δ 后，与共同旋转轨迹的距离最多为 4r sin(δ/2)。
-    const maxTilt = members.length===1 ? 0 : Math.min(.12, 2*Math.asin(Math.min(1, spare/(10*Math.max(1,body.distance)))));
+    // 同一预设轨道的成员严格锁定在同一三维轨道平面上等速公转（零偏摆、零碰撞）；
+    // 非预设壳层则沿用安全倾角微调。
+    const maxTilt = (members.length===1 || sharedPresetTrack)
+      ? 0
+      : Math.min(.12, 2*Math.asin(Math.min(1, spare/(10*Math.max(1,body.distance)))));
     const phase = TAU*seedFraction(key+'/'+(body.node.sources?.domain || body.node.domain || '')+'/'+body.node.id);
     const ca = Math.cos(maxTilt), sa = Math.sin(maxTilt);
     const x = axis.x*ca + sa*(a.x*Math.cos(phase)+b.x*Math.sin(phase));

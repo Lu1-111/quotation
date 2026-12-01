@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createAtlasOrbits, layoutAtlasOrbits } from '../web/src/atlas-orbits.js';
+import { createAtlasOrbits, layoutAtlasOrbits, MAX_SECTOR_ORBITS } from '../web/src/atlas-orbits.js';
 
 const main = {id:'sun', isMainStar:true, reserveRadius:90, pos:{x:12, y:-8, z:5}};
 const planet = (id, x, y, z, domain='工程') => ({
@@ -69,7 +69,7 @@ test('成形星域保留原有内外顺序，行星分布于三维和谐倾斜�
   const spans = planets.map(n=>distance(n.pos,sun.pos)/radius);
   assert.equal(radius, sun.reserveRadius*.75);
   assert.ok(Math.abs(spans[0]-4.5)<1e-9);
-  assert.ok(spans.at(-1)>9 && spans.at(-1)<10);
+  assert.ok(spans.at(-1)>9 && spans.at(-1)<11.5);
   let minNormalDot = 1;
   let minY = Infinity, maxY = -Infinity;
   for (let i=0; i<spans.length; i++) {
@@ -97,4 +97,70 @@ test('成形星域保留原有内外顺序，行星分布于三维和谐倾斜�
   const seed = planet('lonely',128,20,-33), unchanged=structuredClone(seed);
   assert.equal(layoutAtlasOrbits([seed],'exploration'),0);
   assert.deepEqual(seed,unchanged);
+});
+
+test('预设轨道定位：单领域轨道数严格不超过 8 条，细分领域相近与强关联星球位于同一预设轨道并等速共轨', () => {
+  const sun = { ...main, pos: { ...main.pos } };
+  // 构造 11 个不同细分分支共 14 颗星球（超过 8 个分支，其中 br-link-a 与 br-link-b 强关联）
+  const makeNode = (id, branchName, weight, deps = []) => ({
+    id,
+    deps,
+    branchName,
+    sources: { domain: '人工智能', branchName, weight },
+    pos: { x: sun.pos.x + 140, y: sun.pos.y, z: sun.pos.z },
+  });
+  const planets = [
+    makeNode('p1', '大模型推理', 95, ['p2']),
+    makeNode('p2', '大模型推理', 90, ['p1']),
+    makeNode('p3', '多模态学习', 88, ['p4']),
+    makeNode('p4', '多模态学习', 85, ['p3']),
+    makeNode('p5', '强化学习', 82),
+    makeNode('p6', '世界模型', 80),
+    makeNode('p7', '具身智能', 78),
+    makeNode('p8', '对齐安全', 76),
+    makeNode('p9', '稀疏架构', 74),
+    makeNode('p10', '合成数据', 72),
+    makeNode('p11', '检索增强', 70, ['p12']),
+    makeNode('p12', '向量索引', 68, ['p11']),
+    makeNode('p13', '编译优化', 65),
+    makeNode('p14', '算子融合', 64, ['p13']),
+  ];
+  const nodes = [sun, ...planets];
+  const radius = layoutAtlasOrbits(nodes, 'submap-ai');
+
+  // 1. 轨道总数必须 <= 8
+  const usedOrbits = new Set(planets.map((p) => p.atlasOrbitIndex));
+  assert.ok(usedOrbits.size <= MAX_SECTOR_ORBITS, `单领域轨道数不得超过 ${MAX_SECTOR_ORBITS}，实际 ${usedOrbits.size}`);
+  assert.equal(MAX_SECTOR_ORBITS, 8);
+
+  // 2. 同细分领域星球（p1 & p2，p3 & p4）必须严格共轨（同轨道索引、同半径、同三维轨道法向量）
+  assert.equal(planets[0].atlasOrbitIndex, planets[1].atlasOrbitIndex, '同细分领域星球应位于同一预设轨道');
+  assert.ok(Math.abs(distance(planets[0].pos, sun.pos) - distance(planets[1].pos, sun.pos)) < 1e-6);
+  assert.deepEqual(planets[0].atlasOrbitNormal, planets[1].atlasOrbitNormal);
+  assert.equal(planets[2].atlasOrbitIndex, planets[3].atlasOrbitIndex, '同细分领域星球应位于同一预设轨道');
+
+  // 3. 超过 8 组折叠合并时，存在直接连线的关联分支（检索增强 <-> 向量索引、编译优化 <-> 算子融合）应合并到同一轨道
+  const p11 = planets.find((p) => p.id === 'p11');
+  const p12 = planets.find((p) => p.id === 'p12');
+  const p13 = planets.find((p) => p.id === 'p13');
+  const p14 = planets.find((p) => p.id === 'p14');
+  assert.equal(p11.atlasOrbitIndex, p12.atlasOrbitIndex, '强关联的细分组在压缩至 8 轨时应共轨');
+  assert.equal(p13.atlasOrbitIndex, p14.atlasOrbitIndex, '强关联的细分组在压缩至 8 轨时应共轨');
+
+  // 4. 共轨星球长时开普勒运行期间始终保持恒定弦距、不偏离共同轨道平面且零碰撞
+  const sample = createAtlasOrbits(nodes, sun, 'submap-ai', () => radius * 0.055);
+  const initialPairDist = distance(planets[0].pos, planets[1].pos);
+  for (const t of [10, 120, 999, 3600]) {
+    const a = sample(planets[0], t);
+    const b = sample(planets[1], t);
+    assert.ok(Math.abs(distance(a, b) - initialPairDist) < 1e-6, '共轨星球应以相同角速度稳定共轨');
+    const relA = { x: a.x - sun.pos.x, y: a.y - sun.pos.y, z: a.z - sun.pos.z };
+    const n = planets[0].atlasOrbitNormal;
+    assert.ok(Math.abs(relA.x * n.x + relA.y * n.y + relA.z * n.z) < 1e-6, '运行期间始终保持在预设三维轨道平面内');
+  }
+
+  // 5. 确定性与幂等性校验
+  const snapshot = structuredClone(nodes);
+  layoutAtlasOrbits(nodes, 'submap-ai');
+  assert.deepEqual(nodes, snapshot);
 });

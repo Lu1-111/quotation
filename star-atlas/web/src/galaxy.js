@@ -10,7 +10,7 @@ import { graph as staticGraph } from "./quotation-case.js";
 
 import { createAtlasOrbits, layoutAtlasOrbits } from "./atlas-orbits.js?v=5";
 import { createDeepSky } from "./deep-sky.js?v=6";
-import { createStellarRenderer } from "./stellar-surface.js?v=11";
+import { createStellarRenderer, getStarSpectralProfile } from "./stellar-surface.js?v=12";
 import { atlasFlightPose, atlasHomeCamera, atlasInspectCamera, atlasMovementPose, stellarWorldRadius } from "./atlas-framing.js";
 import { createPlanetSurface, drawPlanetPhase, getPlanetAtmosphereTint, getPlanetRingSpec } from "./planet-surface.js?v=5";
 
@@ -688,9 +688,9 @@ export function createGalaxy({
   let mainStarId = null;
   let selectedAt = 0;
 
-  // 真正的 3D 空间体积星云雾（与恒星光照系统联动，按深度 z 排序，同时自然过渡星球与背景）
+  // 真正的 3D 空间体积星云雾（与恒星光谱及光照系统联动，按深度 z 排序，同时自然过渡星球与背景）
   let volumeFogSprites = null;
-  let volumeFogWarmSprite = null;
+  const volumeFogStarSprites = new Map();
   let volumeFogField = [];
 
   function makeNebulaCloudSprite(r, g, b, seedNum, intensityScale = 1) {
@@ -741,8 +741,18 @@ export function createGalaxy({
     volumeFogSprites = palettes.map(([r, g, b], idx) =>
       makeNebulaCloudSprite(r, g, b, 91031 + idx * 7919, 1.05),
     );
-    volumeFogWarmSprite = makeNebulaCloudSprite(255, 184, 102, 77319, 1.18);
     return volumeFogSprites;
+  }
+
+  function getStarFogSprite(starId) {
+    const profile = getStarSpectralProfile(hashString(starId || "default-star"));
+    let sprite = volumeFogStarSprites.get(profile.code);
+    if (!sprite) {
+      const [r, g, b] = profile.fogRgb;
+      sprite = makeNebulaCloudSprite(r, g, b, 77319 + hashString(profile.code), 1.18);
+      volumeFogStarSprites.set(profile.code, sprite);
+    }
+    return sprite;
   }
 
   function buildVolumetricFogField() {
@@ -1627,7 +1637,7 @@ export function createGalaxy({
     }
 
     function nodeLinkRgb(node) {
-      if (node.isMainStar) return [255, 218, 152];
+      if (node.isMainStar) return getStarSpectralProfile(hashString(node.id)).lightRgb;
       if (Array.isArray(node.branchColor) && node.branchColor.length === 3) return node.branchColor;
       return CLUSTERS[node.cluster]?.color || [196, 214, 245];
     }
@@ -1961,6 +1971,7 @@ export function createGalaxy({
       // 相机空间 z 为负值（越远越负、越近越接近 0），升序即严格从远到近绘制：
       // 恒星后方的行星先画并被恒星不透明光球完整遮挡，恒星前方的行星后画呈真实凌日
       renderItems.sort((a, b) => a.z - b.z);
+      const starFogSprite = getStarFogSprite(visibleSun?.n?.id || mainStarId || skyId);
 
       for (const entry of renderItems) {
         if (entry.kind === "fog") {
@@ -1973,10 +1984,10 @@ export function createGalaxy({
             ctx.globalAlpha = entry.coolAlpha;
             ctx.drawImage(entry.sprite, -entry.screenR, -entry.screenR, entry.screenR * 2, entry.screenR * 2);
           }
-          // 靠近恒星或受恒星前向照耀的体积雾自然泛出炽暖金散射光层
-          if (volumeFogWarmSprite && entry.warmAlpha > 0.015) {
+          // 靠近恒星或受恒星前向照耀的体积雾自然泛出与该主星光谱一致的散射光层
+          if (starFogSprite && entry.warmAlpha > 0.015) {
             ctx.globalAlpha = entry.warmAlpha;
-            ctx.drawImage(volumeFogWarmSprite, -entry.screenR * 0.9, -entry.screenR * 0.9, entry.screenR * 1.8, entry.screenR * 1.8);
+            ctx.drawImage(starFogSprite, -entry.screenR * 0.9, -entry.screenR * 0.9, entry.screenR * 1.8, entry.screenR * 1.8);
           }
           ctx.restore();
           continue;
@@ -2314,9 +2325,11 @@ export function createGalaxy({
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
         const hazeR = clamp(radius * 3.8, 16, 155);
-        const mr = Math.round(ar * 0.70 + 255 * 0.30);
-        const mg = Math.round(ag * 0.70 + 220 * 0.30);
-        const mb = Math.round(ab * 0.74 + 178 * 0.26);
+        const hostStarId = sun?.n?.id || mainStarId;
+        const [sr, sg, sb] = hostStarId ? getStarSpectralProfile(hashString(hostStarId)).lightRgb : [255, 220, 178];
+        const mr = Math.round(ar * 0.70 + sr * 0.30);
+        const mg = Math.round(ag * 0.70 + sg * 0.30);
+        const mb = Math.round(ab * 0.72 + sb * 0.28);
         const hazeAlpha = alpha * (0.095 + 0.065 * litFactor) * clamp(1 - (radius - 24) / 88, 0.42, 1);
         const haze = ctx.createRadialGradient(lx * 0.65, ly * 0.65, radius * 0.68, lx * 0.22, ly * 0.22, hazeR);
         haze.addColorStop(0.00, `rgba(${mr},${mg},${mb},${(hazeAlpha * 0.92).toFixed(3)})`);

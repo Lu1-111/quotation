@@ -3,8 +3,8 @@
 // - 数据桥接：将星图写入 Agent 生成的 star-map.json 按当前子星图（subMaps）映射为原版 galaxy.js 节点
 // - 支持「星球探索」两大子模块：跃迁（Warp + 站内一体化阅读器）与开拓（Frontier 热点/自选/新领域触发 + 黑暗迷雾驱散 + 缩略图子星图切换器）
 import { createAtlasOrbits } from './atlas-orbits.js?v=5';
-import { createStellarRenderer } from './stellar-surface.js?v=11';
-import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=22';
+import { createStellarRenderer, getStarSpectralProfile } from './stellar-surface.js?v=12';
+import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=23';
 import { createLiquidPlanet } from './planet-liquid.js';
 import { createFogOverlay } from './fog-overlay.js?v=6';
 import { cosmicTransition } from './cosmic-transition.js?v=2';
@@ -284,6 +284,16 @@ function formatSourceReadDate(src) {
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
 }
 
+function hashStarSeed(raw) {
+  let h = 2166136261;
+  const str = String(raw || '');
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
 function renderPlanetProvenance(meta) {
   if (!meta || typeof meta !== 'object') return null;
 
@@ -292,7 +302,8 @@ function renderPlanetProvenance(meta) {
     const star = meta.mainStar;
     const subMap = meta.subMap;
     const listPlanets = Array.isArray(meta.planets) ? meta.planets : [];
-    cardCluster.textContent = `星域主星 · ${star.domain || star.name}`;
+    const spectral = getStarSpectralProfile(hashStarSeed(star.id || subMap?.id || star.name));
+    cardCluster.textContent = `星域主星 · ${spectral.label} · ${star.domain || star.name}`;
     cardMeta.textContent = (star.galaxies || []).length ? `涵盖星系：${star.galaxies.join(' · ')}` : '';
 
     const wrap = document.createElement('div');
@@ -592,8 +603,7 @@ function drawSubMapThumbnail(canvas, slice) {
   const cx = w * .48, cy = h * .56;
   let seed = 2166136261;
   for (const char of id) seed = Math.imul(seed ^ char.charCodeAt(0), 16777619);
-  let starSeed = 2166136261;
-  for (const char of String(star?.id || id)) starSeed = Math.imul(starSeed ^ char.charCodeAt(0), 16777619);
+  const starSeed = hashStarSeed(star?.id || id);
   function random() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 4294967296;

@@ -12,7 +12,7 @@ import { createAtlasOrbits, layoutAtlasOrbits } from "./atlas-orbits.js?v=5";
 import { createDeepSky } from "./deep-sky.js?v=6";
 import { createStellarRenderer } from "./stellar-surface.js?v=11";
 import { atlasFlightPose, atlasHomeCamera, atlasInspectCamera, atlasMovementPose, stellarWorldRadius } from "./atlas-framing.js";
-import { createPlanetSurface, drawPlanetPhase } from "./planet-surface.js?v=4";
+import { createPlanetSurface, drawPlanetPhase, getPlanetAtmosphereTint, getPlanetRingSpec } from "./planet-surface.js?v=5";
 
 const TAU = Math.PI * 2;
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -2230,13 +2230,49 @@ export function createGalaxy({
     return createPlanetSurface(seed, lightAngle, color, lightDepth, resolution, rotation, irradiance, angularSize);
   }
 
+  function drawPlanetRingHalf(ringSpec, radius, alpha, light, half) {
+    if (!ringSpec || radius < 3.6) return;
+    const startA = half === "back" ? Math.PI : 0;
+    const endA = half === "back" ? TAU : Math.PI;
+    const [rA, gA, bA] = ringSpec.colorA;
+    const [rB, gB, bB] = ringSpec.colorB;
+    const litScale = clamp(0.55 + 0.45 * light.irradiance, 0.45, 1.15);
+    const baseOp = ringSpec.opacity * alpha * litScale;
+    const bands = [
+      { rMid: (ringSpec.inner + ringSpec.gapCenter - ringSpec.gapHalf) * 0.5, width: (ringSpec.gapCenter - ringSpec.gapHalf - ringSpec.inner), op: 0.72, rgb: [rA, gA, bA] },
+      { rMid: (ringSpec.gapCenter + ringSpec.gapHalf + ringSpec.outer) * 0.5, width: (ringSpec.outer - (ringSpec.gapCenter + ringSpec.gapHalf)), op: 0.48, rgb: [rB, gB, bB] },
+    ];
+    ctx.save();
+    ctx.rotate(ringSpec.tilt);
+    ctx.scale(1, ringSpec.pitch);
+    ctx.lineCap = "butt";
+    for (const band of bands) {
+      if (!(band.width > 0.02)) continue;
+      const lineW = Math.max(0.8, band.width * radius);
+      const rad = band.rMid * radius;
+      // 柔和外环微晕
+      ctx.strokeStyle = `rgba(${band.rgb[0]},${band.rgb[1]},${band.rgb[2]},${(baseOp * band.op * 0.36).toFixed(3)})`;
+      ctx.lineWidth = lineW * 1.45;
+      ctx.beginPath();
+      ctx.arc(0, 0, rad, startA, endA);
+      ctx.stroke();
+      // 主星环尘埃带
+      ctx.strokeStyle = `rgba(${band.rgb[0]},${band.rgb[1]},${band.rgb[2]},${(baseOp * band.op).toFixed(3)})`;
+      ctx.lineWidth = lineW;
+      ctx.beginPath();
+      ctx.arc(0, 0, rad, startA, endA);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   function drawAtlasNode(item, focus, time, sun) {
     const n = item.n;
     const color = (Array.isArray(n.branchColor) && n.branchColor.length === 3)
       ? n.branchColor
       : (CLUSTERS[n.cluster]?.color || [213, 223, 237]);
     const radius = item.bodyRadius;
-    const margin = n.isMainStar ? radius * 17 : radius + 42;
+    const margin = n.isMainStar ? radius * 17 : radius * 3.2 + 48;
     if (item.x < -margin || item.x > W + margin || item.y < -margin || item.y > H + margin) return;
     const inspecting = n === selected;
     const highlight = inspecting || n === hovered;
@@ -2255,6 +2291,7 @@ export function createGalaxy({
         frameFraction: radius / Math.min(W, H),
       });
     } else {
+      const seed = hashString(n.id);
       const transit = sun && item.z > sun.z &&
         Math.hypot(item.x - sun.x, item.y - sun.y) < sun.bodyRadius + radius;
       if (transit) {
@@ -2265,40 +2302,71 @@ export function createGalaxy({
       }
 
       const light = planetLight(item, sun);
+      const atmoTint = getPlanetAtmosphereTint(seed, color);
+      const ringSpec = getPlanetRingSpec(seed);
+      const [ar, ag, ab] = atmoTint;
+      const litFactor = clamp(0.42 + 0.58 * light.irradiance, 0.32, 1.12);
+      const lx = Math.cos(light.angle) * radius * 0.28;
+      const ly = -Math.sin(light.angle) * radius * 0.28;
 
-      // 与恒星光照联动的行星局部体积散射过渡雾：朝受光侧轻柔偏移，把星球自然融进星云背景而毫不突兀
+      // 1. 极柔和外层大气散射光晕（6 段高斯式平滑衰减，彻底消除球体与光晕之间的生硬阶梯感）
       if (!transit) {
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
-        const [cr, cg, cb] = color;
-        const litShift = radius * 0.42;
-        const lx = Math.cos(light.angle) * litShift;
-        const ly = -Math.sin(light.angle) * litShift;
-        const hazeR = clamp(radius * 3.4, 14, 130);
-        const litFactor = clamp(0.45 + 0.55 * light.irradiance, 0.35, 1.15);
-        // 混合恒星暖金光与行星本体色，打造真实的星际大气尘埃过渡雾晕
-        const mr = Math.round(cr * 0.52 + 255 * 0.48);
-        const mg = Math.round(cg * 0.54 + 206 * 0.46);
-        const mb = Math.round(cb * 0.62 + 148 * 0.38);
-        const hazeAlpha = alpha * (0.20 + 0.14 * litFactor) * clamp(1 - (radius - 26) / 70, 0.38, 1);
-        const haze = ctx.createRadialGradient(lx, ly, radius * 0.3, lx * 0.35, ly * 0.35, hazeR);
-        haze.addColorStop(0, `rgba(${mr},${mg},${mb},${hazeAlpha.toFixed(3)})`);
-        haze.addColorStop(0.36, `rgba(${cr},${cg},${cb},${(hazeAlpha * 0.48).toFixed(3)})`);
-        haze.addColorStop(0.72, `rgba(${Math.round(cr * 0.65)},${Math.round(cg * 0.72)},${Math.round(cb * 0.92)},${(hazeAlpha * 0.14).toFixed(3)})`);
-        haze.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
+        const hazeR = clamp(radius * 3.8, 16, 155);
+        const mr = Math.round(ar * 0.70 + 255 * 0.30);
+        const mg = Math.round(ag * 0.70 + 220 * 0.30);
+        const mb = Math.round(ab * 0.74 + 178 * 0.26);
+        const hazeAlpha = alpha * (0.095 + 0.065 * litFactor) * clamp(1 - (radius - 24) / 88, 0.42, 1);
+        const haze = ctx.createRadialGradient(lx * 0.65, ly * 0.65, radius * 0.68, lx * 0.22, ly * 0.22, hazeR);
+        haze.addColorStop(0.00, `rgba(${mr},${mg},${mb},${(hazeAlpha * 0.92).toFixed(3)})`);
+        haze.addColorStop(0.18, `rgba(${mr},${mg},${mb},${(hazeAlpha * 0.74).toFixed(3)})`);
+        haze.addColorStop(0.38, `rgba(${ar},${ag},${ab},${(hazeAlpha * 0.44).toFixed(3)})`);
+        haze.addColorStop(0.60, `rgba(${ar},${ag},${ab},${(hazeAlpha * 0.19).toFixed(3)})`);
+        haze.addColorStop(0.82, `rgba(${Math.round(ar * 0.75)},${Math.round(ag * 0.80)},${Math.round(ab * 0.94)},${(hazeAlpha * 0.05).toFixed(3)})`);
+        haze.addColorStop(1.00, `rgba(${ar},${ag},${ab},0)`);
         ctx.fillStyle = haze;
         ctx.beginPath();
-        ctx.arc(lx * 0.35, ly * 0.35, hazeR, 0, TAU);
+        ctx.arc(lx * 0.22, ly * 0.22, hazeR, 0, TAU);
         ctx.fill();
         ctx.restore();
       }
 
-      // 始终以受恒星光照的写实行星/相位圆盘呈现（不再强行切换彩色光点）
+      // 2. 若为星环巨星，先绘制行星后半侧星环（被行星本体自然遮挡）
+      if (ringSpec && !transit) {
+        drawPlanetRingHalf(ringSpec, radius, alpha, light, "back");
+      }
+
+      // 3. 绘制多样化受恒星光照的写实行星本体
       ctx.globalAlpha = alpha;
       if (radius <= 5.2) {
-        drawPlanetPhase(ctx, radius, light.angle, color, light.depth, light.irradiance, light.angularSize);
+        drawPlanetPhase(ctx, radius, light.angle, atmoTint, light.depth, light.irradiance, light.angularSize);
       } else {
         ctx.drawImage(surfaceFor(item, radius, color, time, light), -radius, -radius, radius * 2, radius * 2);
+      }
+
+      // 4. 跨越行星边缘（0.82R -> 1.00R -> 1.48R）的半透明大气层柔光桥接，让球面边缘与外部光晕无缝融为一体
+      if (!transit && radius > 3.2) {
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        const bridgeOuter = radius * 1.48;
+        const bridgeAlpha = alpha * (0.11 + 0.08 * litFactor) * clamp(1 - (radius - 42) / 110, 0.45, 1);
+        const bridge = ctx.createRadialGradient(lx * 0.42, ly * 0.42, radius * 0.78, 0, 0, bridgeOuter);
+        bridge.addColorStop(0.00, `rgba(${ar},${ag},${ab},0)`);
+        bridge.addColorStop(0.28, `rgba(${ar},${ag},${ab},${(bridgeAlpha * 0.65).toFixed(3)})`);
+        bridge.addColorStop(0.46, `rgba(${Math.min(255, ar + 18)},${Math.min(255, ag + 16)},${Math.min(255, ab + 14)},${bridgeAlpha.toFixed(3)})`);
+        bridge.addColorStop(0.70, `rgba(${ar},${ag},${ab},${(bridgeAlpha * 0.34).toFixed(3)})`);
+        bridge.addColorStop(1.00, `rgba(${ar},${ag},${ab},0)`);
+        ctx.fillStyle = bridge;
+        ctx.beginPath();
+        ctx.arc(0, 0, bridgeOuter, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 5. 若为星环巨星，再绘制行星前半侧星环（从行星赤道前方优雅掠过）
+      if (ringSpec && !transit) {
+        drawPlanetRingHalf(ringSpec, radius, alpha, light, "front");
       }
     }
     if (highlight && !(n.isMainStar && inspecting)) {

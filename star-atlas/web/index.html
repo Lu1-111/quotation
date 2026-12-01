@@ -17,7 +17,8 @@
 </script>
 <link rel="stylesheet" href="./src/theme.css?v=14">
 <link rel="stylesheet" href="./src/cover.css?v=38">
-<link rel="stylesheet" href="./src/atlas.css?v=14">
+<link rel="stylesheet" href="./src/atlas.css?v=15">
+<link rel="stylesheet" href="./src/companion.css?v=1">
 </head>
 <body class="page-cover" data-view="cover">
 
@@ -313,6 +314,7 @@
       </div>
       <div class="reader-topbar-right">
         <button class="reader-pipeline-chip" id="readerPipelineChip" type="button" disabled>✦ 正在写入用户库并生成新星球...</button>
+        <button class="reader-pill-btn accent" id="readerChatToggleBtn" type="button" aria-pressed="true">✦ 璇玑伴航</button>
         <button class="explore-close" id="readerModalClose" type="button" aria-label="关闭阅读器">×</button>
       </div>
     </header>
@@ -324,16 +326,20 @@
       </div>
     </div>
 
-    <article class="reader-content" id="readerContent">
-      <header class="reader-article-head">
-        <p class="reader-article-meta" id="readerArticleMeta"></p>
-        <h1 class="reader-article-title" id="readerArticleTitle"></h1>
-        <div class="reader-gain-banner" id="readerGainBanner" hidden></div>
-      </header>
-      <div class="reader-question-detail" id="readerQuestionDetail" hidden></div>
-      <div class="reader-article-body" id="readerArticleBody"></div>
-      <footer class="reader-article-foot" id="readerArticleFoot"></footer>
-    </article>
+    <div class="reader-body-grid" id="readerBodyGrid">
+      <article class="reader-content" id="readerContent">
+        <header class="reader-article-head">
+          <p class="reader-article-meta" id="readerArticleMeta"></p>
+          <h1 class="reader-article-title" id="readerArticleTitle"></h1>
+          <div class="reader-gain-banner" id="readerGainBanner" hidden></div>
+        </header>
+        <div class="reader-question-detail" id="readerQuestionDetail" hidden></div>
+        <div class="reader-article-body" id="readerArticleBody"></div>
+        <footer class="reader-article-foot" id="readerArticleFoot"></footer>
+      </article>
+      <div class="reader-side-scrim" id="readerSideScrim" hidden></div>
+      <aside class="reader-chat-sidebar" id="readerChatSidebar" aria-label="璇玑伴航侧栏"></aside>
+    </div>
   </section>
 
   <!-- 星球探索 · 拓星阅读引导子模块（3D 可拖拽星球宇宙俯瞰检视 + 4 阶段阅读引导 + 卫星侧栏阅读） -->
@@ -376,6 +382,7 @@
           <button class="reader-pill-btn accent" id="pioneerReadLoginBtn" type="button" hidden>扫码登录知乎看全文</button>
         </div>
         <div class="reader-topbar-right">
+          <button class="reader-pill-btn accent pread-side-toggle-btn" id="pioneerReadSideToggleBtn" type="button">✦ 卫星 / 璇玑</button>
           <span class="pioneer-read-stage-pill">STAGE 03 · 星球探索</span>
           <button class="reader-pill-btn accent" id="pioneerFinishReadBtn" type="button">完成阅读 · 返回检视并开拓 →</button>
         </div>
@@ -399,14 +406,22 @@
           <footer class="reader-article-foot" id="pioneerReadFoot"></footer>
         </article>
 
-        <!-- 右侧「卫星检视」页签栏 -->
-        <aside class="pioneer-read-sidebar" id="pioneerReadSidebar" aria-label="卫星检视页签">
-          <div class="pread-side-head">
-            <span class="explore-kicker">SATELLITE INSPECTOR</span>
-            <h3>卫星检视</h3>
-            <p>阅读中遇到前置概念，点击下方卫星即可展开小窗查阅。</p>
+        <div class="reader-side-scrim" id="pioneerSideScrim" hidden></div>
+        <!-- 右侧「卫星检视与璇玑伴航」页签栏 -->
+        <aside class="pioneer-read-sidebar" id="pioneerReadSidebar" aria-label="卫星检视与璇玑伴航">
+          <div class="rc-side-tabs" role="tablist" aria-label="伴读侧栏切换">
+            <button type="button" class="rc-side-tab active" role="tab" aria-selected="true" data-pread-tab="satellites" id="pioneerTabSatellites">卫星检视 <span class="rc-tab-count" id="pioneerSatTabCount">0</span></button>
+            <button type="button" class="rc-side-tab" role="tab" aria-selected="false" data-pread-tab="chat" id="pioneerTabChat"><span class="rc-tab-live-dot" id="pioneerChatLiveDot" aria-hidden="true"></span>✦ 璇玑伴航</button>
           </div>
-          <div class="pread-sat-list" id="pioneerReadSatList"></div>
+          <div class="rc-side-pane active" id="pioneerReadSatPane" role="tabpanel">
+            <div class="pread-side-head">
+              <span class="explore-kicker">SATELLITE INSPECTOR</span>
+              <h3>卫星检视</h3>
+              <p>阅读中遇到前置概念，点击下方卫星即可展开小窗查阅。</p>
+            </div>
+            <div class="pread-sat-list" id="pioneerReadSatList"></div>
+          </div>
+          <div class="rc-side-pane rc-side-pane-chat" id="pioneerReadChatPane" role="tabpanel" hidden></div>
         </aside>
 
         <!-- 阅读页内点击卫星展开的知识小窗 -->
@@ -414,8 +429,9 @@
       </div>
     </div>
   </section>
+  <div class="beam-popover" id="readerSelectionPopover" hidden></div>
 </section>
 
-<script type="module" src="./src/app-ui.js?v=36"></script>
+<script type="module" src="./src/app-ui.js?v=37"></script>
 </body>
 </html>

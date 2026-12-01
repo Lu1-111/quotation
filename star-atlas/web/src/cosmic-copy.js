@@ -4,6 +4,14 @@
 export const BRAND_CN = '可知星域';
 export const BRAND_EN = 'NOOSPHERE';
 
+export const COMPANION_PERSONA = Object.freeze({
+  name: '璇玑 · 星冕',
+  callsign: 'ARIADNE-09',
+  subtitle: 'CORONA NAV-UNIT',
+  role: '观测舱首席引航与文献解译机',
+  lore: '取意古希腊阿里阿德涅织就金线引渡迷宫的北冕座，以及《尚书》校准七政的璇玑浑天仪。驻守 NOOSPHERE 观测舱，在陌生文献的暗域迷雾中为你牵引清晰脉络。',
+});
+
 const POOLS = {
   coverHero: [
     {
@@ -95,6 +103,48 @@ const POOLS = {
     { kicker: 'CONVERGE · 观象', title: '织就星海…', sub: '群星正沿着思想引力缓缓归位' },
     { kicker: 'CONVERGE · 观象', title: '星象更新…', sub: '新的星辰正在深空之中悄然成形' },
     { kicker: 'CONVERGE · 观象', title: '星潮涌动…', sub: '远方传来的讯息正化作璀璨星图' },
+  ],
+
+  companionGreeting: [
+    { text: '北冕金线已系于星图，你在文中遇见的任何幽微之处，皆可唤我共辨脉络。' },
+    { text: '璇玑浑天仪校准完毕。这篇文献的每一处概念折痕，我都与你并肩细读。' },
+    { text: '观测舱静默伴航中——划取任意词句，或直接抛来你的困惑，星冕将为你引路。' },
+    { text: '已锁定当前星体文献坐标。若有生涩术语或隐秘前提，随时交付与我解译。' },
+  ],
+
+  companionStandby: [
+    { code: 'CORONA', text: '星冕伴航就绪' },
+    { code: 'THREAD', text: '北冕金线已同步' },
+    { code: 'ORBIT', text: '璇玑稳态巡航中' },
+    { code: 'LOCKED', text: '已锚定本星文献' },
+  ],
+
+  companionCapture: [
+    { text: '已以北冕金线系住这段摘录，请告诉我你想解译其中的哪一重含义。' },
+    { text: '星冕观测镜已对准这段文句——可以直接发问，或让我结合全文为你展开。' },
+    { text: '摘录已收入观测舱暂存轨，静候你的下一道追问指令。' },
+    { text: '已锁定这段文字坐标，我将连同上下文一并纳入解译视野。' },
+  ],
+
+  companionSearch: [
+    { text: '正将星冕天线转向深空星网，检索域外文献以交叉印证…' },
+    { text: '已开启深空星网巡检，正在搜寻外部资料补全这一坐标的盲区…' },
+    { text: '跨越当前星体视界，向外部知识星海投射检索波束…' },
+    { text: '正在调取域外参考星历，核验概念源流与最新论据…' },
+  ],
+
+  companionThink: [
+    { text: '璇玑浑天仪运转中，正在比对全文脉络与星环概念…' },
+    { text: '正沿北冕金线梳理推理路径，为你校准清晰解答…' },
+    { text: '观测舱解译引擎推演中，将隐含前提逐层析出…' },
+    { text: '正在聚焦当前段落与星球语境，凝练回应…' },
+  ],
+
+  companionError: [
+    { text: '星际通信波束遭遇短暂磁暴，未能接通解译核心，请稍后重试。' },
+    { text: '观测舱信号链路出现瞬时偏航，你可以重新发送刚才的追问。' },
+    { text: '深空传输中断，北冕金线已保持原有上下文，随时可再次发起解译。' },
+    { text: '本次天体仪推演未能完整抵达，请检查连接后重试一次。' },
   ],
 };
 

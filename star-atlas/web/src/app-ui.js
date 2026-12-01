@@ -4,12 +4,14 @@
 // - 支持「星球探索」两大子模块：跃迁（Warp + 站内一体化阅读器）与开拓（Frontier 热点/自选/新领域触发 + 黑暗迷雾驱散 + 缩略图子星图切换器）
 import { createAtlasOrbits } from './atlas-orbits.js?v=5';
 import { createStellarRenderer, getStarSpectralProfile } from './stellar-surface.js?v=12';
-import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=23';
+import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=24';
 import { createLiquidPlanet } from './planet-liquid.js';
 import { createFogOverlay } from './fog-overlay.js?v=6';
 import { cosmicTransition } from './cosmic-transition.js?v=2';
-import { pickCosmicCopy } from './cosmic-copy.js?v=1';
-import { createPioneerController } from './pioneer-ui.js?v=2';
+import { pickCosmicCopy } from './cosmic-copy.js?v=3';
+import { createPioneerController } from './pioneer-ui.js?v=4';
+import { createReaderChatStore, createReaderChatPanel } from './reader-chat.js?v=2';
+import { createSelectionAskPopover } from './reader-selection.js?v=1';
 
 const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
@@ -51,6 +53,9 @@ const state = {
   status: null,
   currentWarp: null,
   currentReaderArticle: null,
+  currentReaderSource: null,
+  currentReaderPlanetMeta: null,
+  readerChatOpen: false,
   readerQrTimer: null,
   newlyWarpedPlanetId: null,
   frontierSuggestions: [],
@@ -67,6 +72,9 @@ const state = {
 
 let galaxyScene = null;
 const fogOverlay = createFogOverlay(fogCanvas, () => galaxyScene?.getProjectedNodes() || [], () => galaxyScene?.getSceneTime() || 0);
+const chatStore = createReaderChatStore();
+let selectionPopover = null;
+let provenanceChat = null;
 let pioneerController = null;
 let switching = false;
 let bhActive = false;
@@ -409,7 +417,7 @@ function renderPlanetProvenance(meta) {
       titleBtn.title = '在站内阅读器中打开全文';
       titleBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        openProvenanceReader(normalizedSrc);
+        openProvenanceReader(normalizedSrc, meta);
       });
       li.appendChild(titleBtn);
 
@@ -1595,6 +1603,9 @@ function handleLoggedOutState({ notify = true } = {}) {
   state.activeAccount = null;
   state.starMap = { activeSubMapId: null, subMaps: [], galaxies: [], planets: [], links: [] };
   state.frontierSuggestions = [];
+  provenanceChat?.abort?.();
+  selectionPopover?.hide?.();
+  pioneerController?.close?.();
   closeRenameSubMapModal?.();
   closeMovePlanetModal?.();
   closeFoldConfirmModal?.();
@@ -1602,6 +1613,7 @@ function handleLoggedOutState({ notify = true } = {}) {
   closeWarpModal?.();
   closeFrontierModal?.();
   closeSubMapModal?.();
+  chatStore.clearAll();
   if (galaxy.classList.contains('on') || bhActive) {
     closeGalaxy();
   }
@@ -1725,8 +1737,75 @@ function stopReaderQrPoll() {
   }
 }
 
+function isNarrowReaderViewport() {
+  return window.innerWidth <= 960;
+}
+
+function setReaderChatOpen(open) {
+  const modal = $('readerModal');
+  const btn = $('readerChatToggleBtn');
+  const scrim = $('readerSideScrim');
+  const next = Boolean(open);
+  state.readerChatOpen = next;
+  if (modal) {
+    modal.classList.toggle('has-chat-open', next);
+  }
+  if (btn) {
+    btn.setAttribute('aria-pressed', String(next));
+    btn.classList.toggle('accent', next);
+  }
+  if (scrim) {
+    scrim.hidden = !(next && isNarrowReaderViewport());
+  }
+}
+
+function handleProvenanceSelectionAction({ action, text, beforeContext = '', afterContext = '' } = {}) {
+  const modal = $('readerModal');
+  if (!modal || modal.hidden || !text) return;
+  setReaderChatOpen(true);
+  const quote = {
+    text,
+    beforeContext,
+    afterContext,
+    action: action || 'ask',
+  };
+  if (action === 'explain') {
+    provenanceChat?.submitPresetQuestion?.({
+      prompt: '请结合本文上下文，清晰解释我划选的这段内容，并点出其中的关键概念或隐含前提。',
+      quote,
+    });
+    return;
+  }
+  if (action === 'deep' || action === 'deepen') {
+    provenanceChat?.submitPresetQuestion?.({
+      prompt: '请结合全文逻辑与相关知识背景，深究我划选这段内容背后的底层机制、推演过程与边界条件。',
+      quote,
+    });
+    return;
+  }
+  if (action === 'verify' || action === 'search') {
+    provenanceChat?.submitPresetQuestion?.({
+      prompt: '请联网查证我划选的这段表述：核验事实与概念来源，并补充外部视角或延伸参考。',
+      quote,
+      webSearchOverride: 'on',
+    });
+    return;
+  }
+  // 默认 / 'ask' / 'quote'：捕获引用并聚焦输入框
+  provenanceChat?.attachQuote?.(quote);
+  provenanceChat?.focusInput?.();
+}
+
 function closeReaderModal() {
   stopReaderQrPoll();
+  provenanceChat?.abort?.();
+  selectionPopover?.hide?.();
+  const contentEl = $('readerContent');
+  if (contentEl) selectionPopover?.detach?.(contentEl);
+  state.currentReaderArticle = null;
+  state.currentReaderSource = null;
+  state.currentReaderPlanetMeta = null;
+  setReaderChatOpen(false);
   $('readerQrBar').hidden = true;
   $('readerBackdrop').hidden = true;
   $('readerModal').hidden = true;
@@ -1861,7 +1940,7 @@ function renderReaderArticle(payload) {
   `;
 }
 
-async function openProvenanceReader(src) {
+async function openProvenanceReader(src, meta = null) {
   try {
     const res = await cosmicTransition.run(
       {
@@ -1881,9 +1960,38 @@ async function openProvenanceReader(src) {
     if (backBtn) backBtn.hidden = true;
     if (pipeChip) pipeChip.hidden = true;
 
+    state.currentReaderSource = src;
+    state.currentReaderPlanetMeta = meta || null;
+
+    setReaderChatOpen(window.innerWidth >= 1080);
     $('readerBackdrop').hidden = false;
     $('readerModal').hidden = false;
     renderReaderArticle(res);
+    const contentEl = $('readerContent');
+    if (contentEl) {
+      contentEl.scrollTop = 0;
+      selectionPopover?.attach?.(contentEl, () => ({ kind: 'provenance' }));
+    }
+    const article = res?.article || {};
+    provenanceChat?.setContext?.({
+      mode: 'provenance',
+      articleKey: article.key,
+      article,
+      fullContentLoaded: Boolean(res?.fullContentLoaded),
+      requiresLogin: Boolean(res?.requiresLogin),
+      articleTarget: src,
+      articleBodyEl: $('readerArticleBody'),
+      questionDetailEl: $('readerQuestionDetail'),
+      planetId: meta?.id || null,
+      planetContext: meta
+        ? {
+            id: meta.id,
+            knowledgePoint: meta.knowledgePoint || cardName?.textContent || '',
+            domain: meta.domain || '',
+            branchName: meta.branchName || '',
+          }
+        : null,
+    });
   } catch (err) {
     toast(`站内打开出处失败：${err.message}`);
   }
@@ -1959,6 +2067,12 @@ async function reloadCurrentReaderArticle() {
       body: { target: state.currentReaderArticle },
     });
     renderReaderArticle(reloaded);
+    provenanceChat?.updateArticleContext?.({
+      articleKey: reloaded.article?.key || state.currentReaderArticle?.key || '',
+      article: reloaded.article,
+      fullContentLoaded: Boolean(reloaded.fullContentLoaded),
+      requiresLogin: Boolean(reloaded.requiresLogin),
+    });
   } catch (err) {
     toast(`重载正文失败：${err.message}`);
   }
@@ -1989,8 +2103,20 @@ function connectSse() {
       handleLoggedOutState({ notify: true });
       return;
     }
+    const prevAccountKey = state.activeAccount?.key || null;
+    const nextAccount = payload.activeAccount || null;
+    const nextAccountKey = nextAccount?.key || null;
+    if (prevAccountKey && nextAccountKey && prevAccountKey !== nextAccountKey) {
+      provenanceChat?.abort?.();
+      selectionPopover?.hide?.();
+      pioneerController?.close?.();
+      closeReaderModal();
+      chatStore.clearAll();
+    } else if (!prevAccountKey && nextAccountKey) {
+      chatStore.clearAll();
+    }
     state.authenticated = true;
-    state.activeAccount = payload.activeAccount || null;
+    state.activeAccount = nextAccount;
     await refreshStarMap();
   });
 
@@ -2149,6 +2275,18 @@ function bindEvents() {
   $('warpBackdrop')?.addEventListener('click', closeWarpModal);
   $('readerModalClose')?.addEventListener('click', closeReaderModal);
   $('readerBackdrop')?.addEventListener('click', closeReaderModal);
+  $('readerChatToggleBtn')?.addEventListener('click', () => {
+    setReaderChatOpen(!state.readerChatOpen);
+  });
+  $('readerSideScrim')?.addEventListener('click', () => {
+    setReaderChatOpen(false);
+  });
+  window.addEventListener('resize', () => {
+    const scrim = $('readerSideScrim');
+    if (scrim) {
+      scrim.hidden = !(state.readerChatOpen && isNarrowReaderViewport());
+    }
+  });
   $('readerBackToWarp')?.addEventListener('click', () => {
     closeReaderModal();
     if (state.currentWarp) {
@@ -2167,8 +2305,8 @@ function bindEvents() {
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
-    if (pioneerController?.handleEscape()) return;
+    if (e.isComposing || e.key !== 'Escape') return;
+    if (pioneerController?.handleEscape(e)) return;
     if (!$('renameSubMapModal').hidden) {
       closeRenameSubMapModal();
       return;
@@ -2182,6 +2320,26 @@ function bindEvents() {
       return;
     }
     if (!$('readerModal').hidden) {
+      if (selectionPopover?.isVisible?.()) {
+        selectionPopover.hide();
+        return;
+      }
+      if (state.readerChatOpen && isNarrowReaderViewport()) {
+        setReaderChatOpen(false);
+        return;
+      }
+      if (provenanceChat?.isStreaming?.()) {
+        provenanceChat.abort();
+        return;
+      }
+      if (provenanceChat?.hasActiveInputFocus?.()) {
+        document.activeElement?.blur?.();
+        return;
+      }
+      if ($('readerChatSidebar')?.querySelector('.capture-card:not([hidden])')) {
+        provenanceChat?.clearQuote?.();
+        return;
+      }
       closeReaderModal();
       return;
     }
@@ -2221,9 +2379,35 @@ function applyRotatingCoverCopy() {
 async function bootstrap() {
   cosmicTransition.playArrivalIfPending();
   applyRotatingCoverCopy();
+  selectionPopover = createSelectionAskPopover({
+    hostEl: galaxy,
+    onAction: ({ scope, action, text, beforeContext, afterContext }) => {
+      if (scope?.kind === 'pioneer') {
+        pioneerController?.handleSelectionAction?.({ action, text, beforeContext, afterContext });
+      } else if (scope?.kind === 'provenance') {
+        handleProvenanceSelectionAction({ action, text, beforeContext, afterContext });
+      }
+    },
+  });
+  provenanceChat = $('readerChatSidebar')
+    ? createReaderChatPanel({
+        mountEl: $('readerChatSidebar'),
+        store: chatStore,
+        toast,
+        getAccountKey: () => state.activeAccount?.key || 'anon',
+        onStateChange: (panelState) => {
+          const streaming = Boolean(panelState?.streaming ?? panelState?.isStreaming);
+          const btn = $('readerChatToggleBtn');
+          if (btn) btn.classList.toggle('is-streaming', streaming);
+        },
+      })
+    : null;
   pioneerController = createPioneerController({
     api,
     toast,
+    chatStore,
+    selectionPopover,
+    getAccountKey: () => state.activeAccount?.key || 'anon',
     onPioneerCompleted: async (result) => {
       if (result?.starMap) {
         state.starMap = result.starMap;

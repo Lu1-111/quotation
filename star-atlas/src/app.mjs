@@ -65,6 +65,8 @@ export async function createStarAtlasApp({
   getModelOverride = null,
   gatewayFactory = null,
   searchToolOverride = null,
+  wikiFetchImpl = fetch,
+  enableWikiFallback = true,
   autoWatch = true,
 } = {}) {
   const accountManager = createAccountDatabaseManager({ dataDir });
@@ -109,7 +111,38 @@ export async function createStarAtlasApp({
   await syncBackfilledSources().catch(() => {});
 
   const sseClients = new Set();
+  const MAX_CONCURRENT_CHATS_PER_ACCOUNT = 2;
+  const activeChatStreams = new Set();
   const pipelineLog = [];
+
+  function countActiveChats(accountKey) {
+    let count = 0;
+    for (const entry of activeChatStreams) {
+      if (entry.accountKey === accountKey) count += 1;
+    }
+    return count;
+  }
+
+  function abortActiveChatStreams(accountKey = null) {
+    for (const entry of [...activeChatStreams]) {
+      if (accountKey && entry.accountKey !== accountKey) continue;
+      try {
+        if (!entry.controller.signal.aborted) {
+          entry.controller.abort(new DOMException('会话状态已变更，伴读流已中止', 'AbortError'));
+        }
+      } catch {
+        // ignore
+      }
+      if (entry.res && entry.res.headersSent && !entry.res.writableEnded) {
+        try {
+          entry.res.end();
+        } catch {
+          // ignore
+        }
+      }
+      activeChatStreams.delete(entry);
+    }
+  }
 
   const pipelineState = {
     collection: { status: 'idle', stage: null, fetched: 0, lastStats: null, error: null },
@@ -388,6 +421,7 @@ export async function createStarAtlasApp({
   async function activateAccount(accountInfo) {
     const res = await accountManager.switchAccount(accountInfo);
     if (res.switched) {
+      abortActiveChatStreams(res.previousKey || null);
       exploration.resetSessionState?.();
       await syncBackfilledSources().catch(() => {});
       const latestMap = await starMapStore.read();
@@ -411,6 +445,7 @@ export async function createStarAtlasApp({
 
   async function deactivateAccount(reason = 'logout') {
     const prev = await accountManager.clearActiveAccount();
+    abortActiveChatStreams();
     exploration.resetSessionState?.();
     pipelineState.collection.lastStats = null;
     pipelineState.converter.lastStats = null;
@@ -432,15 +467,19 @@ export async function createStarAtlasApp({
     return prev;
   }
 
-  // 「星球探索」功能模块（首个子模块：跃迁 warp；与采集模块共享一体化知乎登录会话）
+  // 「星球探索」功能模块（跃迁 warp + 开拓 frontier + 拓星 pioneer + 侧栏伴读 reader_chat）
   const exploration = createPlanetExplorationModule({
     starMapStore,
     planetsDb,
     userDb,
+    profileStore,
     collector,
     getModel,
     getAccessSecret: () => process.env.ZHIHU_ACCESS_SECRET || '',
+    getActiveAccountKey: () => accountManager.getActiveAccount()?.key || null,
     searchToolOverride,
+    wikiFetchImpl,
+    enableWikiFallback,
     onFrontierSubMapCreated: async ({ subMap }) => {
       await starWriterAgent.processPending();
       const updated = await starMapStore.read();
@@ -922,6 +961,167 @@ export async function createStarAtlasApp({
         return sendJson(res, 200, result);
       }
 
+      // ===== 星球探索 · 侧栏 AI 伴读（「璇玑 · 星冕 / ARIADNE-09」，支持 SSE 流式与 JSON 非流式） =====
+      if (req.method === 'POST' && pathname === '/api/exploration/reader/chat') {
+        ensureAuthenticatedAccount();
+        const rawBody = await readJsonBody(req, 256_000);
+        const body = rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody) ? rawBody : {};
+        const accountKey = accountManager.getActiveAccount()?.key || 'default';
+        if (countActiveChats(accountKey) >= MAX_CONCURRENT_CHATS_PER_ACCOUNT) {
+          return sendJson(res, 429, {
+            error: '当前已有多个进行中的伴读对话，请等待完成或中止后再试。',
+            code: 'TOO_MANY_CONCURRENT_CHATS',
+          });
+        }
+
+        const wantStream = body.stream !== false;
+        const ac = new AbortController();
+        const streamEntry = { accountKey, controller: ac, res };
+        activeChatStreams.add(streamEntry);
+
+        const onDisconnect = () => {
+          if (!res.writableEnded && !ac.signal.aborted) {
+            ac.abort(new DOMException('客户端已断开伴读流', 'AbortError'));
+          }
+        };
+        req.once('aborted', onDisconnect);
+        res.once('close', onDisconnect);
+
+        if (!wantStream) {
+          try {
+            const result = await exploration.chatReader(body, { signal: ac.signal, stream: false });
+            if (!res.writableEnded && !res.headersSent) {
+              return sendJson(res, 200, result);
+            }
+            return;
+          } catch (err) {
+            const isAborted = ac.signal.aborted || err?.name === 'AbortError' || err?.code === 'ABORT_ERR';
+            if (isAborted) {
+              if (!res.headersSent && !res.writableEnded) {
+                try {
+                  sendJson(res, 499, { error: '伴读对话已中止。', code: 'CHAT_ABORTED' });
+                } catch {
+                  // ignore
+                }
+              }
+              return;
+            }
+            if (Number.isInteger(err?.status)) {
+              throw err;
+            }
+            throw Object.assign(new Error(exploration.formatReaderChatError(err)), {
+              status: 500,
+              code: err?.code || 'CHAT_ERROR',
+            });
+          } finally {
+            req.off('aborted', onDisconnect);
+            res.off('close', onDisconnect);
+            activeChatStreams.delete(streamEntry);
+          }
+        }
+
+        let sseStarted = false;
+        let chatHeartbeat = null;
+
+        // 延迟至首个事件（meta）才写 200 SSE 头，确保前置校验异常（400/404）可回落为标准 JSON 响应
+        const startSse = () => {
+          if (sseStarted || res.headersSent) return;
+          sseStarted = true;
+          req.socket?.setNoDelay?.(true);
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache, no-transform',
+            Connection: 'keep-alive',
+            'X-Accel-Buffering': 'no',
+          });
+          res.flushHeaders?.();
+          chatHeartbeat = setInterval(() => {
+            if (sseStarted && !res.writableEnded) {
+              try {
+                res.write(': keepalive\n\n');
+              } catch {
+                // ignore
+              }
+            }
+          }, 15_000);
+          chatHeartbeat.unref?.();
+        };
+
+        const emit = (event, data) => {
+          if (ac.signal.aborted || res.writableEnded) return;
+          if (!sseStarted) startSse();
+          if (!res.writableEnded) {
+            try {
+              res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+            } catch {
+              // ignore
+            }
+          }
+        };
+
+        try {
+          await exploration.chatReader(body, {
+            signal: ac.signal,
+            emit,
+            stream: true,
+          });
+          if (!sseStarted && !res.headersSent && !res.writableEnded) {
+            if (ac.signal.aborted) {
+              try {
+                sendJson(res, 499, { error: '伴读对话已中止。', code: 'CHAT_ABORTED' });
+              } catch {
+                res.end();
+              }
+            } else {
+              res.end();
+            }
+          }
+        } catch (err) {
+          const isAborted = ac.signal.aborted || err?.name === 'AbortError' || err?.code === 'ABORT_ERR';
+          if (sseStarted || res.headersSent) {
+            if (!isAborted && !res.writableEnded) {
+              try {
+                res.write(
+                  `event: error\ndata: ${JSON.stringify({
+                    code: err?.code || 'CHAT_ERROR',
+                    message: exploration.formatReaderChatError(err),
+                  })}\n\n`,
+                );
+              } catch {
+                // ignore
+              }
+            }
+            if (!res.writableEnded) {
+              res.end();
+            }
+            return;
+          }
+          if (isAborted) {
+            if (!res.writableEnded) {
+              try {
+                sendJson(res, 499, { error: '伴读对话已中止。', code: 'CHAT_ABORTED' });
+              } catch {
+                // ignore
+              }
+            }
+            return;
+          }
+          throw err;
+        } finally {
+          if (chatHeartbeat) {
+            clearInterval(chatHeartbeat);
+            chatHeartbeat = null;
+          }
+          req.off('aborted', onDisconnect);
+          res.off('close', onDisconnect);
+          activeChatStreams.delete(streamEntry);
+          if (sseStarted && !res.writableEnded) {
+            res.end();
+          }
+        }
+        return;
+      }
+
       // ===== 星球探索 · 开拓子模块（frontier） =====
       if (req.method === 'GET' && pathname === '/api/exploration/frontier/suggestions') {
         if (!accountManager.isAuthenticated()) {
@@ -1029,6 +1229,8 @@ export async function createStarAtlasApp({
 
       if (req.method === 'POST' && pathname === '/api/reset') {
         ensureAuthenticatedAccount();
+        abortActiveChatStreams(accountManager.getActiveAccount()?.key || null);
+        exploration.resetSessionState?.();
         collector.resetDemoRound();
         await Promise.all([userDb.clear(), planetsDb.clear(), starMapStore.clear(), profileStore.clear()]);
         pipelineState.collection.lastStats = null;
@@ -1051,10 +1253,19 @@ export async function createStarAtlasApp({
 
       return sendJson(res, 404, { error: '接口不存在。' });
     } catch (error) {
+      if (res.headersSent) {
+        if (!res.writableEnded) res.end();
+        return;
+      }
       const status = Number.isInteger(error?.status) ? error.status : 500;
-      return sendJson(res, status, { error: error?.message || '服务器内部错误。' });
+      return sendJson(res, status, {
+        error: error?.message || '服务器内部错误。',
+        ...(error?.code ? { code: error.code } : {}),
+      });
     }
   });
+  // 禁用 Node 默认 300s requestTimeout，避免误断长连接 SSE 与伴读流
+  server.requestTimeout = 0;
 
   // 心跳保活 SSE 连接
   const heartbeat = setInterval(() => {
@@ -1078,6 +1289,7 @@ export async function createStarAtlasApp({
 
   async function close() {
     clearInterval(heartbeat);
+    abortActiveChatStreams();
     starWriterAgent.stopWatching();
     for (const res of sseClients) {
       try {

@@ -80,7 +80,142 @@ function parseIdsFromUrl(url, fallbackType, fallbackId, fallbackKey = '') {
   return { contentType: contentType || 'answer', contentId };
 }
 
-export function createInAppReaderService({ collector }) {
+// 提取带段落边界的结构化纯文本（保留标题/段落/引用/列表/代码块自然换行，供伴读长文裁剪与划词锚点定位）
+export function extractStructuredText(contentHtml = '', questionDetailHtml = '', fallbackText = '') {
+  const toBlocks = (htmlStr) => {
+    if (typeof htmlStr !== 'string' || !htmlStr.trim()) return [];
+    const marked = htmlStr
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+      .replace(/<(h[1-4])\b[^>]*>([\s\S]*?)<\/\1>/gi, '\n\n@@HEADING@@$2\n\n')
+      .replace(/<(?:p|blockquote|li|pre|figcaption|div|tr)\b[^>]*>/gi, '\n\n')
+      .replace(/<\/(?:p|blockquote|li|pre|figcaption|div|tr|ul|ol|figure)>/gi, '\n\n')
+      .replace(/<br\s*\/?>/gi, '\n');
+
+    return marked
+      .split(/\n{2,}/)
+      .map((raw) => {
+        const isHeading = raw.includes('@@HEADING@@');
+        const cleaned = plainText(raw.replace(/@@HEADING@@/g, ''));
+        return cleaned ? { text: cleaned, isHeading } : null;
+      })
+      .filter(Boolean);
+  };
+
+  const questionBlocks = toBlocks(questionDetailHtml);
+  const questionPlainText = questionBlocks.map((b) => b.text).join('\n').slice(0, 1200);
+
+  let rawBlocks = toBlocks(contentHtml);
+  if (rawBlocks.length === 0 && fallbackText) {
+    rawBlocks = String(fallbackText)
+      .split(/\n+/)
+      .map((line) => plainText(line))
+      .filter(Boolean)
+      .map((text) => ({ text, isHeading: false }));
+  }
+
+  let cursor = 0;
+  const paragraphs = [];
+  for (let i = 0; i < rawBlocks.length; i += 1) {
+    const text = rawBlocks[i].text;
+    const charStart = cursor;
+    const charEnd = cursor + text.length;
+    paragraphs.push({
+      index: i + 1,
+      text,
+      isHeading: Boolean(rawBlocks[i].isHeading),
+      charStart,
+      charEnd,
+    });
+    cursor = charEnd + 2;
+    if (cursor > 120_000) break;
+  }
+
+  const plainBody = paragraphs.map((p) => p.text).join('\n\n').slice(0, 120_000);
+  return {
+    questionPlainText,
+    paragraphs,
+    plainBody,
+    charCount: plainBody.length,
+  };
+}
+
+export function createInAppReaderService({ collector, getActiveAccountKey = null, cacheMaxPerAccount = 24, cacheTtlMs = 60 * 60_000 } = {}) {
+  // 纯内存账号隔离 LRU+TTL 原文缓存：key = `${accountKey}::${articleKey}`
+  const cache = new Map();
+
+  function resolveAccountScope(overrideKey = null) {
+    if (overrideKey) return String(overrideKey);
+    if (typeof getActiveAccountKey === 'function') {
+      return String(getActiveAccountKey() || 'default');
+    }
+    return 'default';
+  }
+
+  function makeCacheKey(accountKey, articleKey) {
+    return `${String(accountKey || 'default')}::${String(articleKey || '')}`;
+  }
+
+  function pruneAccountCache(accountScope) {
+    const now = Date.now();
+    const prefix = `${accountScope}::`;
+    const scopedKeys = [];
+    for (const [k, entry] of cache.entries()) {
+      if (now - entry.cachedAt > cacheTtlMs) {
+        cache.delete(k);
+        continue;
+      }
+      if (k.startsWith(prefix)) scopedKeys.push(k);
+    }
+    if (scopedKeys.length > cacheMaxPerAccount) {
+      const dropCount = scopedKeys.length - cacheMaxPerAccount;
+      for (let i = 0; i < dropCount; i += 1) {
+        cache.delete(scopedKeys[i]);
+      }
+    }
+  }
+
+  function setCached(accountKey, loaded) {
+    const articleKey = loaded?.article?.key;
+    if (!articleKey) return;
+    const scope = resolveAccountScope(accountKey);
+    const ck = makeCacheKey(scope, articleKey);
+    cache.delete(ck);
+    cache.set(ck, {
+      cachedAt: Date.now(),
+      accountKey: scope,
+      loaded,
+    });
+    pruneAccountCache(scope);
+  }
+
+  function getCached(accountKey, articleKey) {
+    if (!articleKey) return null;
+    const scope = resolveAccountScope(accountKey);
+    const ck = makeCacheKey(scope, articleKey);
+    const hit = cache.get(ck);
+    if (!hit) return null;
+    if (Date.now() - hit.cachedAt > cacheTtlMs) {
+      cache.delete(ck);
+      return null;
+    }
+    // LRU 续期
+    cache.delete(ck);
+    cache.set(ck, hit);
+    return hit.loaded;
+  }
+
+  function clearCache(accountKey = null) {
+    if (!accountKey) {
+      cache.clear();
+      return;
+    }
+    const prefix = `${String(accountKey)}::`;
+    for (const k of [...cache.keys()]) {
+      if (k.startsWith(prefix)) cache.delete(k);
+    }
+  }
+
   async function loadPost(target) {
     const { contentType, contentId } = parseIdsFromUrl(target.url, target.contentType, target.contentId, target.key);
     const canonicalUrl = contentUrl(target.url, contentType, contentId);
@@ -228,7 +363,8 @@ export function createInAppReaderService({ collector }) {
       },
     };
 
-    return {
+    const structuredText = extractStructuredText(contentHtml, questionDetailHtml, bodyText);
+    const result = {
       viewer,
       fullContentLoaded: Boolean(detail && contentHtml),
       requiresLogin: !viewer.loggedIn,
@@ -248,9 +384,17 @@ export function createInAppReaderService({ collector }) {
         briefSummary: target.briefSummary || '',
         knowledgeGain: target.knowledgeGain || '',
       },
+      structuredText,
       userDbRecord,
     };
+
+    setCached(null, result);
+    return result;
   }
 
-  return { loadPost };
+  return {
+    loadPost,
+    getCached,
+    clearCache,
+  };
 }

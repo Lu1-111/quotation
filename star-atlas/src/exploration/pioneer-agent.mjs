@@ -136,9 +136,25 @@ export function createPioneerAgent({
   starMapStore,
   userDb,
   getModel,
+  getActiveAccountKey = null,
   onWarpPipelineTrigger,
 }) {
   const sessions = new Map();
+
+  function currentAccountKey() {
+    if (typeof getActiveAccountKey !== 'function') return null;
+    return getActiveAccountKey() || null;
+  }
+
+  function resolveOwnedSession(sessionId, expectedAccountKey = undefined) {
+    const session = sessions.get(sessionId);
+    if (!session) return null;
+    const owner = expectedAccountKey !== undefined ? expectedAccountKey : currentAccountKey();
+    if (session.accountKey && owner && session.accountKey !== owner) {
+      return null;
+    }
+    return session;
+  }
 
   function pruneSessions() {
     if (sessions.size <= 36) return;
@@ -292,6 +308,7 @@ export function createPioneerAgent({
     const sessionId = `pn-${randomUUID().slice(0, 10)}`;
     const session = {
       sessionId,
+      accountKey: currentAccountKey(),
       sourceMode,
       stage: 'survey',
       originPlanet,
@@ -318,7 +335,7 @@ export function createPioneerAgent({
 
   // 阶段 1 -> 阶段 2：提交前置知识背景调查 -> 总结储备 + 并行调用知乎搜索生成知识卫星
   async function submitSurvey({ sessionId, answers = [], signal } = {}) {
-    const session = sessions.get(sessionId);
+    const session = resolveOwnedSession(sessionId);
     if (!session) {
       throw Object.assign(new Error('拓星会话已过期或不存在，请重新开启。'), { status: 404 });
     }
@@ -486,7 +503,7 @@ export function createPioneerAgent({
 
   // 在阶段 3 阅读页内完成扫码登录后，重新以用户知乎账号拉取完整正文
   async function reloadSessionArticle({ sessionId } = {}) {
-    const session = sessions.get(sessionId);
+    const session = resolveOwnedSession(sessionId);
     if (!session) {
       throw Object.assign(new Error('拓星会话已过期或不存在。'), { status: 404 });
     }
@@ -503,7 +520,7 @@ export function createPioneerAgent({
 
   // 阶段 4：星球开拓 -> 正式写入数据库并点亮三维星图中的对应星球
   async function completeSession({ sessionId } = {}) {
-    const session = sessions.get(sessionId);
+    const session = resolveOwnedSession(sessionId);
     if (!session) {
       throw Object.assign(new Error('拓星会话已过期或不存在，请重新开启。'), { status: 404 });
     }
@@ -576,11 +593,20 @@ export function createPioneerAgent({
     return session.completedResult;
   }
 
+  function clearSessions() {
+    sessions.clear();
+  }
+
   return {
     startSession,
     submitSurvey,
     reloadSessionArticle,
     completeSession,
-    getSession: (id) => (sessions.has(id) ? serializeSession(sessions.get(id)) : null),
+    clearSessions,
+    getRawSession: (id, expectedAccountKey) => resolveOwnedSession(id, expectedAccountKey),
+    getSession: (id) => {
+      const s = resolveOwnedSession(id);
+      return s ? serializeSession(s) : null;
+    },
   };
 }

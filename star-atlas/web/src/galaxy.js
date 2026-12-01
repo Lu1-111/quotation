@@ -2869,11 +2869,15 @@ export function createGalaxy({
 
   function isTyping(e) {
     const t = e.target;
-    return t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable);
+    return Boolean(t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable));
+  }
+
+  function hasBlockingOverlay() {
+    return Boolean(document.querySelector('#pioneerView:not([hidden]), #readerModal:not([hidden]), .explore-modal:not([hidden])'));
   }
 
   function onKeyDown(e) {
-    if (!running || isTyping(e)) return;
+    if (!running || hasBlockingOverlay() || isTyping(e)) return;
     if (e.target.closest?.("details, [role=dialog]:not(.galaxy), .node-card")) return;
     if (e.code === "Space" && e.target.closest?.("button, a, summary")) return;
     if (e.code === "Space" || e.key === " ") {
@@ -2903,7 +2907,7 @@ export function createGalaxy({
   }
 
   function onKeyDownCapture(e) {
-    if (!running) return;
+    if (!running || hasBlockingOverlay() || isTyping(e)) return;
     if (e.key === "Escape" && selected) {
       clearSelection();
       e.stopPropagation();

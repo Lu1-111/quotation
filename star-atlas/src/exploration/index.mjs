@@ -1,6 +1,7 @@
-// 「星球探索」功能模块总入口（模块化支持多个子模块：跃迁 warp + 开拓 frontier + 拓星阅读引导 pioneer）
+// 「星球探索」功能模块总入口（模块化支持多个子模块：跃迁 warp + 开拓 frontier + 拓星阅读引导 pioneer + 侧栏伴读 reader_chat）
 import { createFrontierAgent } from './frontier-agent.mjs';
 import { createPioneerAgent } from './pioneer-agent.mjs';
+import { createReaderChatAgent } from './reader-chat-agent.mjs';
 import { createInAppReaderService } from './reader-service.mjs';
 import { createWarpAgent } from './warp-agent.mjs';
 import { createZhihuSearchTool } from './zhihu-search.mjs';
@@ -9,10 +10,14 @@ export function createPlanetExplorationModule({
   starMapStore,
   planetsDb,
   userDb,
+  profileStore = null,
   collector,
   getModel,
   getAccessSecret,
+  getActiveAccountKey = null,
   searchToolOverride = null,
+  wikiFetchImpl = fetch,
+  enableWikiFallback = true,
   onWarpPipelineTrigger,
   onFrontierSubMapCreated,
 } = {}) {
@@ -30,7 +35,7 @@ export function createPlanetExplorationModule({
     getModel,
   });
 
-  const readerService = createInAppReaderService({ collector });
+  const readerService = createInAppReaderService({ collector, getActiveAccountKey });
 
   const frontierAgent = createFrontierAgent({
     searchTool,
@@ -49,7 +54,20 @@ export function createPlanetExplorationModule({
     starMapStore,
     userDb,
     getModel,
+    getActiveAccountKey,
     onWarpPipelineTrigger,
+  });
+
+  const readerChatAgent = createReaderChatAgent({
+    getModel,
+    searchTool,
+    readerService,
+    pioneerAgent,
+    starMapStore,
+    profileStore,
+    getActiveAccountKey,
+    wikiFetchImpl,
+    enableWikiFallback,
   });
 
   async function proposeWarp({ planetId, signal } = {}) {
@@ -132,13 +150,17 @@ export function createPlanetExplorationModule({
   }
 
   return {
-    subModules: ['warp', 'frontier', 'pioneer'],
+    subModules: ['warp', 'frontier', 'pioneer', 'reader_chat'],
     searchTool,
     proposeWarp,
     selectWarp,
     reloadPost,
     resetSessionState: () => {
-      frontierAgent.clearSuggestions?.();
+      frontierAgent.clearAll?.();
+      pioneerAgent.clearSessions?.();
+      warpAgent.clearSessions?.();
+      readerService.clearCache?.();
+      readerChatAgent.clearState?.();
     },
     listHotTopics: (opts) => frontierAgent.listHotTopics(opts),
     startFrontier: (opts) => frontierAgent.startProactive(opts),
@@ -151,5 +173,7 @@ export function createPlanetExplorationModule({
     reloadPioneerArticle: (opts) => pioneerAgent.reloadSessionArticle(opts),
     completePioneer: (opts) => pioneerAgent.completeSession(opts),
     getPioneerSession: (id) => pioneerAgent.getSession(id),
+    chatReader: (payload, opts) => readerChatAgent.runChat(payload, opts),
+    formatReaderChatError: (err) => readerChatAgent.formatSafeError(err),
   };
 }

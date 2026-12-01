@@ -4,8 +4,9 @@
 // 阶段 3: 星球探索（主文章完整站内阅读页 + 右侧「卫星检视」页签，随时点击展开卫星小窗）
 // 阶段 4: 星球开拓（回到 3D 星球检视页，点击「开拓」点亮星图中的对应星球）
 import { cosmicTransition } from './cosmic-transition.js?v=2';
-import { pickCosmicCopy } from './cosmic-copy.js?v=1';
+import { pickCosmicCopy } from './cosmic-copy.js?v=2';
 import { createPioneerPlanetViewer } from './pioneer-planet.js';
+import { createReaderChatPanel } from './reader-chat.js?v=2';
 
 const $ = (id) => document.getElementById(id);
 
@@ -34,13 +35,28 @@ function formatMetrics(item) {
   return parts.join(' · ') || '知乎知识内容';
 }
 
-export function createPioneerController({ api, toast, onPioneerCompleted }) {
+export function createPioneerController({
+  api,
+  toast,
+  onPioneerCompleted,
+  chatStore,
+  selectionPopover,
+  getAccountKey,
+}) {
   const view = $('pioneerView');
   const planetCanvas = $('pioneerPlanetCanvas');
   const stageBody = $('pioneerStageBody');
   const satPopup = $('pioneerSatPopup');
   const readOverlay = $('pioneerReadOverlay');
   const readSatPopup = $('pioneerReadSatPopup');
+  const readChatPane = $('pioneerReadChatPane');
+  const readSatPane = $('pioneerReadSatPane');
+  const tabSatellites = $('pioneerTabSatellites');
+  const tabChat = $('pioneerTabChat');
+  const satTabCount = $('pioneerSatTabCount');
+  const chatLiveDot = $('pioneerChatLiveDot');
+  const sideToggleBtn = $('pioneerReadSideToggleBtn');
+  const sideScrim = $('pioneerSideScrim');
 
   const state = {
     session: null,
@@ -48,11 +64,38 @@ export function createPioneerController({ api, toast, onPioneerCompleted }) {
     answers: new Map(), // questionId -> 'none' | 'partial' | 'solid'
     activeSatId: null,
     qrTimer: null,
+    readSideTab: 'satellites', // satellites | chat
+    sideDrawerOpen: false,
   };
 
   const viewer = createPioneerPlanetViewer(planetCanvas, {
     onSelectSatellite: (sat) => openInspectSatellitePopup(sat),
   });
+
+  const pioneerChat = readChatPane
+    ? createReaderChatPanel({
+        mountEl: readChatPane,
+        store: chatStore,
+        toast,
+        getAccountKey: typeof getAccountKey === 'function' ? getAccountKey : () => 'anon',
+        onStateChange: (panelState) => {
+          const streaming = Boolean(panelState?.streaming ?? panelState?.isStreaming);
+          if (chatLiveDot) {
+            chatLiveDot.classList.toggle('is-streaming', streaming);
+            chatLiveDot.classList.toggle('live', streaming);
+            chatLiveDot.classList.toggle('active', streaming);
+          }
+        },
+      })
+    : null;
+
+  function isNarrowReaderViewport() {
+    return window.innerWidth <= 960;
+  }
+
+  function getReadSatelliteIds() {
+    return (state.session?.satellites || []).filter((s) => s.read).map((s) => s.id);
+  }
 
   function isOpen() {
     return Boolean(view && !view.hidden);
@@ -71,12 +114,61 @@ export function createPioneerController({ api, toast, onPioneerCompleted }) {
 
   function closeReadSatellitePopup() {
     if (readSatPopup) readSatPopup.hidden = true;
+    renderReadingSidebar();
+  }
+
+  function setReadSideTab(tab) {
+    const next = tab === 'chat' ? 'chat' : 'satellites';
+    state.readSideTab = next;
+    if (tabSatellites) {
+      tabSatellites.classList.toggle('active', next === 'satellites');
+      tabSatellites.setAttribute('aria-selected', String(next === 'satellites'));
+    }
+    if (tabChat) {
+      tabChat.classList.toggle('active', next === 'chat');
+      tabChat.setAttribute('aria-selected', String(next === 'chat'));
+    }
+    if (readSatPane) {
+      readSatPane.classList.toggle('active', next === 'satellites');
+      readSatPane.hidden = next !== 'satellites';
+    }
+    if (readChatPane) {
+      readChatPane.classList.toggle('active', next === 'chat');
+      readChatPane.hidden = next !== 'chat';
+    }
+  }
+
+  function setReadSideDrawerOpen(open) {
+    const next = Boolean(open);
+    state.sideDrawerOpen = next;
+    if (next) {
+      // 打开抽屉时自动关闭卫星小窗
+      closeReadSatellitePopup();
+    }
+    if (readOverlay) {
+      readOverlay.classList.toggle('side-drawer-open', next);
+    }
+    if (sideScrim) {
+      sideScrim.hidden = !(next && isNarrowReaderViewport());
+    }
+    if (sideToggleBtn) {
+      sideToggleBtn.setAttribute('aria-expanded', String(next));
+    }
+  }
+
+  function teardownReadingSession() {
+    pioneerChat?.abort?.();
+    selectionPopover?.hide?.();
+    const scroller = $('pioneerReadScroll');
+    if (scroller) selectionPopover?.detach?.(scroller);
+    closeReadSatellitePopup();
+    setReadSideDrawerOpen(false);
+    stopQrPoll();
   }
 
   function close() {
-    stopQrPoll();
+    teardownReadingSession();
     closeInspectSatellitePopup();
-    closeReadSatellitePopup();
     if (readOverlay) readOverlay.hidden = true;
     viewer.stop();
     if (view) view.hidden = true;
@@ -91,7 +183,7 @@ export function createPioneerController({ api, toast, onPioneerCompleted }) {
     });
   }
 
-  function renderSatellitePopupContent(container, sat, onClose) {
+  function renderSatellitePopupContent(container, sat, onClose, { onAskSatellite } = {}) {
     if (!container || !sat) return;
     const sourcesHtml = (sat.sources || []).length
       ? `<div class="psat-sources">
@@ -110,6 +202,11 @@ export function createPioneerController({ api, toast, onPioneerCompleted }) {
       .map((t) => `<li>${escapeHtml(t)}</li>`)
       .join('');
 
+    const askBarHtml =
+      typeof onAskSatellite === 'function'
+        ? `<div class="psat-ask-bar"><button type="button" class="reader-pill-btn accent psat-ask-ai-btn">✦ 向璇玑结合本文追问此概念 →</button></div>`
+        : '';
+
     container.innerHTML = `
       <div class="psat-head">
         <div>
@@ -127,8 +224,12 @@ export function createPioneerController({ api, toast, onPioneerCompleted }) {
         ${takeawaysHtml ? `<div class="psat-takeaways"><span class="warp-block-label">核心要点</span><ul>${takeawaysHtml}</ul></div>` : ''}
         ${sourcesHtml}
       </div>
+      ${askBarHtml}
     `;
     container.querySelector('.psat-close-btn')?.addEventListener('click', onClose);
+    if (typeof onAskSatellite === 'function') {
+      container.querySelector('.psat-ask-ai-btn')?.addEventListener('click', () => onAskSatellite(sat));
+    }
   }
 
   function markSatelliteRead(satId) {
@@ -149,11 +250,44 @@ export function createPioneerController({ api, toast, onPioneerCompleted }) {
     if (state.stage === 'satellites') renderStagePanel();
   }
 
+  function askSatelliteInChat(sat) {
+    if (!sat) return;
+    closeReadSatellitePopup();
+    setReadSideTab('chat');
+    if (isNarrowReaderViewport()) {
+      setReadSideDrawerOpen(true);
+    }
+    const satExcerpt = [
+      `知识卫星「${sat.name}」`,
+      sat.whyNeeded ? `为何需要：${sat.whyNeeded}` : '',
+      sat.coreExplanation ? sat.coreExplanation.slice(0, 240) : '',
+    ]
+      .filter(Boolean)
+      .join('｜');
+    pioneerChat?.submitPresetQuestion?.({
+      prompt: `请结合当前主文章，深入解析前置概念「${sat.name}」，并说明它如何帮助我理解本文的核心论证。`,
+      quote: {
+        text: satExcerpt,
+        beforeContext: '',
+        afterContext: '',
+        action: 'satellite',
+        label: `🛰 卫星 · ${sat.name}`,
+      },
+      focusSatelliteId: sat.id,
+    });
+  }
+
   function openReadSatellitePopup(sat) {
     if (!sat || !readSatPopup) return;
+    if (isNarrowReaderViewport() && state.sideDrawerOpen) {
+      setReadSideDrawerOpen(false);
+    }
     state.activeSatId = sat.id;
     markSatelliteRead(sat.id);
-    renderSatellitePopupContent(readSatPopup, sat, closeReadSatellitePopup);
+    pioneerChat?.updateArticleContext?.({ readSatelliteIds: getReadSatelliteIds() });
+    renderSatellitePopupContent(readSatPopup, sat, closeReadSatellitePopup, {
+      onAskSatellite: askSatelliteInChat,
+    });
     readSatPopup.hidden = false;
     renderReadingSidebar();
   }
@@ -341,10 +475,13 @@ export function createPioneerController({ api, toast, onPioneerCompleted }) {
 
   function renderReadingSidebar() {
     const listEl = $('pioneerReadSatList');
+    const sats = state.session?.satellites || [];
+    if (satTabCount) {
+      satTabCount.textContent = String(sats.length);
+    }
     if (!listEl || !state.session) return;
-    const sats = state.session.satellites || [];
     if (!sats.length) {
-      listEl.innerHTML = '<p class="ks-empty">本次探索未挂载额外前置卫星，可专注阅读主文章。</p>';
+      listEl.innerHTML = '<p class="ks-empty">本次探索未挂载额外前置卫星，可切换至「璇玑伴航」随时提问。</p>';
       return;
     }
     listEl.innerHTML = '';
@@ -412,11 +549,31 @@ export function createPioneerController({ api, toast, onPioneerCompleted }) {
     updateStepperUI();
 
     const showReader = () => {
+      const s = state.session;
+      const sats = s?.satellites || [];
       renderReadingArticleContent();
       if (readOverlay) {
         readOverlay.hidden = false;
         const scroller = $('pioneerReadScroll');
         if (scroller) scroller.scrollTop = 0;
+      }
+      setReadSideDrawerOpen(false);
+      // 若无卫星则默认切 'chat' Tab，有卫星默认 'satellites'
+      setReadSideTab(sats.length > 0 ? 'satellites' : 'chat');
+      pioneerChat?.setContext?.({
+        mode: 'pioneer',
+        pioneerSessionId: s.sessionId,
+        articleKey: s.article?.key || s.sessionId || '',
+        article: s.article,
+        fullContentLoaded: Boolean(s.fullContentLoaded),
+        requiresLogin: Boolean(s.requiresLogin),
+        planetContext: s.planetPreview || null,
+        satellites: sats,
+        readSatelliteIds: getReadSatelliteIds(),
+      });
+      const scroller = $('pioneerReadScroll');
+      if (scroller) {
+        selectionPopover?.attach?.(scroller, () => ({ kind: 'pioneer' }));
       }
     };
 
@@ -438,8 +595,7 @@ export function createPioneerController({ api, toast, onPioneerCompleted }) {
   }
 
   async function returnToInspectForPioneer() {
-    closeReadSatellitePopup();
-    stopQrPoll();
+    teardownReadingSession();
     state.stage = 'pioneer';
 
     await cosmicTransition.run(
@@ -512,6 +668,13 @@ export function createPioneerController({ api, toast, onPioneerCompleted }) {
       state.session.requiresLogin = reloaded.requiresLogin;
       state.session.article = reloaded.article;
       renderReadingArticleContent();
+      pioneerChat?.updateArticleContext?.({
+        articleKey: state.session.article?.key || state.session.sessionId || '',
+        article: state.session.article,
+        fullContentLoaded: Boolean(state.session.fullContentLoaded),
+        requiresLogin: Boolean(state.session.requiresLogin),
+        readSatelliteIds: getReadSatelliteIds(),
+      });
     } catch (err) {
       toast(`重载正文失败：${err.message}`);
     }
@@ -573,8 +736,8 @@ export function createPioneerController({ api, toast, onPioneerCompleted }) {
     }
     state.activeSatId = null;
 
+    teardownReadingSession();
     closeInspectSatellitePopup();
-    closeReadSatellitePopup();
     if (readOverlay) readOverlay.hidden = true;
 
     if (view) view.hidden = false;
@@ -597,22 +760,94 @@ export function createPioneerController({ api, toast, onPioneerCompleted }) {
   $('pioneerFinishReadBottomBtn')?.addEventListener('click', returnToInspectForPioneer);
   $('pioneerReadLoginBtn')?.addEventListener('click', startInlineQrLogin);
   $('pioneerReadBackInspectBtn')?.addEventListener('click', () => {
-    closeReadSatellitePopup();
+    teardownReadingSession();
     if (readOverlay) readOverlay.hidden = true;
     state.stage = (state.session?.satellites || []).length > 0 ? 'satellites' : 'survey';
     renderStagePanel();
   });
-
-  function handleEscape() {
-    if (!isOpen()) return false;
-    if (readSatPopup && !readSatPopup.hidden) {
-      closeReadSatellitePopup();
-      return true;
+  tabSatellites?.addEventListener('click', () => setReadSideTab('satellites'));
+  tabChat?.addEventListener('click', () => setReadSideTab('chat'));
+  sideToggleBtn?.addEventListener('click', () => setReadSideDrawerOpen(!state.sideDrawerOpen));
+  sideScrim?.addEventListener('click', () => setReadSideDrawerOpen(false));
+  window.addEventListener('resize', () => {
+    if (!isNarrowReaderViewport() && state.sideDrawerOpen) {
+      setReadSideDrawerOpen(false);
     }
+  });
+
+  function handleSelectionAction({ action, text, beforeContext = '', afterContext = '' } = {}) {
+    if (!isOpen() || !readOverlay || readOverlay.hidden || !text) return;
+    setReadSideTab('chat');
+    if (isNarrowReaderViewport()) {
+      setReadSideDrawerOpen(true);
+    }
+    const quote = {
+      text,
+      beforeContext,
+      afterContext,
+      action: action || 'ask',
+    };
+    if (action === 'explain') {
+      pioneerChat?.submitPresetQuestion?.({
+        prompt: '请结合本文上下文，清晰解释我划选的这段内容，并点出其中的关键概念或隐含前提。',
+        quote,
+      });
+      return;
+    }
+    if (action === 'deep' || action === 'deepen') {
+      pioneerChat?.submitPresetQuestion?.({
+        prompt: '请结合全文逻辑与前置知识，深究我划选这段内容背后的底层机制、推演过程与边界条件。',
+        quote,
+      });
+      return;
+    }
+    if (action === 'verify' || action === 'search') {
+      pioneerChat?.submitPresetQuestion?.({
+        prompt: '请联网查证我划选的这段表述：核验事实与概念来源，并补充外部视角或延伸参考。',
+        quote,
+        webSearchOverride: 'on',
+      });
+      return;
+    }
+    // 默认 / 'ask' / 'quote'：捕获引用并聚焦输入框
+    pioneerChat?.attachQuote?.(quote);
+    pioneerChat?.focusInput?.();
+  }
+
+  function handleEscape(e) {
+    if (e?.isComposing) return false;
+    if (!isOpen()) return false;
+
     if (readOverlay && !readOverlay.hidden) {
+      // 按层级逐级收起：划词浮条 → 卫星小窗 → 窄屏抽屉 → 中止流式生成 → 输入框失焦/清引用 → 返回检视
+      if (selectionPopover?.isVisible?.()) {
+        selectionPopover.hide();
+        return true;
+      }
+      if (readSatPopup && !readSatPopup.hidden) {
+        closeReadSatellitePopup();
+        return true;
+      }
+      if (state.sideDrawerOpen && isNarrowReaderViewport()) {
+        setReadSideDrawerOpen(false);
+        return true;
+      }
+      if (pioneerChat?.isStreaming?.()) {
+        pioneerChat.abort();
+        return true;
+      }
+      if (pioneerChat?.hasActiveInputFocus?.()) {
+        document.activeElement?.blur?.();
+        return true;
+      }
+      if (readChatPane?.querySelector('.capture-card:not([hidden])')) {
+        pioneerChat?.clearQuote?.();
+        return true;
+      }
       returnToInspectForPioneer();
       return true;
     }
+
     if (satPopup && !satPopup.hidden) {
       closeInspectSatellitePopup();
       return true;
@@ -635,5 +870,6 @@ export function createPioneerController({ api, toast, onPioneerCompleted }) {
     isOpen,
     handleEscape,
     handleLoggedInEvent,
+    handleSelectionAction,
   };
 }

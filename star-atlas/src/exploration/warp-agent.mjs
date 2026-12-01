@@ -326,8 +326,13 @@ export function createWarpAgent({ starMapStore, planetsDb, searchTool, getModel 
     return target ? { session: sess, target } : null;
   }
 
+  function clearSessions() {
+    sessions.clear();
+  }
+
   return {
     propose,
     getTarget,
+    clearSessions,
   };
 }

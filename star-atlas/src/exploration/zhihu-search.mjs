@@ -92,12 +92,34 @@ export function createZhihuSearchTool({ getAccessSecret, collector, fetchImpl = 
     return body.Data.Items.map(normalizeOfficialItem).filter(Boolean);
   }
 
-  async function searchViaSession(query, limit) {
+  async function searchViaSession(query, limit, signal) {
+    if (signal?.aborted) {
+      throw signal.reason || new DOMException('搜索已中止', 'AbortError');
+    }
     if (!collector?.ensureAuthenticatedSession) return [];
     const sess = await collector.ensureAuthenticatedSession({ autoOpenHeadless: true });
+    if (signal?.aborted) {
+      throw signal.reason || new DOMException('搜索已中止', 'AbortError');
+    }
     if (!sess.authenticated) return [];
     const path = `/api/v4/search_v3?gk_version=gz-gaokao&t=general&q=${encodeURIComponent(query)}&correction=1&offset=0&limit=${Math.max(1, Math.min(15, limit))}`;
-    const data = await sess.gateway.request(path, { optional: true, timeoutMs: 10_000 });
+    const reqPromise = sess.gateway.request(path, { optional: true, timeoutMs: 8_000 });
+    const data = signal
+      ? await Promise.race([
+          reqPromise,
+          new Promise((_, reject) => {
+            if (signal.aborted) {
+              reject(signal.reason || new DOMException('搜索已中止', 'AbortError'));
+              return;
+            }
+            signal.addEventListener(
+              'abort',
+              () => reject(signal.reason || new DOMException('搜索已中止', 'AbortError')),
+              { once: true },
+            );
+          }),
+        ])
+      : await reqPromise;
     const rows = Array.isArray(data?.data) ? data.data : [];
     return rows.map(normalizeWebSearchItem).filter(Boolean);
   }
@@ -105,6 +127,9 @@ export function createZhihuSearchTool({ getAccessSecret, collector, fetchImpl = 
   async function search(query, { limit = 8, signal } = {}) {
     const cleanQuery = String(query || '').replace(/\s+/g, ' ').trim();
     if (!cleanQuery) return { provider: 'none', query: '', items: [] };
+    if (signal?.aborted) {
+      throw signal.reason || new DOMException('搜索已中止', 'AbortError');
+    }
 
     const secret = typeof getAccessSecret === 'function' ? getAccessSecret() : process.env.ZHIHU_ACCESS_SECRET || '';
     if (secret) {
@@ -112,8 +137,9 @@ export function createZhihuSearchTool({ getAccessSecret, collector, fetchImpl = 
         const items = await searchOfficial(cleanQuery, limit, secret, signal);
         return { provider: 'official_api', query: cleanQuery, items };
       } catch (err) {
+        if (signal?.aborted || err?.name === 'AbortError') throw err;
         // 官方搜索限流或异常时，若一体化浏览器会话已登录则无缝回退网页搜索
-        const fallbackItems = await searchViaSession(cleanQuery, limit).catch(() => []);
+        const fallbackItems = await searchViaSession(cleanQuery, limit, signal).catch(() => []);
         if (fallbackItems.length > 0) {
           return { provider: 'zhihu_web_session', query: cleanQuery, items: fallbackItems };
         }
@@ -121,7 +147,7 @@ export function createZhihuSearchTool({ getAccessSecret, collector, fetchImpl = 
       }
     }
 
-    const sessionItems = await searchViaSession(cleanQuery, limit);
+    const sessionItems = await searchViaSession(cleanQuery, limit, signal);
     if (sessionItems.length > 0) {
       return { provider: 'zhihu_web_session', query: cleanQuery, items: sessionItems };
     }

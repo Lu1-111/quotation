@@ -201,14 +201,21 @@ export async function createStarAtlasApp({
   });
 
   async function runPostCollectionPipeline({ syncStats }) {
+    const pipelineStartedAt = Number.isFinite(syncStats?.startedAt)
+      ? syncStats.startedAt
+      : Date.now() - (syncStats?.fetchDurationMs || syncStats?.durationMs || 0);
+    const totalBudgetMs = Number.isFinite(syncStats?.budgetMs) ? syncStats.budgetMs : 10_000;
+    const hardDeadlineAt = pipelineStartedAt + Math.max(4_000, totalBudgetMs - 450);
+    const converterDeadlineAt = hardDeadlineAt - 1_750;
+
     pipelineState.collection.status = 'idle';
     pipelineState.collection.lastStats = syncStats;
     pipelineState.collection.error = null;
     pushLog(
       '数据采集',
-      `同步完成（${syncStats.mode === 'initial' ? '初次采集' : '增量同步'}，共 ${syncStats.fetchedCount} 条，耗时 ${(
-        syncStats.durationMs / 1000
-      ).toFixed(2)}s）`,
+      `抓取完成（${syncStats.mode === 'initial' ? '初次采集' : '增量同步'}，共 ${syncStats.fetchedCount} 条，抓取耗时 ${(
+        (syncStats.fetchDurationMs ?? syncStats.durationMs) / 1000
+      ).toFixed(2)}s），正在进行双档思考分类与星图构建...`,
       syncStats,
     );
     broadcast('collection.completed', syncStats);
@@ -222,7 +229,7 @@ export async function createStarAtlasApp({
     }));
     const beforePlanetIds = new Set((beforeMap.planets || []).map((p) => p.id));
 
-    // 画像 Agent 与数据转换 Agent 紧随采集结束并行触发（画像与采集强绑定，数据转换写入星球库后实时唤醒星图写入 Agent）
+    // 画像 Agent 与双档数据转换 Agent 并行触发；若画像尚未完成但已接近 10s 预算，则转后台完成并通过 SSE 推送，绝不拖慢主链路
     const profileTask = (async () => {
       pipelineState.profile.status = 'running';
       pipelineState.profile.error = null;
@@ -244,19 +251,29 @@ export async function createStarAtlasApp({
       }
     })();
 
+    const convertStartedAt = Date.now();
+    starWriterAgent.setPipelineDeadline?.(hardDeadlineAt);
     const converterTask = (async () => {
       pipelineState.converter.status = 'running';
       pipelineState.converter.error = null;
       broadcast('pipeline.state', pipelineState);
-      pushLog('数据转换 Agent', '开始过滤非知识噪音并提炼结构化知识点...');
+      pushLog('数据转换 Agent', '启动双档思考并行审查（主思考档 + 时限自适应极速档）...');
       try {
-        const res = await converterAgent.run();
+        const res = await converterAgent.run({ deadlineAt: converterDeadlineAt });
         pipelineState.converter.status = 'idle';
         pipelineState.converter.lastStats = res;
         if (!res.skipped) {
+          const modeNote =
+            res.fastModeCount > 0
+              ? `（主思考 ${res.primaryModeCount} 条 + 极速收尾 ${res.fastModeCount} 条）`
+              : res.primaryModeCount > 0
+                ? `（主思考 ${res.primaryModeCount} 条）`
+                : '';
           pushLog(
             '数据转换 Agent',
-            `处理 ${res.processedRecords} 条记录：提炼 ${res.addedPlanets} 颗新星球（合并 ${res.updatedPlanets} 颗，过滤非知识条目 ${res.discardedCount} 条）`,
+            `处理 ${res.processedRecords} 条记录${modeNote}：提炼 ${res.addedPlanets} 颗新星球（合并 ${res.updatedPlanets} 颗，过滤 ${res.discardedCount} 条，耗时 ${(
+              res.durationMs / 1000
+            ).toFixed(2)}s）`,
             res,
           );
         } else {
@@ -273,9 +290,23 @@ export async function createStarAtlasApp({
       }
     })();
 
-    await Promise.all([profileTask, converterTask]);
-    // 等待星图写入 Agent 完成当前所有待写入条目
-    await starWriterAgent.processPending();
+    const convertRes = await converterTask;
+    const convertDurationMs = convertRes?.durationMs ?? Date.now() - convertStartedAt;
+
+    // 紧接并行运行星图写入 Agent（受剩余总预算约束）
+    const writeStartedAt = Date.now();
+    try {
+      await starWriterAgent.processPending({ deadlineAt: hardDeadlineAt });
+    } finally {
+      starWriterAgent.setPipelineDeadline?.(null);
+    }
+    const writeDurationMs = Date.now() - writeStartedAt;
+
+    // 若剩余时间充裕则等待画像完成，否则允许画像在后台继续完成并由 SSE 刷新
+    const profileWaitMs = Math.max(0, hardDeadlineAt - Date.now());
+    if (profileWaitMs > 200) {
+      await Promise.race([profileTask, new Promise((resolve) => setTimeout(resolve, profileWaitMs))]);
+    }
 
     // 检测本次同步是否出现了不属于既有领域的全新内容，若出现则自动生成「开拓」探索建议并推送前端
     const [afterMap, latestUserDb] = await Promise.all([starMapStore.read(), userDb.read()]);
@@ -293,7 +324,36 @@ export async function createStarAtlasApp({
       broadcast('frontier.suggested', { suggestions: exploration.getFrontierSuggestions() });
     }
 
+    // 汇总真实端到端总耗时（抓取 + 双档分类 + 星图写入），确保前端显示与实际体验完全一致
+    const totalDurationMs = Date.now() - pipelineStartedAt;
+    const finalStats = {
+      ...syncStats,
+      durationMs: totalDurationMs,
+      fetchDurationMs: syncStats.fetchDurationMs ?? syncStats.durationMs,
+      convertDurationMs,
+      writeDurationMs,
+      budgetMs: totalBudgetMs,
+      withinBudget: totalDurationMs <= totalBudgetMs,
+      thinkingStats: convertRes
+        ? {
+            primaryModeCount: convertRes.primaryModeCount || 0,
+            fastModeCount: convertRes.fastModeCount || 0,
+            fallbackCount: convertRes.fallbackCount || 0,
+          }
+        : null,
+      completedAt: new Date().toISOString(),
+    };
+    pipelineState.collection.lastStats = finalStats;
+    pushLog(
+      '全链路完成',
+      `端到端总耗时 ${(totalDurationMs / 1000).toFixed(2)}s（抓取 ${(
+        (finalStats.fetchDurationMs || 0) / 1000
+      ).toFixed(2)}s + 分类 ${(convertDurationMs / 1000).toFixed(2)}s + 落图 ${(writeDurationMs / 1000).toFixed(2)}s）`,
+      finalStats,
+    );
+
     broadcast('pipeline.state', pipelineState);
+    return finalStats;
   }
 
   const collector = createCollectorService({
@@ -320,8 +380,8 @@ export async function createStarAtlasApp({
       }
     },
     onSyncComplete: async ({ syncStats }) => {
-      // 同步完成后异步不阻塞采集计时统计，但仍等待完整链路供调用方感知
-      await runPostCollectionPipeline({ syncStats });
+      // 返回真实端到端总耗时（抓取 + 双档分类 + 并行落图），供采集服务回写准确统计
+      return runPostCollectionPipeline({ syncStats });
     },
   });
 

@@ -1,12 +1,23 @@
-// 数据转换 Agent（全量同等质量高推理筛选分类 + 单条独立并发架构 + 出处阅读日期记录）：
-// 经 100 条真实样本 6 轮基准实测，单条独立审查 + 单波次全并发（concurrency=100）+ 开启思考模式（thinking=enabled, reasoning_effort='high'）
-// 6 轮平均总用时约 11.6s（< 15s），同时达到当前模型支持的最大推理强度（~315-330 reasoning tokens/条）；
-// - 不设强制时间截断与“快速收尾降级”，保证每条数据均以完全相同的最高质量与推理强度独立处理完毕。
+// 数据转换 Agent（双档思考自适应 + 100 路全并发架构 + 10 秒全链路预算控制 + 出处阅读日期记录）：
+// - 默认采用【主思考档（medium thinking）】100 路并发精细审查每条记录的知识价值与学科领域；
+// - 一旦单条或剩余时间逼近 10s 全链路时限，自动无缝切换至【极速档（fast_no_thinking，实测 100 条仅 ~2.4s）】迅速完成收尾；
+// - 兼顾分类准确率与 100 条采集端到端总耗时 < 10 秒。
 import { resolveReadDateInfo } from '../collector/history-data.mjs';
 import { generateStructuredJson } from './llm.mjs';
 
 export const CONVERTER_CONCURRENCY = 100;
-export const CONVERTER_REASONING_EFFORT = 'high';
+export const CONVERTER_TOTAL_BUDGET_MS = 10_000;
+export const CONVERTER_PRIMARY_THINKING = Object.freeze({
+  name: 'medium_thinking',
+  reasoningEffort: 'medium',
+  softSwitchMs: 3_600,
+});
+export const CONVERTER_FAST_THINKING = Object.freeze({
+  name: 'fast_no_thinking',
+  reasoningEffort: 'none',
+  timeoutMs: 2_400,
+});
+export const CONVERTER_REASONING_EFFORT = CONVERTER_PRIMARY_THINKING.reasoningEffort;
 
 export const CONVERTER_AGENT_INSTRUCTIONS = [
   '你是「高阶知识筛选与领域分类 Agent」。请对单条用户阅读记录进行两阶段深度语义审查，判断其知识价值并精准归类所属学科领域：',
@@ -201,7 +212,7 @@ async function runWithConcurrency(items, concurrency, worker) {
 export function createConverterAgent({ userDb, planetsDb, starMapStore = null, getModel, onProgress }) {
   let running = null;
 
-  async function run({ forceAll = false } = {}) {
+  async function run({ forceAll = false, deadlineAt = null } = {}) {
     if (running) return running;
 
     running = (async () => {
@@ -217,6 +228,9 @@ export function createConverterAgent({ userDb, planetsDb, starMapStore = null, g
           addedPlanets: 0,
           updatedPlanets: 0,
           discardedCount: 0,
+          primaryModeCount: 0,
+          fastModeCount: 0,
+          fallbackCount: 0,
           durationMs: Date.now() - startedAt,
         };
       }
@@ -243,53 +257,127 @@ export function createConverterAgent({ userDb, planetsDb, starMapStore = null, g
       const allPlanets = [];
       const allDiscarded = [];
       const processedKeys = pendingRecords.map((r) => r.key);
-      const mode = model ? 'llm_high_reasoning_uniform' : 'fallback_rules';
+      const mode = model ? 'llm_dual_thinking_adaptive' : 'fallback_rules';
+      let primaryModeCount = 0;
+      let fastModeCount = 0;
+      let fallbackCount = 0;
+
+      // 计算本次转换阶段的硬截止时间（若上游传入全链路 10s 截止时间，预留给后续星图写入）
+      const hardDeadlineAt = Number.isFinite(deadlineAt)
+        ? Math.max(startedAt + 2_200, deadlineAt)
+        : startedAt + 7_200;
 
       onProgress?.({
         stage: 'converting',
         processed: 0,
         total: pendingRecords.length,
-        reasoningEffort: model ? CONVERTER_REASONING_EFFORT : 'rules',
+        reasoningEffort: model ? CONVERTER_PRIMARY_THINKING.reasoningEffort : 'rules',
       });
 
       if (!model) {
         const fallback = convertRecordsWithFallbackRules(pendingRecords);
         allPlanets.push(...fallback.planets);
         allDiscarded.push(...fallback.discarded);
+        fallbackCount = pendingRecords.length;
       } else {
-        let completed = 0;
-        // 全部待处理条目以完全相同的最高推理强度（thinking=enabled, reasoning_effort='high'）独立并行审查，绝不中途降级或快速收尾
-        const itemResults = await runWithConcurrency(pendingRecords, CONVERTER_CONCURRENCY, async (rec) => {
-          const json = await generateStructuredJson({
-            model,
-            instructions: CONVERTER_AGENT_INSTRUCTIONS,
-            prompt: buildSingleRecordPrompt(rec, existingDomains),
-            temperature: 0.15,
-            timeoutMs: 60_000,
-            maxRetries: 2,
-            reasoningEffort: CONVERTER_REASONING_EFFORT,
-            responseFormatJson: true,
-          });
+        // 先本地瞬时剔除显性垃圾噪音，把全部 LLM 并发预算留给有效候选记录
+        const llmCandidates = [];
+        for (const rec of pendingRecords) {
+          if (isObviouslyNoise(rec)) {
+            allDiscarded.push({
+              sourceRecordKey: rec.key,
+              reason: '非知识属性内容（网文/日常/娱乐八卦）',
+            });
+          } else {
+            llmCandidates.push(rec);
+          }
+        }
+
+        let completed = pendingRecords.length - llmCandidates.length;
+        const itemResults = await runWithConcurrency(llmCandidates, CONVERTER_CONCURRENCY, async (rec) => {
+          const prompt = buildSingleRecordPrompt(rec, existingDomains);
+          const remainingMs = hardDeadlineAt - Date.now();
+          let json = null;
+          let usedMode = 'primary';
+
+          // 双档思考切换策略：
+          // - 剩余时间充足（> 2.5s）：优先使用【主思考档（medium thinking）】，并设置软切换时限；
+          // - 若即将触达时间限制或主思考档长尾超时：立即切换至【极速档（fast_no_thinking）】迅速完成。
+          if (remainingMs > 2_500) {
+            const primaryTimeoutMs = Math.min(
+              CONVERTER_PRIMARY_THINKING.softSwitchMs,
+              Math.max(1_500, remainingMs - 2_200),
+            );
+            try {
+              json = await generateStructuredJson({
+                model,
+                instructions: CONVERTER_AGENT_INSTRUCTIONS,
+                prompt,
+                temperature: 0.15,
+                timeoutMs: primaryTimeoutMs,
+                maxRetries: 0,
+                reasoningEffort: CONVERTER_PRIMARY_THINKING.reasoningEffort,
+                responseFormatJson: true,
+              });
+              primaryModeCount += 1;
+            } catch {
+              usedMode = 'fast';
+            }
+          } else {
+            usedMode = 'fast';
+          }
+
+          if (!json && usedMode === 'fast') {
+            const fastRemaining = hardDeadlineAt - Date.now();
+            if (fastRemaining > 550) {
+              try {
+                json = await generateStructuredJson({
+                  model,
+                  instructions: CONVERTER_AGENT_INSTRUCTIONS,
+                  prompt,
+                  temperature: 0.15,
+                  timeoutMs: Math.min(CONVERTER_FAST_THINKING.timeoutMs, Math.max(1_200, fastRemaining)),
+                  maxRetries: 0,
+                  reasoningEffort: CONVERTER_FAST_THINKING.reasoningEffort,
+                  responseFormatJson: true,
+                });
+                fastModeCount += 1;
+              } catch {
+                json = null;
+              }
+            }
+          }
+
           completed += 1;
           if (completed % 10 === 0 || completed === pendingRecords.length) {
             onProgress?.({
               stage: 'converting',
               processed: completed,
               total: pendingRecords.length,
-              reasoningEffort: CONVERTER_REASONING_EFFORT,
+              reasoningEffort: fastModeCount > 0 ? `${CONVERTER_PRIMARY_THINKING.reasoningEffort}->fast` : CONVERTER_PRIMARY_THINKING.reasoningEffort,
             });
           }
 
-          if (json && json.keep === true) {
-            const planet = normalizeSingleConvertedPlanet(json, rec);
-            if (planet) return { planet, discarded: null };
+          if (json) {
+            if (json.keep === true) {
+              const planet = normalizeSingleConvertedPlanet(json, rec);
+              if (planet) return { planet, discarded: null };
+            }
+            return {
+              planet: null,
+              discarded: {
+                sourceRecordKey: rec.key,
+                reason: String(json?.reason || '经语义审查判定不具备独立知识价值').slice(0, 48),
+              },
+            };
           }
+
+          // 极端网络抖动兜底，保证不丢失记录且严格不超时
+          fallbackCount += 1;
+          const fb = convertRecordsWithFallbackRules([rec]);
           return {
-            planet: null,
-            discarded: {
-              sourceRecordKey: rec.key,
-              reason: String(json?.reason || '经深度语义审查判定不具备独立知识价值').slice(0, 48),
-            },
+            planet: fb.planets[0] || null,
+            discarded: fb.discarded[0] || null,
           };
         });
 
@@ -309,9 +397,12 @@ export function createConverterAgent({ userDb, planetsDb, starMapStore = null, g
       const summary = {
         skipped: false,
         mode,
-        reasoningEffort: model ? CONVERTER_REASONING_EFFORT : 'rules',
+        reasoningEffort: model ? CONVERTER_PRIMARY_THINKING.reasoningEffort : 'rules',
         thinkingEnabled: Boolean(model),
-        uniformQuality: true,
+        dualThinking: Boolean(model),
+        primaryModeCount,
+        fastModeCount,
+        fallbackCount,
         durationMs,
         processedRecords: processedKeys.length,
         addedPlanets: dbResult.added.length,

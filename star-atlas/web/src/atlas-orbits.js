@@ -31,40 +31,120 @@ function copyPoint(out,p) {
   return out;
 }
 
-// 只用于已生成主星的展示星域。输入为新布局的前端节点，不改写星球库坐标。
+// 遵循天文学提丢斯-波得对数轨道壳层与三维和谐倾斜轨道面族（浑天仪多平面共振结构）：
+// - 打破单平面共面束缚，使星球优雅分布在主恒星周围的完整三维空间中（赤道黄道带 + 升/降倾斜共振面 + 高纬极光环）；
+// - 对每颗行星在其所属轨道壳层上搜索三维空间最宽敞空位（兼顾三维最小净空、镜头正面分离度与上下半球视觉均衡）；
+// - 严格满足开普勒第三定律（内快外慢 ω ∝ r^-1.5）与径向壳层不碰撞约束，且多次调用严格幂等。
 export function layoutAtlasOrbits(nodes, skyId) {
   const star = nodes.find(node => node.isMainStar);
   if (!star) return 0;
   const radius = Math.max(36, Math.min(96, (Number(star.reserveRadius) || 96) * .75));
   star.atlasWorldRadius = radius;
   const planets = nodes.filter(node => node !== star);
-  const distance = node => Math.hypot(node.pos.x-star.pos.x,node.pos.y-star.pos.y,node.pos.z-star.pos.z);
-  // 原有内外顺序和领域归属分别决定公转半径和轨道面。
-  planets.sort((a,b) => distance(a)-distance(b) || String(a.id).localeCompare(String(b.id)));
-  const inclination = .46 + .17 * seedFraction(skyId + '/opening');
-  const roll = .14 + .12 * seedFraction(skyId + '/roll');
-  const cr = Math.cos(roll), sr = Math.sin(roll);
-  const inner = Math.max(4.5, (Number(star.reserveRadius) || 96)/radius + .5);
+  const distance = node => Math.hypot(node.pos.x - star.pos.x, node.pos.y - star.pos.y, node.pos.z - star.pos.z);
+  // 保留原有内外径向排序，确保高权/内轨与外轨层次稳定
+  planets.sort((a, b) => distance(a) - distance(b) || String(a.id).localeCompare(String(b.id)));
+
+  const inner = Math.max(4.5, (Number(star.reserveRadius) || 96) / radius + .5);
   const outer = Math.max(inner, Math.min(12.5, 5.2 + 2 * Math.log1p(planets.length)));
-  // 首颗行星从轨道升交点附近展开，宽幅视窗可利用主星右侧的远景空间。
-  const start = .16 * seedFraction(skyId + '/longitude');
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  const baseLon = TAU * seedFraction(skyId + '/ascending-node');
+
+  // 四组和谐的三维倾斜天文轨道面族（按黄金角与 120° 交错升交点，既有空间立体感又保持和谐秩序）
+  const familySpecs = [
+    { incl: 0.28, nodeOffset: 0 },                   // ~16° 主黄道安定带
+    { incl: 0.74, nodeOffset: (TAU / 3) },           // ~42° 升交倾斜共振轨道面
+    { incl: 0.96, nodeOffset: (TAU * 2) / 3 },       // ~55° 降交倾斜共振轨道面
+    { incl: 1.20, nodeOffset: TAU / 6 },             // ~69° 高纬极冠星环
+  ];
+
+  // 为每个知识分支/领域分配一致的基准轨道面，同时在单领域星域中按壳层韵律交错展开，避免塌缩为平面
+  const groupIndexMap = new Map();
+  for (const node of planets) {
+    const groupKey = String(node.branchName || node.sources?.domain || node.domain || 'default');
+    if (!groupIndexMap.has(groupKey)) groupIndexMap.set(groupKey, groupIndexMap.size);
+  }
+  const multiGroup = groupIndexMap.size > 1;
+  const placed = [];
+
   for (const [i, node] of planets.entries()) {
     const domain = node.sources?.domain || node.domain || '';
+    const groupKey = String(node.branchName || domain || 'default');
+    const groupIdx = groupIndexMap.get(groupKey) || 0;
     const key = skyId + '/' + domain;
-    const tilt = inclination + (seedFraction(key + '/tilt')-.5)*.17
-      + (seedFraction(key + '/' + node.id + '/tilt')-.5)*.07;
-    const st = Math.sin(tilt), ct = Math.cos(tilt);
-    const phase = start + goldenAngle*i + (seedFraction(key+'/'+node.id)-.5)*.48;
-    const rank = i / Math.max(1, planets.length-1);
-    const orbitRadius = radius * inner * (outer/inner)**rank;
-    const across = orbitRadius*Math.cos(phase), along = orbitRadius*Math.sin(phase);
-    node.pos = {
-      x: star.pos.x + cr*across - sr*st*along,
-      y: star.pos.y + sr*across + cr*st*along,
-      z: star.pos.z - ct*along,
-    };
-    node.atlasOrbitNormal = {x:-sr*ct,y:cr*ct,z:st};
+
+    // 轨道面族分配：多分支时同分支凝聚在相近倾角族，单分支时沿壳层韵律分布到 4 组倾斜轨道面
+    const famIdx = multiGroup
+      ? (groupIdx + Math.floor(i / Math.max(2, groupIndexMap.size))) % familySpecs.length
+      : i % familySpecs.length;
+    const spec = familySpecs[famIdx];
+
+    // 加入微幅自然进动扰动（±4.5°），既保留天文轨道面秩序又避免机械僵硬
+    const incl = spec.incl + (seedFraction(key + '/' + node.id + '/incl') - .5) * .16;
+    const omega = baseLon + spec.nodeOffset + (seedFraction(key + '/node') - .5) * .28;
+
+    const cosO = Math.cos(omega), sinO = Math.sin(omega);
+    const cosI = Math.cos(incl), sinI = Math.sin(incl);
+    // 轨道平面标准正交基：(uVec, vVec) 张成过主星心的倾斜轨道平面，normal = vVec × uVec 为严格单位法向量
+    const uVec = { x: cosO, y: 0, z: sinO };
+    const vVec = { x: -sinO * cosI, y: sinI, z: cosO * cosI };
+    const normal = { x: sinO * sinI, y: cosI, z: -cosO * sinI };
+
+    const rank = i / Math.max(1, planets.length - 1);
+    const orbitRadius = radius * inner * (outer / inner) ** rank;
+
+    // 在当前三维倾斜轨道圆上搜索 36 个候选相位，挑选最合适、最均衡的三维空位
+    const idealPhase = (baseLon * 0.5 + goldenAngle * (i + 1) + (seedFraction(key + '/' + node.id + '/ph') - .5) * .35) % TAU;
+    const upperCount = placed.filter(p => p.y >= star.pos.y).length;
+    const lowerCount = placed.length - upperCount;
+    const preferUpper = upperCount <= lowerCount ? 1 : -1;
+
+    let bestPos = null;
+    let bestScore = -Infinity;
+    const candidates = 36;
+
+    for (let c = 0; c < candidates; c++) {
+      const phase = idealPhase + (c / candidates) * TAU;
+      const cp = Math.cos(phase), sp = Math.sin(phase);
+      const cand = {
+        x: star.pos.x + orbitRadius * (cp * uVec.x + sp * vVec.x),
+        y: star.pos.y + orbitRadius * (sp * vVec.y),
+        z: star.pos.z + orbitRadius * (cp * uVec.z + sp * vVec.z),
+      };
+
+      let min3d = Infinity;
+      let min2d = Infinity;
+      for (const p of placed) {
+        const dx = cand.x - p.x;
+        const dy = cand.y - p.y;
+        const dz = cand.z - p.z;
+        const d3 = Math.hypot(dx, dy, dz);
+        const d2 = Math.hypot(dx, dy);
+        if (d3 < min3d) min3d = d3;
+        if (d2 < min2d) min2d = d2;
+      }
+
+      const norm3d = Number.isFinite(min3d) ? Math.min(min3d / orbitRadius, 1.35) : 1.0;
+      const norm2d = Number.isFinite(min2d) ? Math.min(min2d / orbitRadius, 1.15) : 0.9;
+      // 柔和鼓励上下半球立体均衡，并避免全部挤在恒星正前后遮挡视线
+      const relY = (cand.y - star.pos.y) / orbitRadius;
+      const hemiScore = relY * preferUpper > 0 ? 0.14 * Math.min(1, Math.abs(relY) * 1.4) : 0;
+      const silhouetteClear = Math.hypot(cand.x - star.pos.x, cand.y - star.pos.y) / orbitRadius;
+      const lineOfSightBonus = silhouetteClear > 0.34 ? 0.10 : -0.18;
+      // 轻柔贴合黄金角相位序列，使星体较少时也呈现优雅螺旋美感
+      const phaseDiff = Math.abs(Math.atan2(Math.sin(phase - idealPhase), Math.cos(phase - idealPhase)));
+      const goldenTie = 0.08 * (1 - phaseDiff / Math.PI);
+
+      const score = norm3d * 1.30 + norm2d * 0.45 + hemiScore + lineOfSightBonus + goldenTie;
+      if (score > bestScore) {
+        bestScore = score;
+        bestPos = cand;
+      }
+    }
+
+    node.pos = bestPos;
+    node.atlasOrbitNormal = normal;
+    placed.push(bestPos);
   }
   return radius;
 }

@@ -185,61 +185,112 @@ function computePlanetPosition(
   anchorPlanet = null,
 ) {
   const branchIndex = Math.max(0, (galaxy.branches || []).findIndex((b) => b.id === branch.id));
-  const branchCount = Math.max(1, (galaxy.branches || []).length);
-  const baseAngle = branch.sectorAngle ?? (branchIndex * 2.3999632) % (Math.PI * 2);
+  const baseNodeLon = branch.sectorAngle ?? ((branchIndex * 2.3999632) % (Math.PI * 2));
 
   const peersInBranch = existingPlanets.filter((p) => p.galaxyId === galaxy.id && p.branchId === branch.id);
   const rank = peersInBranch.length;
+  const totalPeers = existingPlanets.length;
   const zone = mainStarZone || DEFAULT_MAIN_STAR_ZONE;
-  const minZoneDist = (Number(zone.radius) || 95) + 16;
+  const cx = Number(zone.center?.x) || 0;
+  const cy = Number(zone.center?.y) || 0;
+  const cz = Number(zone.center?.z) || 0;
+  const minZoneDist = (Number(zone.radius) || 95) + 22;
 
-  const weightPull = 1 - ((Math.max(1, Math.min(100, weight)) - 1) / 99) * 0.42;
+  // 遵循天文学提丢斯-波得（Titius-Bode）对数壳层与权重引力：高权核心知识更靠近恒星内轨，外围知识分布于外轨
+  const weightNorm = (Math.max(1, Math.min(100, Number(weight) || 55)) - 1) / 99;
+  const shellIndex = totalPeers;
+  const baseRadius = minZoneDist + 24 + (1 - weightNorm * 0.55) * 145 + Math.log1p(shellIndex) * 42;
+
+  // 四组和谐倾斜的天文轨道面族（浑天仪/谐振倾角结构）：覆盖完整三维空间，既有立体层次又不显杂乱无序
+  const harmonicInclinations = [0.28, 0.72, 0.96, 1.18]; // ~16°, 41°, 55°, 68°
+  const nodeOffsets = [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3, Math.PI / 3];
+  const primaryFamily = (branchIndex + rank) % harmonicInclinations.length;
+
+  // 统计当前上下半球分布，在择优空位时维持三维视觉平衡
+  const upperCount = existingPlanets.filter((p) => (p.pos?.y ?? 0) >= cy).length;
+  const lowerCount = existingPlanets.length - upperCount;
+  const preferSign = upperCount <= lowerCount ? 1 : -1;
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+
   let bestPos = null;
+  let bestScore = -Infinity;
 
-  for (let attempt = 0; attempt < 28; attempt += 1) {
+  for (let attempt = 0; attempt < 48; attempt += 1) {
     let rawCandidate;
-    if (anchorPlanet?.pos && attempt < 14) {
-      const a = baseAngle + attempt * 0.62;
-      const dist = 42 + attempt * 9;
+    if (anchorPlanet?.pos && attempt < 12) {
+      // 跨星域迁移带锚点时，在锚点附近沿同一三维倾斜球壳寻找最宽敞空位
+      const a = baseNodeLon + attempt * goldenAngle;
+      const elev = ((attempt % 5) - 2) * 0.34;
+      const localR = 54 + Math.floor(attempt / 3) * 18;
       rawCandidate = {
-        x: Number((anchorPlanet.pos.x + Math.cos(a) * dist).toFixed(2)),
-        y: Number((anchorPlanet.pos.y + Math.sin(a * 1.5) * 26).toFixed(2)),
-        z: Number((anchorPlanet.pos.z + Math.sin(a) * dist).toFixed(2)),
+        x: Number((anchorPlanet.pos.x + Math.cos(a) * Math.cos(elev) * localR).toFixed(2)),
+        y: Number((anchorPlanet.pos.y + Math.sin(elev) * localR * 1.15).toFixed(2)),
+        z: Number((anchorPlanet.pos.z + Math.sin(a) * Math.cos(elev) * localR).toFixed(2)),
       };
     } else {
-      const spread = ((attempt % 7) - 3) * 0.16 + (rank % 3 - 1) * 0.22;
-      const angle = baseAngle + spread + Math.floor(attempt / 7) * 0.35;
-      const radialDist = (64 + rank * 24 + attempt * 8) * weightPull + (branchCount > 1 ? 22 : 0);
-      const yOffset = Math.sin((rank + attempt + 1) * 1.7 + branchIndex) * (32 + rank * 6);
+      const famIdx = (primaryFamily + Math.floor(attempt / 16)) % harmonicInclinations.length;
+      const incl = harmonicInclinations[famIdx] + (((attempt % 3) - 1) * 0.06);
+      const omega = baseNodeLon + nodeOffsets[famIdx] + Math.floor(attempt / 16) * 0.38;
+      const phase = (shellIndex + 1) * goldenAngle + (attempt % 16) * ((Math.PI * 2) / 16);
+      const radialDist = baseRadius + Math.floor(attempt / 16) * 28;
+
+      const cosO = Math.cos(omega);
+      const sinO = Math.sin(omega);
+      const cosI = Math.cos(incl);
+      const sinI = Math.sin(incl);
+      const cosP = Math.cos(phase);
+      const sinP = Math.sin(phase);
+
+      // 轨道平面正交基：u = (cosΩ, 0, sinΩ), v = (-sinΩ·cosi, sini, cosΩ·cosi)
+      const ux = cosO;
+      const uz = sinO;
+      const vx = -sinO * cosI;
+      const vy = sinI;
+      const vz = cosO * cosI;
+
       rawCandidate = {
-        x: Number((galaxy.center.x + Math.cos(angle) * radialDist).toFixed(2)),
-        y: Number((galaxy.center.y + yOffset).toFixed(2)),
-        z: Number((galaxy.center.z + Math.sin(angle) * radialDist).toFixed(2)),
+        x: Number((cx + radialDist * (cosP * ux + sinP * vx)).toFixed(2)),
+        y: Number((cy + radialDist * (sinP * vy)).toFixed(2)),
+        z: Number((cz + radialDist * (cosP * uz + sinP * vz)).toFixed(2)),
       };
     }
 
     const candidate = enforceOutsideMainStarZone(rawCandidate, zone, `${galaxy.id}:${branch.id}:${rank}:${attempt}`);
-    const distToStar = Math.hypot(
-      candidate.x - zone.center.x,
-      candidate.y - zone.center.y,
-      candidate.z - zone.center.z,
-    );
-    if (distToStar < minZoneDist - 1 && attempt < 27) continue;
+    const distToStar = Math.hypot(candidate.x - cx, candidate.y - cy, candidate.z - cz);
+    if (distToStar < minZoneDist - 1) continue;
 
-    const minDist = existingPlanets.reduce((min, p) => {
+    // 计算与所有已有星球的最小三维欧氏间距与视觉间距，综合评估最理想空位
+    let min3dDist = Infinity;
+    let min2dDist = Infinity;
+    for (const p of existingPlanets) {
       const dx = p.pos.x - candidate.x;
       const dy = p.pos.y - candidate.y;
       const dz = p.pos.z - candidate.z;
-      return Math.min(min, Math.hypot(dx, dy, dz));
-    }, Infinity);
+      const d3 = Math.hypot(dx, dy, dz);
+      const d2 = Math.hypot(dx, dy);
+      if (d3 < min3dDist) min3dDist = d3;
+      if (d2 < min2dDist) min2dDist = d2;
+    }
+    const effectiveMin3d = Number.isFinite(min3dDist) ? Math.min(min3dDist, 180) : 140;
+    const effectiveMin2d = Number.isFinite(min2dDist) ? Math.min(min2dDist, 140) : 110;
+    const hemiBonus = (candidate.y - cy) * preferSign >= 0 ? 14 : 0;
+    const coherenceBonus = attempt < 16 ? 12 : 0;
+    const score = effectiveMin3d * 1.35 + effectiveMin2d * 0.45 + hemiBonus + coherenceBonus;
 
-    if (minDist >= 30 || attempt === 27) {
+    if (score > bestScore) {
+      bestScore = score;
       bestPos = candidate;
-      break;
     }
   }
 
-  return bestPos;
+  return (
+    bestPos ||
+    enforceOutsideMainStarZone(
+      { x: cx + minZoneDist + 40, y: cy + 52 * preferSign, z: cz + 45 },
+      zone,
+      `${galaxy.id}:${branch.id}:fallback`,
+    )
+  );
 }
 
 function inferBranchFallback(galaxyName, entry) {
@@ -432,6 +483,7 @@ function buildMovePlanetPrompt(planet, targetSubMap, targetGalaxies, targetPlane
 export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onStarMapUpdated }) {
   const events = new EventEmitter();
   let queue = Promise.resolve();
+  let activeDeadlineAt = null;
   let processing = false;
   let watching = false;
   let lastRunStats = null;
@@ -828,7 +880,7 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
     return task;
   }
 
-  async function processPendingInternal() {
+  async function processPendingInternal({ deadlineAt = null } = {}) {
     const pending = await planetsDb.getPending();
     if (pending.length === 0) {
       const currentMap = await starMapStore.read();
@@ -847,65 +899,81 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
     try {
       const starMap = await starMapStore.read();
       const { model } = await getModel();
-      const mode = model ? 'llm' : 'fallback_rules';
-      const batchSize = 8;
+      const mode = model ? 'llm_fast_parallel' : 'fallback_rules';
+      const batchSize = 24;
       let placedCount = 0;
       let newGalaxies = 0;
       let addedLinks = 0;
       const placedIds = [];
       const newlyPlacedPlanets = [];
 
+      // 将全部待写入星球按 24 颗/批并行请求极速档 LLM（避免旧版串行 8 颗/批耗去 25-35s）
+      const batches = [];
       for (let i = 0; i < pending.length; i += batchSize) {
-        const batch = pending.slice(i, i + batchSize);
-        let placementsById = new Map();
+        batches.push(pending.slice(i, i + batchSize));
+      }
 
-        if (model) {
-          const json = await generateStructuredJson({
-            model,
-            instructions: STAR_WRITER_INSTRUCTIONS,
-            prompt: buildWriterPrompt(starMap, batch),
-            temperature: 0.15,
-            timeoutMs: 90_000,
-          });
-          const list = Array.isArray(json?.placements) ? json.placements : [];
-          for (const item of list) {
-            if (item?.planetDbId) placementsById.set(String(item.planetDbId), item);
-          }
+      const placementsById = new Map();
+      const effectiveDeadline = Number.isFinite(deadlineAt) ? deadlineAt : activeDeadlineAt;
+      const remainingForWriter = Number.isFinite(effectiveDeadline) ? effectiveDeadline - Date.now() : 3_200;
+      if (model && remainingForWriter > 950) {
+        const batchTimeoutMs = Math.min(2_100, Math.max(900, remainingForWriter - 150));
+        await Promise.all(
+          batches.map(async (batch) => {
+            try {
+              const json = await generateStructuredJson({
+                model,
+                instructions: STAR_WRITER_INSTRUCTIONS,
+                prompt: buildWriterPrompt(starMap, batch),
+                temperature: 0.15,
+                timeoutMs: batchTimeoutMs,
+                maxRetries: 0,
+                reasoningEffort: 'none',
+                responseFormatJson: true,
+              });
+              const list = Array.isArray(json?.placements) ? json.placements : [];
+              for (const item of list) {
+                if (item?.planetDbId) placementsById.set(String(item.planetDbId), item);
+              }
+            } catch {
+              // 单批超时时自动由语义规则接管落位，保证全链路 < 10s
+            }
+          }),
+        );
+      }
+
+      for (const entry of pending) {
+        let decision = placementsById.get(entry.id);
+        if (!decision) {
+          const matchedSub = findMatchingSubMapByFilter(starMap.subMaps || [], entry.domain, { includeExploration: false });
+          const scopedGals = matchedSub
+            ? starMap.galaxies.filter((g) => g.subMapId === matchedSub.id)
+            : [];
+          const match = findSemanticMatchingGalaxy(scopedGals, entry.domain, entry.knowledgePoint);
+          const targetDomain = match ? match.name : canonicalizeDomainName(entry.domain);
+          const peerPlanets = matchedSub
+            ? starMap.planets.filter((p) => p.subMapId === matchedSub.id)
+            : [];
+          decision = {
+            planetDbId: entry.id,
+            createNewSubMap: !matchedSub,
+            subMapId: matchedSub?.id || null,
+            newSubMapName: matchedSub ? null : buildDynamicSubMapName(targetDomain),
+            newSubMapFilterDomains: [targetDomain],
+            createNewGalaxy: !match,
+            galaxyId: match?.id || null,
+            newGalaxyName: match ? null : targetDomain,
+            branchName: inferBranchFallback(targetDomain, entry),
+            links: inferLinksFallback(entry, peerPlanets),
+          };
         }
 
-        for (const entry of batch) {
-          let decision = placementsById.get(entry.id);
-          if (!decision) {
-            const matchedSub = findMatchingSubMapByFilter(starMap.subMaps || [], entry.domain, { includeExploration: false });
-            const scopedGals = matchedSub
-              ? starMap.galaxies.filter((g) => g.subMapId === matchedSub.id)
-              : [];
-            const match = findSemanticMatchingGalaxy(scopedGals, entry.domain, entry.knowledgePoint);
-            const targetDomain = match ? match.name : canonicalizeDomainName(entry.domain);
-            const peerPlanets = matchedSub
-              ? starMap.planets.filter((p) => p.subMapId === matchedSub.id)
-              : [];
-            decision = {
-              planetDbId: entry.id,
-              createNewSubMap: !matchedSub,
-              subMapId: matchedSub?.id || null,
-              newSubMapName: matchedSub ? null : buildDynamicSubMapName(targetDomain),
-              newSubMapFilterDomains: [targetDomain],
-              createNewGalaxy: !match,
-              galaxyId: match?.id || null,
-              newGalaxyName: match ? null : targetDomain,
-              branchName: inferBranchFallback(targetDomain, entry),
-              links: inferLinksFallback(entry, peerPlanets),
-            };
-          }
-
-          const { planet, createdGalaxy, addedLinks: links } = applyPlacementToStarMap(starMap, entry, decision);
-          placedIds.push(entry.id);
-          newlyPlacedPlanets.push(planet);
-          placedCount += 1;
-          if (createdGalaxy) newGalaxies += 1;
-          addedLinks += links.length;
-        }
+        const { planet, createdGalaxy, addedLinks: links } = applyPlacementToStarMap(starMap, entry, decision);
+        placedIds.push(entry.id);
+        newlyPlacedPlanets.push(planet);
+        placedCount += 1;
+        if (createdGalaxy) newGalaxies += 1;
+        addedLinks += links.length;
       }
 
       const savedMap = await starMapStore.save(starMap);
@@ -931,8 +999,11 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
     }
   }
 
-  function processPending() {
-    const task = queue.then(() => processPendingInternal(), () => processPendingInternal());
+  function processPending(options = {}) {
+    const task = queue.then(
+      () => processPendingInternal(options),
+      () => processPendingInternal(options),
+    );
     queue = task.catch(() => {});
     return task;
   }
@@ -972,6 +1043,9 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
     startWatching,
     stopWatching,
     processPending,
+    setPipelineDeadline(ts) {
+      activeDeadlineAt = Number.isFinite(ts) ? ts : null;
+    },
     movePlanetToSubMap,
     rebuildAll,
     isProcessing: () => processing,

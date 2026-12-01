@@ -12,8 +12,8 @@ import { HistoryError, createDetailCache, parseHistoryJson, resolveReadDateInfo 
 import { DEFAULT_SETTINGS, rankRecords, trimToLimit, validateSettings } from './record-ranking.mjs';
 import { collectSelectedData } from './zhihu-sources.mjs';
 
-export const INITIAL_BUDGET_MS = 15_000;
-export const INCREMENTAL_BUDGET_MS = 10_000;
+export const INITIAL_BUDGET_MS = 10_000;
+export const INCREMENTAL_BUDGET_MS = 8_000;
 
 export function createBrowserGateway(profileDirectory, channel = 'auto') {
   let context = null;
@@ -686,16 +686,16 @@ export function createCollectorService({
 
         const isIncremental = previousRecords.length > 0;
         const budgetMs = isIncremental ? INCREMENTAL_BUDGET_MS : INITIAL_BUDGET_MS;
-        // 留出浏览器连接与落库余量，把详情补全严格限制在预算内
+        // 将详情补全严格控制在 2.4s 内，为后续双档思考分类与并行星图写入留足时间（全链路 < 10s）
         const elapsedBeforeCollect = Date.now() - startedAt;
-        const enrichBudgetMs = Math.max(1500, budgetMs - elapsedBeforeCollect - 2500);
+        const enrichBudgetMs = Math.min(2_400, Math.max(800, budgetMs - elapsedBeforeCollect - 6_500));
 
         const { items, newRecordCount, mode } = await collectSelectedData(activeGw, owner, settings, {
           cache: detailCache,
           previous: settings.history && previousRecords.length > 0 ? { records: previousRecords } : undefined,
-          concurrency: 6,
-          batchPauseMs: useDemo ? 0 : 120,
-          pagePauseMs: useDemo ? 0 : 120,
+          concurrency: 12,
+          batchPauseMs: useDemo ? 0 : 25,
+          pagePauseMs: useDemo ? 0 : 35,
           enrichBudgetMs,
           progress(kind, count) {
             stage = kind;
@@ -714,26 +714,32 @@ export function createCollectorService({
           syncedAt,
         });
 
-        const durationMs = Date.now() - startedAt;
+        const fetchDurationMs = Date.now() - startedAt;
         const syncStats = {
           mode,
           source: snapshot.source,
-          durationMs,
+          startedAt,
+          fetchDurationMs,
+          durationMs: fetchDurationMs,
           budgetMs,
-          withinBudget: durationMs <= budgetMs,
+          withinBudget: fetchDurationMs <= budgetMs,
           fetchedCount: snapshot.records.length,
           newCount: newRecordCount,
           excludedCount: snapshot.excluded.length,
           completedAt: syncedAt,
         };
 
-        const savedDb = await userDb.saveSnapshot(snapshot, { syncStats });
+        let savedDb = await userDb.saveSnapshot(snapshot, { syncStats });
         stage = 'completed';
         onProgress?.({ stage, fetched: snapshot.records.length, syncStats });
 
         if (onSyncComplete) {
-          // 采集完成后同步触发下游（画像 Agent 绑定更新 + 数据转换 Agent）
-          await onSyncComplete({ userDbData: savedDb, syncStats });
+          // 采集完成后同步触发下游（画像 Agent + 双档思考转换 Agent + 并行星图写入 Agent）
+          const finalStats = await onSyncComplete({ userDbData: savedDb, syncStats });
+          if (finalStats && typeof finalStats === 'object') {
+            Object.assign(syncStats, finalStats);
+            savedDb = await userDb.saveSnapshot(snapshot, { syncStats });
+          }
         }
 
         return { userDbData: savedDb, syncStats };

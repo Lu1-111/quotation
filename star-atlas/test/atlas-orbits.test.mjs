@@ -61,7 +61,7 @@ test('探索星域单星缓慢漂浮，多星绕原始重心运动，不将知�
   assert.ok(distance(sample(a,7),a.pos)>1);
 });
 
-test('成形星域保留原有内外顺序，行星处于稀疏的倾斜轨道，周期按相对轨道半径标定', () => {
+test('成形星域保留原有内外顺序，行星分布于三维和谐倾斜轨道面族，周期按开普勒第三定律标定', () => {
   const sun = {...main, pos:{...main.pos}};
   const planets = Array.from({length:7}, (_,i)=>planet('p'+i,110+i*22,14,0));
   const nodes = [sun,...planets];
@@ -70,11 +70,22 @@ test('成形星域保留原有内外顺序，行星处于稀疏的倾斜轨道�
   assert.equal(radius, sun.reserveRadius*.75);
   assert.ok(Math.abs(spans[0]-4.5)<1e-9);
   assert.ok(spans.at(-1)>9 && spans.at(-1)<10);
-  for (let i=1; i<spans.length; i++) {
-    assert.ok(spans[i]>spans[i-1]);
-    const n=planets[i].atlasOrbitNormal, previous=planets[i-1].atlasOrbitNormal;
-    assert.ok(n.x*previous.x+n.y*previous.y+n.z*previous.z > .98);
+  let minNormalDot = 1;
+  let minY = Infinity, maxY = -Infinity;
+  for (let i=0; i<spans.length; i++) {
+    if (i>0) {
+      assert.ok(spans[i]>spans[i-1]);
+      const n=planets[i].atlasOrbitNormal, previous=planets[i-1].atlasOrbitNormal;
+      minNormalDot = Math.min(minNormalDot, Math.abs(n.x*previous.x+n.y*previous.y+n.z*previous.z));
+    }
+    const rel = { x: planets[i].pos.x-sun.pos.x, y: planets[i].pos.y-sun.pos.y, z: planets[i].pos.z-sun.pos.z };
+    const n = planets[i].atlasOrbitNormal;
+    assert.ok(Math.abs(rel.x*n.x + rel.y*n.y + rel.z*n.z) < 1e-6, '每颗行星必须精确位于自身三维倾斜轨道平面内');
+    minY = Math.min(minY, rel.y);
+    maxY = Math.max(maxY, rel.y);
   }
+  assert.ok(minNormalDot < 0.88, `行星应分布于多个三维倾斜轨道面而非压扁在同一平面，实际最小法向点积 ${minNormalDot}`);
+  assert.ok(maxY - minY > radius * 3.0, `行星应充分展开于三维上下空间，实际 Y 轴跨度 ${maxY - minY}`);
   const original = structuredClone(nodes);
   layoutAtlasOrbits(nodes,'submap-tech');
   assert.deepEqual(nodes,original);

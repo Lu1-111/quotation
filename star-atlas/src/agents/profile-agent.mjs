@@ -160,7 +160,10 @@ export function createProfileAgent({ userDb, profileStore, getModel }) {
           instructions: PROFILE_AGENT_INSTRUCTIONS,
           prompt,
           temperature: 0.2,
-          timeoutMs: 90_000,
+          timeoutMs: 8_000,
+          maxRetries: 0,
+          reasoningEffort: 'none',
+          responseFormatJson: true,
         });
         parsed = normalizeProfileOutput(json);
       } else {

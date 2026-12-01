@@ -8,7 +8,7 @@
 
 import { graph as staticGraph } from "./quotation-case.js";
 
-import { createAtlasOrbits, layoutAtlasOrbits } from "./atlas-orbits.js?v=5";
+import { createAtlasOrbits, layoutAtlasOrbits } from "./atlas-orbits.js?v=6";
 import { createDeepSky } from "./deep-sky.js?v=6";
 import { createStellarRenderer } from "./stellar-surface.js?v=13";
 import { atlasFlightPose, atlasHomeCamera, atlasInspectCamera, atlasMovementPose, stellarWorldRadius } from "./atlas-framing.js";

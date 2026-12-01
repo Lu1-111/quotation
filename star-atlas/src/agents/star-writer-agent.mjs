@@ -190,35 +190,21 @@ export const PRESET_ORBIT_SPECS = Object.freeze([
   { index: 7, radiusOffset: 378, inclination: 0.873, ascendingNode: 2.880 },
 ]);
 
-function resolvePresetOrbitIndex(galaxy, branch, existingPlanets, anchorPlanet) {
-  // 1. 若有显式锚点星球且其已分配预设轨道，直接共轨排布
-  if (anchorPlanet && Number.isInteger(anchorPlanet.orbitIndex)) {
-    return Math.max(0, Math.min(MAX_SECTOR_ORBITS - 1, anchorPlanet.orbitIndex));
-  }
-  // 2. 若同一细分分支下已有星球分配了轨道，直接归入同一轨道
-  const sameBranchPeer = existingPlanets.find(
-    (p) => p.galaxyId === galaxy.id && p.branchId === branch.id && Number.isInteger(p.orbitIndex),
-  );
-  if (sameBranchPeer) {
-    return Math.max(0, Math.min(MAX_SECTOR_ORBITS - 1, sameBranchPeer.orbitIndex));
-  }
-  // 3. 若已有空余预设轨道（< 8 条），按序分配下一条空轨道；已满 8 条则并入同星系成员最少轨道
+function resolvePresetOrbitIndex(_galaxy, _branch, existingPlanets) {
+  // 随机分散至预设的 8 条三维轨道中，不再按关联锚点或同分支强行归入同一轨道
   const usedCounts = new Map();
   for (const p of existingPlanets) {
     if (Number.isInteger(p.orbitIndex)) {
       usedCounts.set(p.orbitIndex, (usedCounts.get(p.orbitIndex) || 0) + 1);
     }
   }
-  for (let idx = 0; idx < MAX_SECTOR_ORBITS; idx += 1) {
-    if (!usedCounts.has(idx)) return idx;
+  const pick = Math.floor(Math.random() * MAX_SECTOR_ORBITS);
+  const maxPerOrbit = Math.max(2, Math.ceil((existingPlanets.length + 1) / MAX_SECTOR_ORBITS) + 1);
+  if ((usedCounts.get(pick) || 0) < maxPerOrbit) {
+    return pick;
   }
-  const sameGalaxyOrbits = [...new Set(
-    existingPlanets
-      .filter((p) => p.galaxyId === galaxy.id && Number.isInteger(p.orbitIndex))
-      .map((p) => p.orbitIndex),
-  )];
-  const candidates = sameGalaxyOrbits.length > 0 ? sameGalaxyOrbits : Array.from({ length: MAX_SECTOR_ORBITS }, (_, i) => i);
-  return candidates.sort((a, b) => (usedCounts.get(a) || 0) - (usedCounts.get(b) || 0) || a - b)[0];
+  const candidates = Array.from({ length: MAX_SECTOR_ORBITS }, (_, i) => (pick + i) % MAX_SECTOR_ORBITS);
+  return candidates.sort((a, b) => (usedCounts.get(a) || 0) - (usedCounts.get(b) || 0))[0];
 }
 
 function computePlanetPosition(

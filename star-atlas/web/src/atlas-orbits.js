@@ -57,188 +57,49 @@ function orbitBasisFromSpec(spec) {
   };
 }
 
-function buildUndirectedAdj(planets) {
-  const idSet = new Set(planets.map(n => n.id));
-  const adj = new Map(planets.map(n => [n.id, new Set()]));
-  for (const n of planets) {
-    for (const dep of n.deps || []) {
-      if (dep !== n.id && idSet.has(dep)) {
-        adj.get(n.id).add(dep);
-        adj.get(dep).add(n.id);
-      }
-    }
-  }
-  return adj;
-}
+// 将星域内所有行星随机分散到预设的至多 8 条三维天文轨道（不再按细分领域或关联连线强行归轨）：
+// - 每颗星球按稳定随机哈希独立落入 0..7 号预设轨道，不依赖分支或连线关系；
+// - 当单轨过于拥挤时自动溢流至较空轨道，保证三维空间疏密美观、层次错落，且多次调用严格幂等。
+function assignPlanetsRandomlyToOrbits(planets, skyId) {
+  const buckets = Array.from({ length: MAX_SECTOR_ORBITS }, (_, index) => ({
+    index,
+    members: [],
+  }));
+  if (planets.length === 0) return buckets;
 
-function sharedTokenScore(a, b) {
-  const sa = String(a || '').replace(/\s+/g, '');
-  const sb = String(b || '').replace(/\s+/g, '');
-  if (!sa || !sb) return 0;
-  if (sa === sb) return 6;
-  let hits = 0;
-  for (let i = 0; i < sa.length - 1; i++) {
-    const gram = sa.slice(i, i + 2);
-    if (sb.includes(gram)) hits += 1;
-  }
-  return Math.min(4, hits);
-}
-
-// 将星域内所有行星按“细分领域相近 + 关联连线密切”聚类到至多 8 条预设轨道
-function clusterPlanetsIntoOrbits(planets, adj, distanceOf) {
-  if (planets.length === 0) return [];
-
-  // 1. 先按显式细分领域（domain + branchName/branchId）建立初始簇
-  const byGroup = new Map();
-  for (const node of planets) {
-    const domain = String(node.sources?.domain || node.domain || '').trim();
-    const branch = String(node.sources?.branchName || node.branchName || node.branchId || '').trim();
-    const key = branch ? `${domain}::${branch}` : domain ? `${domain}::__main__` : '__default__';
-    if (!byGroup.has(key)) {
-      byGroup.set(key, { key, domain, branch, members: [] });
-    }
-    byGroup.get(key).members.push(node);
-  }
-
-  let clusters = [...byGroup.values()];
-
-  // 若全部行星属于同一未细分标签，则优先按直接连线连通分量分轨；若仍无连线且数量较多，按内外径向层次有序分为多条预设轨道
-  if (clusters.length === 1 && planets.length > 1) {
-    const visited = new Set();
-    const comps = [];
-    for (const node of planets) {
-      if (visited.has(node.id)) continue;
-      const queue = [node];
-      const members = [];
-      visited.add(node.id);
-      while (queue.length) {
-        const cur = queue.shift();
-        members.push(cur);
-        for (const nbId of adj.get(cur.id) || []) {
-          if (visited.has(nbId)) continue;
-          const nb = planets.find(p => p.id === nbId);
-          if (nb) {
-            visited.add(nb.id);
-            queue.push(nb);
-          }
-        }
-      }
-      comps.push({
-        key: `${clusters[0].key}#c${comps.length}`,
-        domain: clusters[0].domain,
-        branch: clusters[0].branch,
-        members,
-      });
-    }
-
-    const hasExplicitLinks = [...adj.values()].some(s => s.size > 0);
-    if (hasExplicitLinks && comps.length > 1) {
-      clusters = comps;
-    } else if (!hasExplicitLinks && planets.length >= 2) {
-      // 无细分标签且无连线（如未分组测试集合）：保持原有内外顺序，平滑分配至 2..8 条预设轨道
-      const sorted = [...planets].sort((a, b) => distanceOf(a) - distanceOf(b) || String(a.id).localeCompare(String(b.id)));
-      const trackCount = Math.min(MAX_SECTOR_ORBITS, sorted.length);
-      clusters = Array.from({ length: trackCount }, (_, idx) => ({
-        key: `${clusters[0].key}#t${idx}`,
-        domain: clusters[0].domain,
-        branch: clusters[0].branch,
-        members: [],
-      }));
-      for (let i = 0; i < sorted.length; i++) {
-        const bucket = Math.min(trackCount - 1, Math.floor((i * trackCount) / sorted.length));
-        clusters[bucket].members.push(sorted[i]);
-      }
-      clusters = clusters.filter(c => c.members.length > 0);
-    }
-  }
-
-  // 2. 若初始细分组超过 8 个，按“跨组连线数 -> 同领域 -> 细分领域语义相近 -> 优先合并小组”迭代合并至 <= 8 条轨道
-  const countLinksBetween = (a, b) => {
-    const bIds = new Set(b.members.map(n => n.id));
-    let count = 0;
-    for (const n of a.members) {
-      for (const nb of adj.get(n.id) || []) {
-        if (bIds.has(nb)) count += 1;
-      }
-    }
-    return count;
-  };
-
-  while (clusters.length > MAX_SECTOR_ORBITS) {
-    let bestI = 0;
-    let bestJ = 1;
-    let bestScore = -Infinity;
-    for (let i = 0; i < clusters.length; i++) {
-      for (let j = i + 1; j < clusters.length; j++) {
-        const a = clusters[i];
-        const b = clusters[j];
-        const links = countLinksBetween(a, b);
-        const sameDomain = a.domain && a.domain === b.domain ? 1 : 0;
-        const textSim = sharedTokenScore(a.branch || a.domain, b.branch || b.domain);
-        const sizeBalance = 6 / (a.members.length + b.members.length);
-        const score = links * 100 + sameDomain * 28 + textSim * 5 + sizeBalance;
-        if (score > bestScore) {
-          bestScore = score;
-          bestI = i;
-          bestJ = j;
-        }
-      }
-    }
-    const primary = clusters[bestI];
-    const secondary = clusters[bestJ];
-    primary.members = [...primary.members, ...secondary.members];
-    if (secondary.branch && secondary.branch !== primary.branch) {
-      primary.branch = primary.branch ? `${primary.branch}/${secondary.branch}` : secondary.branch;
-    }
-    clusters.splice(bestJ, 1);
-  }
-
-  // 3. 确定性排序：优先按组内最高/平均权重降序（高权核心知识居内轨），若权重一致则按原有平均距星距离升序
-  const avgWeight = c => c.members.reduce((s, n) => s + (Number(n.sources?.weight) || 0), 0) / c.members.length;
-  const maxWeight = c => Math.max(...c.members.map(n => Number(n.sources?.weight) || 0));
-  const avgDist = c => c.members.reduce((s, n) => s + distanceOf(n), 0) / c.members.length;
-
-  clusters.sort((a, b) => {
-    const wDiff = maxWeight(b) - maxWeight(a);
-    if (Math.abs(wDiff) > 1e-6) return wDiff;
-    const awDiff = avgWeight(b) - avgWeight(a);
-    if (Math.abs(awDiff) > 1e-6) return awDiff;
-    const dDiff = avgDist(a) - avgDist(b);
-    if (Math.abs(dDiff) > 1e-6) return dDiff;
-    return b.members.length - a.members.length || a.key.localeCompare(b.key);
+  // 按每颗星球独立随机键排序，确保分轨结果完全不依赖输入顺序、领域分支或连线拓扑
+  const ordered = [...planets].sort((a, b) => {
+    const ka = seedFraction(`${skyId}/orbit-order/${a.id}`);
+    const kb = seedFraction(`${skyId}/orbit-order/${b.id}`);
+    return ka - kb || String(a.id).localeCompare(String(b.id));
   });
 
-  return clusters;
-}
-
-// 将同一轨道上的行星按关联邻接链有序排列，使联系密切的行星在轨道上紧邻排布
-function orderCoOrbitalMembers(members, adj) {
-  const remaining = [...members].sort((a, b) => {
-    const w = (Number(b.sources?.weight) || 0) - (Number(a.sources?.weight) || 0);
-    if (Math.abs(w) > 1e-6) return w;
-    return String(a.id).localeCompare(String(b.id));
-  });
-  const ordered = [];
-  const memberIds = new Set(remaining.map(n => n.id));
-  while (remaining.length > 0) {
-    let pickIdx = 0;
-    if (ordered.length > 0) {
-      const prev = ordered[ordered.length - 1];
-      const prevLinks = adj.get(prev.id);
-      if (prevLinks && prevLinks.size > 0) {
-        const linkedIdx = remaining.findIndex(n => prevLinks.has(n.id) && memberIds.has(n.id));
-        if (linkedIdx >= 0) pickIdx = linkedIdx;
+  const maxPerOrbit = Math.max(2, Math.ceil(planets.length / MAX_SECTOR_ORBITS) + 1);
+  for (const node of ordered) {
+    let pick = Math.floor(seedFraction(`${skyId}/random-orbit/${node.id}`) * MAX_SECTOR_ORBITS);
+    if (pick < 0 || pick >= MAX_SECTOR_ORBITS) pick = 0;
+    if (buckets[pick].members.length >= maxPerOrbit) {
+      let bestIdx = pick;
+      let minCount = Infinity;
+      for (let step = 0; step < MAX_SECTOR_ORBITS; step++) {
+        const candidate = (pick + step) % MAX_SECTOR_ORBITS;
+        if (buckets[candidate].members.length < minCount) {
+          minCount = buckets[candidate].members.length;
+          bestIdx = candidate;
+        }
       }
+      pick = bestIdx;
     }
-    ordered.push(remaining.splice(pickIdx, 1)[0]);
+    buckets[pick].members.push(node);
   }
-  return ordered;
+
+  return buckets.filter(b => b.members.length > 0);
 }
 
-// 预设确定性多轨道定位算法（零随机）：
+// 预设多轨道随机分布定位算法：
 // - 为恒星预设至多 8 条角度与半径各异的三维天文轨道（PRESET_ORBIT_SPECS）；
-// - 细分领域相近、语义连线密切的星球共处同一轨道，等距有序排布并同速开普勒公转；
-// - 严格无碰撞、无共面扁平化、无杂乱随机性，且多次调用严格幂等。
+// - 星球不再按细分领域或关联连线强行归入同一轨道，而是随机均匀分散到不同倾角的三维预设轨道上；
+// - 同轨星球等距排布并同速开普勒公转，严格无碰撞、无共面扁平化，且渲染幂等不跳变。
 export function layoutAtlasOrbits(nodes, skyId) {
   const star = nodes.find(node => node.isMainStar);
   if (!star) return 0;
@@ -247,23 +108,25 @@ export function layoutAtlasOrbits(nodes, skyId) {
   const planets = nodes.filter(node => node !== star);
   if (planets.length === 0) return radius;
 
-  const distanceOf = node => Math.hypot(node.pos.x - star.pos.x, node.pos.y - star.pos.y, node.pos.z - star.pos.z);
-  const adj = buildUndirectedAdj(planets);
-  const clusters = clusterPlanetsIntoOrbits(planets, adj, distanceOf);
+  const activeBuckets = assignPlanetsRandomlyToOrbits(planets, skyId);
 
   const minInner = Math.max(4.5, (Number(star.reserveRadius) || 96) / radius + .5);
   const scaleOffset = Math.max(0, minInner - PRESET_ORBIT_SPECS[0].radiusFactor);
 
-  for (let k = 0; k < clusters.length; k++) {
+  for (const bucket of activeBuckets) {
+    const k = bucket.index;
     const spec = PRESET_ORBIT_SPECS[k];
     const orbitRadius = radius * (spec.radiusFactor + scaleOffset);
     const { uVec, vVec, normal } = orbitBasisFromSpec(spec);
-    const members = orderCoOrbitalMembers(clusters[k].members, adj);
 
-    // 起始相位按轨道序号整齐错开，避免各轨道首颗行星排成机械一条直线
-    const startPhase = members.length === 1
-      ? (Math.PI / 6 + k * ((TAU * 2) / 5)) % TAU
-      : (Math.PI / 8 + k * (Math.PI / 4)) % TAU;
+    // 同轨内按随机相位顺序等距排布，避免关联星球机械扎堆
+    const members = [...bucket.members].sort((a, b) => {
+      const pa = seedFraction(`${skyId}/orbit-phase/${a.id}`);
+      const pb = seedFraction(`${skyId}/orbit-phase/${b.id}`);
+      return pa - pb || String(a.id).localeCompare(String(b.id));
+    });
+
+    const startPhase = TAU * seedFraction(`${skyId}/orbit-start/${k}`);
 
     for (let j = 0; j < members.length; j++) {
       const node = members[j];

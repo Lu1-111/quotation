@@ -61,21 +61,21 @@ test('探索星域单星缓慢漂浮，多星绕原始重心运动，不将知�
   assert.ok(distance(sample(a,7),a.pos)>1);
 });
 
-test('成形星域保留原有内外顺序，行星分布于三维和谐倾斜轨道面族，周期按开普勒第三定律标定', () => {
+test('成形星域行星随机分布于多条三维和谐倾斜轨道面族，周期按开普勒第三定律标定', () => {
   const sun = {...main, pos:{...main.pos}};
-  const planets = Array.from({length:7}, (_,i)=>planet('p'+i,110+i*22,14,0));
+  const planets = Array.from({length:12}, (_,i)=>planet('p'+i,110+i*22,14,0));
   const nodes = [sun,...planets];
   const radius = layoutAtlasOrbits(nodes,'submap-tech');
   const spans = planets.map(n=>distance(n.pos,sun.pos)/radius);
   assert.equal(radius, sun.reserveRadius*.75);
-  assert.ok(Math.abs(spans[0]-4.5)<1e-9);
-  assert.ok(spans.at(-1)>9 && spans.at(-1)<11.5);
+  const minSpan = Math.min(...spans);
+  const maxSpan = Math.max(...spans);
+  assert.ok(minSpan >= 4.5 - 1e-9 && maxSpan < 11.5);
   let minNormalDot = 1;
   let minY = Infinity, maxY = -Infinity;
-  for (let i=0; i<spans.length; i++) {
-    if (i>0) {
-      assert.ok(spans[i]>spans[i-1]);
-      const n=planets[i].atlasOrbitNormal, previous=planets[i-1].atlasOrbitNormal;
+  for (let i=0; i<planets.length; i++) {
+    for (let j=0; j<i; j++) {
+      const n=planets[i].atlasOrbitNormal, previous=planets[j].atlasOrbitNormal;
       minNormalDot = Math.min(minNormalDot, Math.abs(n.x*previous.x+n.y*previous.y+n.z*previous.z));
     }
     const rel = { x: planets[i].pos.x-sun.pos.x, y: planets[i].pos.y-sun.pos.y, z: planets[i].pos.z-sun.pos.z };
@@ -89,19 +89,22 @@ test('成形星域保留原有内外顺序，行星分布于三维和谐倾斜�
   const original = structuredClone(nodes);
   layoutAtlasOrbits(nodes,'submap-tech');
   assert.deepEqual(nodes,original);
+  const byDist = [...planets].sort((a, b) => distance(a.pos, sun.pos) - distance(b.pos, sun.pos));
+  const innerPlanet = byDist[0], outerPlanet = byDist.at(-1);
+  const innerSpan = distance(innerPlanet.pos, sun.pos) / radius;
+  const outerSpan = distance(outerPlanet.pos, sun.pos) / radius;
   const sample=createAtlasOrbits(nodes,sun,'submap-tech',()=>radius*.055);
   const speed=n=>distance(sample(n,.05),n.pos)/(.05*distance(n.pos,sun.pos));
-  const innerSpeed=speed(planets[0]), outerSpeed=speed(planets.at(-1));
-  assert.ok(2*Math.PI/innerSpeed>166 && 2*Math.PI/innerSpeed<197);
-  assert.ok(Math.abs(innerSpeed/outerSpeed-(spans.at(-1)/spans[0])**1.5)<1e-5);
+  const innerSpeed=speed(innerPlanet), outerSpeed=speed(outerPlanet);
+  assert.ok(Math.abs(innerSpeed/outerSpeed-(outerSpan/innerSpan)**1.5)<1e-5);
   const seed = planet('lonely',128,20,-33), unchanged=structuredClone(seed);
   assert.equal(layoutAtlasOrbits([seed],'exploration'),0);
   assert.deepEqual(seed,unchanged);
 });
 
-test('预设轨道定位：单领域轨道数严格不超过 8 条，细分领域相近与强关联星球位于同一预设轨道并等速共轨', () => {
+test('预设轨道随机分配：单领域轨道数严格不超过 8 条，同分支/强关联星球随机分散至不同轨道且共轨零碰撞', () => {
   const sun = { ...main, pos: { ...main.pos } };
-  // 构造 11 个不同细分分支共 14 颗星球（超过 8 个分支，其中 br-link-a 与 br-link-b 强关联）
+  // 构造 14 颗同细分领域且两两强关联的星球，验证其不会被强制绑定到同一轨道
   const makeNode = (id, branchName, weight, deps = []) => ({
     id,
     deps,
@@ -109,57 +112,42 @@ test('预设轨道定位：单领域轨道数严格不超过 8 条，细分领�
     sources: { domain: '人工智能', branchName, weight },
     pos: { x: sun.pos.x + 140, y: sun.pos.y, z: sun.pos.z },
   });
-  const planets = [
-    makeNode('p1', '大模型推理', 95, ['p2']),
-    makeNode('p2', '大模型推理', 90, ['p1']),
-    makeNode('p3', '多模态学习', 88, ['p4']),
-    makeNode('p4', '多模态学习', 85, ['p3']),
-    makeNode('p5', '强化学习', 82),
-    makeNode('p6', '世界模型', 80),
-    makeNode('p7', '具身智能', 78),
-    makeNode('p8', '对齐安全', 76),
-    makeNode('p9', '稀疏架构', 74),
-    makeNode('p10', '合成数据', 72),
-    makeNode('p11', '检索增强', 70, ['p12']),
-    makeNode('p12', '向量索引', 68, ['p11']),
-    makeNode('p13', '编译优化', 65),
-    makeNode('p14', '算子融合', 64, ['p13']),
-  ];
+  const planets = Array.from({ length: 14 }, (_, i) =>
+    makeNode(`p${i + 1}`, '大模型推理', 95 - i * 2, i > 0 ? [`p${i}`] : []),
+  );
   const nodes = [sun, ...planets];
   const radius = layoutAtlasOrbits(nodes, 'submap-ai');
 
-  // 1. 轨道总数必须 <= 8
+  // 1. 轨道总数必须 <= 8 且随机分散到多条预设轨道（不会全部挤在同一条轨道）
   const usedOrbits = new Set(planets.map((p) => p.atlasOrbitIndex));
   assert.ok(usedOrbits.size <= MAX_SECTOR_ORBITS, `单领域轨道数不得超过 ${MAX_SECTOR_ORBITS}，实际 ${usedOrbits.size}`);
+  assert.ok(usedOrbits.size >= 4, `14 颗同分支强关联星球应随机分散到多条预设轨道，实际仅 ${usedOrbits.size} 条`);
   assert.equal(MAX_SECTOR_ORBITS, 8);
 
-  // 2. 同细分领域星球（p1 & p2，p3 & p4）必须严格共轨（同轨道索引、同半径、同三维轨道法向量）
-  assert.equal(planets[0].atlasOrbitIndex, planets[1].atlasOrbitIndex, '同细分领域星球应位于同一预设轨道');
-  assert.ok(Math.abs(distance(planets[0].pos, sun.pos) - distance(planets[1].pos, sun.pos)) < 1e-6);
-  assert.deepEqual(planets[0].atlasOrbitNormal, planets[1].atlasOrbitNormal);
-  assert.equal(planets[2].atlasOrbitIndex, planets[3].atlasOrbitIndex, '同细分领域星球应位于同一预设轨道');
+  // 2. 落在同一随机轨道上的星球长时开普勒运行期间始终保持恒定弦距、不偏离共同轨道平面且零碰撞
+  const byOrbit = new Map();
+  for (const p of planets) {
+    if (!byOrbit.has(p.atlasOrbitIndex)) byOrbit.set(p.atlasOrbitIndex, []);
+    byOrbit.get(p.atlasOrbitIndex).push(p);
+  }
+  const sharedGroup = [...byOrbit.values()].find((g) => g.length >= 2);
+  assert.ok(sharedGroup, '14 颗星球分布在 <= 8 条轨道中必然存在共轨组');
+  const [pA, pB] = sharedGroup;
+  assert.ok(Math.abs(distance(pA.pos, sun.pos) - distance(pB.pos, sun.pos)) < 1e-6);
+  assert.deepEqual(pA.atlasOrbitNormal, pB.atlasOrbitNormal);
 
-  // 3. 超过 8 组折叠合并时，存在直接连线的关联分支（检索增强 <-> 向量索引、编译优化 <-> 算子融合）应合并到同一轨道
-  const p11 = planets.find((p) => p.id === 'p11');
-  const p12 = planets.find((p) => p.id === 'p12');
-  const p13 = planets.find((p) => p.id === 'p13');
-  const p14 = planets.find((p) => p.id === 'p14');
-  assert.equal(p11.atlasOrbitIndex, p12.atlasOrbitIndex, '强关联的细分组在压缩至 8 轨时应共轨');
-  assert.equal(p13.atlasOrbitIndex, p14.atlasOrbitIndex, '强关联的细分组在压缩至 8 轨时应共轨');
-
-  // 4. 共轨星球长时开普勒运行期间始终保持恒定弦距、不偏离共同轨道平面且零碰撞
   const sample = createAtlasOrbits(nodes, sun, 'submap-ai', () => radius * 0.055);
-  const initialPairDist = distance(planets[0].pos, planets[1].pos);
+  const initialPairDist = distance(pA.pos, pB.pos);
   for (const t of [10, 120, 999, 3600]) {
-    const a = sample(planets[0], t);
-    const b = sample(planets[1], t);
-    assert.ok(Math.abs(distance(a, b) - initialPairDist) < 1e-6, '共轨星球应以相同角速度稳定共轨');
+    const a = sample(pA, t);
+    const b = sample(pB, t);
+    assert.ok(Math.abs(distance(a, b) - initialPairDist) < 1e-6, '同轨星球应以相同角速度稳定共轨');
     const relA = { x: a.x - sun.pos.x, y: a.y - sun.pos.y, z: a.z - sun.pos.z };
-    const n = planets[0].atlasOrbitNormal;
+    const n = pA.atlasOrbitNormal;
     assert.ok(Math.abs(relA.x * n.x + relA.y * n.y + relA.z * n.z) < 1e-6, '运行期间始终保持在预设三维轨道平面内');
   }
 
-  // 5. 确定性与幂等性校验
+  // 3. 确定性与幂等性校验（不随输入数组顺序变化）
   const snapshot = structuredClone(nodes);
   layoutAtlasOrbits(nodes, 'submap-ai');
   assert.deepEqual(nodes, snapshot);

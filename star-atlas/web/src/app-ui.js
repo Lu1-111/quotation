@@ -3,8 +3,8 @@
 // - 数据桥接：将星图写入 Agent 生成的 star-map.json 按当前子星图（subMaps）映射为原版 galaxy.js 节点
 // - 支持「星球探索」两大子模块：跃迁（Warp + 站内一体化阅读器）与开拓（Frontier 热点/自选/新领域触发 + 黑暗迷雾驱散 + 缩略图子星图切换器）
 import { createAtlasOrbits } from './atlas-orbits.js?v=5';
-import { createStellarRenderer, getStarSpectralProfile } from './stellar-surface.js?v=12';
-import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=24';
+import { createStellarRenderer, getStarModelProfile } from './stellar-surface.js?v=13';
+import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=25';
 import { createLiquidPlanet } from './planet-liquid.js';
 import { createFogOverlay } from './fog-overlay.js?v=6';
 import { cosmicTransition } from './cosmic-transition.js?v=2';
@@ -310,8 +310,8 @@ function renderPlanetProvenance(meta) {
     const star = meta.mainStar;
     const subMap = meta.subMap;
     const listPlanets = Array.isArray(meta.planets) ? meta.planets : [];
-    const spectral = getStarSpectralProfile(hashStarSeed(star.id || subMap?.id || star.name));
-    cardCluster.textContent = `星域主星 · ${spectral.label} · ${star.domain || star.name}`;
+    const model = getStarModelProfile(hashStarSeed(star.id || subMap?.id || star.name));
+    cardCluster.textContent = `星域主星 · ${model.label} · ${star.domain || star.name}`;
     cardMeta.textContent = (star.galaxies || []).length ? `涵盖星系：${star.galaxies.join(' · ')}` : '';
 
     const wrap = document.createElement('div');

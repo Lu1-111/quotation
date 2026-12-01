@@ -10,7 +10,7 @@ import { createFogOverlay } from './fog-overlay.js?v=6';
 import { cosmicTransition } from './cosmic-transition.js?v=2';
 import { pickCosmicCopy } from './cosmic-copy.js?v=3';
 import { createPioneerController } from './pioneer-ui.js?v=4';
-import { createReaderChatStore, createReaderChatPanel } from './reader-chat.js?v=2';
+import { createReaderChatStore, createReaderChatPanel } from './reader-chat.js?v=3';
 import { createSelectionAskPopover } from './reader-selection.js?v=1';
 
 const $ = (id) => document.getElementById(id);

@@ -182,10 +182,10 @@ function renderStatus() {
     $('statBudget').textContent = '—';
   }
 
-  // 4. 模型状态
+  // 4. 模型与全站 API 统一状态
   const llmChip = $('llmStatusChip');
   if (s.model?.ready) {
-    llmChip.textContent = `模型就绪 · ${s.model.modelName}`;
+    llmChip.textContent = `全站 API 就绪 · ${s.model.modelName}`;
     llmChip.className = 'status-chip ok';
   } else {
     llmChip.textContent = '模型未配置（规则兜底）';
@@ -193,6 +193,16 @@ function renderStatus() {
   }
   if ($('inBaseUrl') && !$('inBaseUrl').value) $('inBaseUrl').value = s.model?.baseURL || '';
   if ($('inModelName') && !$('inModelName').value) $('inModelName').value = s.model?.modelName || '';
+  if ($('apiKeyHint')) {
+    $('apiKeyHint').textContent = s.model?.apiKeyConfigured
+      ? '已保存密钥，留空则保持不变'
+      : '尚未配置密钥，请填入 API Key';
+  }
+  if ($('zhihuSecretHint')) {
+    $('zhihuSecretHint').textContent = s.model?.zhihuAccessSecretConfigured
+      ? '已保存密钥，留空保持不变'
+      : '未配置时自动使用已登录知乎会话检索';
+  }
 
   // 5. 四大 Agent 管线状态与日志
   const p = s.pipeline || {};
@@ -624,7 +634,40 @@ function bindEvents() {
   $('llmSettingsForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      await api('/api/settings', {
+      const saved = await api('/api/settings', {
+        method: 'POST',
+        body: {
+          baseURL: $('inBaseUrl').value.trim(),
+          modelName: $('inModelName').value.trim(),
+          apiKey: $('inApiKey').value.trim(),
+          zhihuAccessSecret: $('inZhihuAccessSecret')?.value?.trim() || '',
+        },
+      });
+      $('inBaseUrl').value = saved?.baseURL || $('inBaseUrl').value.trim();
+      $('inModelName').value = saved?.modelName || $('inModelName').value.trim();
+      $('inApiKey').value = '';
+      if ($('inZhihuAccessSecret')) $('inZhihuAccessSecret').value = '';
+      await refreshAll();
+      toast('全站 API 与模型配置已保存并立即生效');
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+
+  $('btnTestLlmApi')?.addEventListener('click', async () => {
+    const btn = $('btnTestLlmApi');
+    const out = $('llmTestResult');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '正在测试连通性...';
+    }
+    if (out) {
+      out.hidden = false;
+      out.style.color = '';
+      out.textContent = '正在使用当前表单/已保存配置请求大模型接口...';
+    }
+    try {
+      const res = await api('/api/settings/test', {
         method: 'POST',
         body: {
           baseURL: $('inBaseUrl').value.trim(),
@@ -632,11 +675,22 @@ function bindEvents() {
           apiKey: $('inApiKey').value.trim(),
         },
       });
-      $('inApiKey').value = '';
-      await refreshAll();
-      toast('大模型配置已安全保存');
+      if (out) {
+        out.style.color = 'var(--ok, #4ade80)';
+        out.textContent = `✓ 连通正常（${res.modelName} @ ${res.baseURL}，耗时 ${res.elapsedMs}ms，返回：「${res.sample || 'OK'}」）`;
+      }
+      toast('API 连通性检测通过');
     } catch (err) {
-      toast(err.message);
+      if (out) {
+        out.style.color = 'var(--danger, #ff8f8f)';
+        out.textContent = `✗ 连通失败：${err.message}`;
+      }
+      toast(`连通测试失败：${err.message}`);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '测试 API 连通性';
+      }
     }
   });
 

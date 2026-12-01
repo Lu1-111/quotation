@@ -4,7 +4,7 @@
 // - 舰桥光学核心 SVG 控制台、神话档案抽屉、开放式天文手记对话流、星轨来源阵列与底部光束捕获输入舱
 import * as cosmicCopy from './cosmic-copy.js?v=3';
 import { escapeHtml, renderSafeMarkdown, sanitizeExternalUrl } from './reader-markdown.js?v=2';
-import { streamSsePost } from './reader-stream.js?v=1';
+import { streamSsePost } from './reader-stream.js?v=2';
 
 const CHAT_ENDPOINT = '/api/exploration/reader/chat';
 const MAX_STORE_SESSIONS = 30;

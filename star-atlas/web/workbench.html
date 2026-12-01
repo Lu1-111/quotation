@@ -345,7 +345,7 @@
       <div class="wb-tabs-bar">
         <button type="button" class="drawer-tab active" data-wtab="profile">用户知识画像</button>
         <button type="button" class="drawer-tab" data-wtab="planets">星球数据库（<span id="tabPlanetCount">0</span>）</button>
-        <button type="button" class="drawer-tab" data-wtab="settings">大模型设置</button>
+        <button type="button" class="drawer-tab" data-wtab="settings">API 与模型统一设置</button>
       </div>
       <span class="status-chip" id="llmStatusChip">未配置</span>
     </div>
@@ -396,19 +396,27 @@
     </div>
 
     <div class="wb-tab-pane" data-wpane="settings">
-      <form id="llmSettingsForm" class="atlas-form" style="max-width:520px">
-        <label>Base URL
+      <p class="muted-note" style="margin:0 0 14px;line-height:1.7">
+        全站所有 AI 与外部检索调用（<strong>用户画像、数据转换、星图写入、星球跃迁、新域开拓、拓星引导、璇玑·星冕伴读</strong>）已全部统一读取此处保存的配置，修改保存后立即全站生效。
+      </p>
+      <form id="llmSettingsForm" class="atlas-form" style="max-width:560px">
+        <label>大模型 Base URL（OpenAI 兼容接口地址，自动兼容尾斜杠）
           <input type="url" id="inBaseUrl" placeholder="https://api.deepseek.com/v1">
         </label>
-        <label>Model Name
+        <label>Model Name（全站统一模型名）
           <input type="text" id="inModelName" placeholder="deepseek-chat">
         </label>
-        <label>API Key（留空则保持已保存密钥不变）
+        <label>大模型 API Key（<span id="apiKeyHint">留空则保持已保存密钥不变</span>）
           <input type="password" id="inApiKey" placeholder="sk-..." autocomplete="off">
         </label>
+        <label>知乎官方搜索 API Secret（可选 · <span id="zhihuSecretHint">未配置时自动使用已登录知乎会话检索</span>）
+          <input type="password" id="inZhihuAccessSecret" placeholder="可选：ZHIHU_ACCESS_SECRET（留空保持不变）" autocomplete="off">
+        </label>
         <div class="btn-row">
-          <button type="submit" class="drawer-btn primary">保存模型配置</button>
+          <button type="submit" class="drawer-btn primary">保存并全站生效</button>
+          <button type="button" class="drawer-btn" id="btnTestLlmApi">测试 API 连通性</button>
         </div>
+        <p class="muted-note" id="llmTestResult" style="margin:6px 0 0" hidden></p>
       </form>
     </div>
   </section>
@@ -416,6 +424,6 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script type="module" src="./src/workbench-ui.js?v=8"></script>
+<script type="module" src="./src/workbench-ui.js?v=9"></script>
 </body>
 </html>

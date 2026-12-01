@@ -38,12 +38,25 @@ export function isUnsupportedToolsError(error) {
   return false;
 }
 
+export function normalizeBaseURL(raw) {
+  let url = String(raw || '').trim();
+  if (!url) return '';
+  url = url.replace(/\/+$/, '');
+  url = url.replace(/\/chat\/completions$/i, '');
+  url = url.replace(/\/+$/, '');
+  return url;
+}
+
 export function formatSafeLlmErrorMessage(error) {
   const err = unwrapLlmError(error);
   if (!err) return '模型服务调用异常，请稍后重试。';
   if (err?.name === 'AbortError') return '本轮传输已中止。';
   if (err?.name === 'TimeoutError' || /timeout|timed out/i.test(String(err?.message || ''))) {
     return '模型响应超时，请稍后重试或检查网络连接。';
+  }
+  const rawMsg = String(err?.message || '');
+  if (/fetch failed|failed to fetch|ECONNREFUSED|ENOTFOUND|ECONNRESET|ETIMEDOUT|UND_ERR_/i.test(rawMsg)) {
+    return '无法连接到数据工作台配置的大模型 API，请前往「数据工作台 → API 与模型统一设置」核对 Base URL、API Key 及网络连通性。';
   }
   const status = Number(err?.statusCode ?? err?.status ?? 0);
   if (status === 401 || status === 403) {
@@ -55,7 +68,7 @@ export function formatSafeLlmErrorMessage(error) {
   if (status >= 500) {
     return `上游大模型服务暂时繁忙（HTTP ${status}），请稍后重试。`;
   }
-  const clean = String(err?.message || '模型调用失败')
+  const clean = rawMsg
     .replace(/Bearer\s+[A-Za-z0-9._\-+/=]+/gi, 'Bearer [已隐藏]')
     .replace(/sk-[A-Za-z0-9_\-]{8,}/g, '[已隐藏]')
     .slice(0, 180);
@@ -160,13 +173,29 @@ export function extractJsonObject(text) {
 }
 
 export function createModelClient({ baseURL, modelName, apiKey }) {
-  if (!baseURL || !modelName) return null;
+  const cleanBaseURL = normalizeBaseURL(baseURL);
+  const cleanModelName = String(modelName || '').trim();
+  if (!cleanBaseURL || !cleanModelName) return null;
   const provider = createOpenAICompatible({
     name: 'star-atlas-llm',
-    baseURL,
+    baseURL: cleanBaseURL,
     apiKey: apiKey || 'not-needed',
   });
-  return provider.chatModel(modelName);
+  const model = provider.chatModel(cleanModelName);
+  try {
+    Object.defineProperty(model, '__starAtlasProviderConfig', {
+      value: {
+        baseURL: cleanBaseURL,
+        modelName: cleanModelName,
+        apiKeyConfigured: Boolean(apiKey),
+      },
+      enumerable: false,
+      configurable: true,
+    });
+  } catch {
+    // ignore if frozen
+  }
+  return model;
 }
 
 export async function generateStructuredJson({
@@ -186,10 +215,11 @@ export async function generateStructuredJson({
     throw new Error('未配置可用的大模型（AGENT_BASE_URL / AGENT_MODEL）。');
   }
 
+  const effectiveProviderConfig = providerConfig || model?.__starAtlasProviderConfig || null;
   let lastError = null;
   let tryWithReasoning = Boolean(reasoningEffort && reasoningEffort !== 'none');
   let tryWithJsonFormat = Boolean(responseFormatJson);
-  let tryDisableThinking = !tryWithReasoning && (!providerConfig || supportsThinkingToggle(providerConfig));
+  let tryDisableThinking = !tryWithReasoning && (!effectiveProviderConfig || supportsThinkingToggle(effectiveProviderConfig));
 
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     try {
@@ -260,8 +290,9 @@ export async function generateChatText({
     });
   }
 
+  const effectiveProviderConfig = providerConfig || model?.__starAtlasProviderConfig || null;
   let tryWithReasoning = Boolean(reasoningEffort && reasoningEffort !== 'none');
-  let tryDisableThinking = !tryWithReasoning && Boolean(providerConfig && supportsThinkingToggle(providerConfig));
+  let tryDisableThinking = !tryWithReasoning && Boolean(effectiveProviderConfig && supportsThinkingToggle(effectiveProviderConfig));
   let omittedThinking = false;
 
   for (let retry = 0; retry <= 1; retry += 1) {
@@ -346,8 +377,9 @@ export async function streamChatText({
     });
   }
 
+  const effectiveProviderConfig = providerConfig || model?.__starAtlasProviderConfig || null;
   let tryWithReasoning = Boolean(reasoningEffort && reasoningEffort !== 'none');
-  let tryDisableThinking = !tryWithReasoning && Boolean(providerConfig && supportsThinkingToggle(providerConfig));
+  let tryDisableThinking = !tryWithReasoning && Boolean(effectiveProviderConfig && supportsThinkingToggle(effectiveProviderConfig));
   let omittedThinking = false;
 
   for (let retry = 0; retry <= 1; retry += 1) {
@@ -497,6 +529,7 @@ async function atomicWriteJson(filePath, data) {
 export function createLlmConfigStore(secretsDir) {
   const settingsPath = path.join(secretsDir, 'settings.json');
   const secretsPath = path.join(secretsDir, 'secrets.json');
+  let cachedZhihuAccessSecret = null;
 
   async function readJsonSafe(filePath) {
     try {
@@ -510,16 +543,31 @@ export function createLlmConfigStore(secretsDir) {
     const savedSettings = await readJsonSafe(settingsPath);
     const savedSecrets = await readJsonSafe(secretsPath);
 
-    const baseURL = (savedSettings.baseURL || process.env.AGENT_BASE_URL || '').trim();
-    const modelName = (savedSettings.modelName || process.env.AGENT_MODEL || '').trim();
-    const apiKey = (savedSecrets.apiKey || process.env.AGENT_API_KEY || '').trim();
+    // 统一优先读取数据工作台保存的 API 配置（settings.json / secrets.json），未填时再回退环境变量
+    const baseURL = normalizeBaseURL(savedSettings.baseURL || process.env.AGENT_BASE_URL || '');
+    const modelName = String(savedSettings.modelName || process.env.AGENT_MODEL || '').trim();
+    const apiKey = String(savedSecrets.apiKey || process.env.AGENT_API_KEY || '').trim();
+    const zhihuAccessSecret = String(savedSecrets.zhihuAccessSecret || process.env.ZHIHU_ACCESS_SECRET || '').trim();
+    cachedZhihuAccessSecret = zhihuAccessSecret;
 
     return {
       baseURL,
       modelName,
       apiKey,
+      zhihuAccessSecret,
       ready: Boolean(baseURL && modelName),
     };
+  }
+
+  async function initialize() {
+    await getConfig();
+  }
+
+  function getZhihuAccessSecretSync() {
+    if (typeof cachedZhihuAccessSecret === 'string' && cachedZhihuAccessSecret.length > 0) {
+      return cachedZhihuAccessSecret;
+    }
+    return String(process.env.ZHIHU_ACCESS_SECRET || '').trim();
   }
 
   async function getPublicConfig() {
@@ -528,23 +576,34 @@ export function createLlmConfigStore(secretsDir) {
       baseURL: cfg.baseURL,
       modelName: cfg.modelName,
       apiKeyConfigured: Boolean(cfg.apiKey),
+      zhihuAccessSecretConfigured: Boolean(cfg.zhihuAccessSecret),
       ready: cfg.ready,
     };
   }
 
-  async function saveConfig({ baseURL, modelName, apiKey }) {
+  async function saveConfig({ baseURL, modelName, apiKey, zhihuAccessSecret } = {}) {
     const currentSettings = await readJsonSafe(settingsPath);
     const currentSecrets = await readJsonSafe(secretsPath);
 
     const nextSettings = {
       ...currentSettings,
-      ...(typeof baseURL === 'string' ? { baseURL: baseURL.trim() } : {}),
+      ...(typeof baseURL === 'string' ? { baseURL: normalizeBaseURL(baseURL) } : {}),
       ...(typeof modelName === 'string' ? { modelName: modelName.trim() } : {}),
     };
     await atomicWriteJson(settingsPath, nextSettings);
 
+    const nextSecrets = { ...currentSecrets };
+    let secretsDirty = false;
     if (typeof apiKey === 'string' && apiKey.trim()) {
-      await atomicWriteJson(secretsPath, { ...currentSecrets, apiKey: apiKey.trim() });
+      nextSecrets.apiKey = apiKey.trim();
+      secretsDirty = true;
+    }
+    if (typeof zhihuAccessSecret === 'string' && zhihuAccessSecret.trim()) {
+      nextSecrets.zhihuAccessSecret = zhihuAccessSecret.trim();
+      secretsDirty = true;
+    }
+    if (secretsDirty) {
+      await atomicWriteJson(secretsPath, nextSecrets);
     }
     return getPublicConfig();
   }
@@ -560,8 +619,10 @@ export function createLlmConfigStore(secretsDir) {
   }
 
   return {
+    initialize,
     getConfig,
     getPublicConfig,
+    getZhihuAccessSecretSync,
     saveConfig,
     getModel,
   };

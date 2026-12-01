@@ -82,15 +82,30 @@ export async function streamSsePost(
     }
   };
 
-  const res = await fetchImpl(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream, application/json',
-    },
-    body: JSON.stringify(body ?? {}),
-    signal,
-  });
+  let res;
+  try {
+    res = await fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream, application/json',
+      },
+      body: JSON.stringify(body ?? {}),
+      signal,
+    });
+  } catch (err) {
+    if (signal?.aborted || err?.name === 'AbortError') {
+      throw err;
+    }
+    const rawMsg = String(err?.message || '');
+    if (/failed to fetch|networkerror|load failed|fetch failed/i.test(rawMsg)) {
+      const wrapped = new Error('连接本地星图服务中断（可能服务刚刚重启或网络波动），请稍候几秒点击重试，或刷新页面后继续。');
+      wrapped.code = 'NETWORK_ERROR';
+      wrapped.cause = err;
+      throw wrapped;
+    }
+    throw err;
+  }
 
   if (!res.ok) {
     let parsedErr = null;

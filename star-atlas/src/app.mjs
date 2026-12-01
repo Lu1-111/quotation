@@ -5,7 +5,13 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createConverterAgent } from './agents/converter-agent.mjs';
-import { createLlmConfigStore } from './agents/llm.mjs';
+import {
+  createLlmConfigStore,
+  createModelClient,
+  formatSafeLlmErrorMessage,
+  generateChatText,
+  normalizeBaseURL,
+} from './agents/llm.mjs';
 import { createProfileAgent } from './agents/profile-agent.mjs';
 import { createStarWriterAgent } from './agents/star-writer-agent.mjs';
 import { createZhihuOAuthService } from './auth/zhihu-oauth.mjs';
@@ -73,6 +79,7 @@ export async function createStarAtlasApp({
   await accountManager.initialize();
   const { userDb, planetsDb, starMapStore, profileStore } = accountManager;
   const llmConfigStore = createLlmConfigStore(secretsDir);
+  await llmConfigStore.initialize();
   const zhihuOAuth = createZhihuOAuthService();
 
   function ensureAuthenticatedAccount() {
@@ -475,7 +482,7 @@ export async function createStarAtlasApp({
     profileStore,
     collector,
     getModel,
-    getAccessSecret: () => process.env.ZHIHU_ACCESS_SECRET || '',
+    getAccessSecret: () => llmConfigStore.getZhihuAccessSecretSync(),
     getActiveAccountKey: () => accountManager.getActiveAccount()?.key || null,
     searchToolOverride,
     wikiFetchImpl,
@@ -696,8 +703,51 @@ export async function createStarAtlasApp({
       if (req.method === 'POST' && pathname === '/api/settings') {
         const body = await readJsonBody(req);
         const saved = await llmConfigStore.saveConfig(body);
-        pushLog('系统设置', `已更新大模型配置（${saved.modelName || '未指定模型'}）`);
+        pushLog('系统设置', `已统一更新全站 API 与模型配置（${saved.modelName || '未指定模型'}）`);
         return sendJson(res, 200, saved);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/settings/test') {
+        const body = await readJsonBody(req);
+        const savedCfg = await llmConfigStore.getConfig();
+        const testBaseURL = normalizeBaseURL(body?.baseURL || savedCfg.baseURL || '');
+        const testModelName = String(body?.modelName || savedCfg.modelName || '').trim();
+        const testApiKey = String(body?.apiKey || savedCfg.apiKey || '').trim();
+        if (!testBaseURL || !testModelName) {
+          return sendJson(res, 400, { ok: false, error: '请先填写 Base URL 与 Model Name。' });
+        }
+        const started = Date.now();
+        try {
+          const testModel = createModelClient({
+            baseURL: testBaseURL,
+            modelName: testModelName,
+            apiKey: testApiKey,
+          });
+          const resChat = await generateChatText({
+            model: testModel,
+            instructions: '你是连通性检测助手，只回复“连通正常”。',
+            prompt: '请回复连通正常',
+            maxOutputTokens: 24,
+            temperature: 0,
+            timeoutMs: 15_000,
+            providerConfig: { baseURL: testBaseURL, modelName: testModelName },
+          });
+          return sendJson(res, 200, {
+            ok: true,
+            baseURL: testBaseURL,
+            modelName: testModelName,
+            elapsedMs: Date.now() - started,
+            sample: String(resChat?.text || '').trim().slice(0, 60),
+          });
+        } catch (err) {
+          return sendJson(res, 502, {
+            ok: false,
+            baseURL: testBaseURL,
+            modelName: testModelName,
+            elapsedMs: Date.now() - started,
+            error: formatSafeLlmErrorMessage(err),
+          });
+        }
       }
 
       if (req.method === 'GET' && pathname === '/api/starmap') {

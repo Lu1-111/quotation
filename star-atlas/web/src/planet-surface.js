@@ -359,7 +359,7 @@ export function createPlanetSurface(seed, lightAngle, color, lightDepth = .31, r
   let renderer = materialCache.get(key);
   if (!renderer) {
     renderer = makeRenderer(seed, size);
-    if (materialCache.size >= 12) materialCache.delete(materialCache.keys().next().value);
+    if (materialCache.size >= 36) materialCache.delete(materialCache.keys().next().value);
   } else {
     materialCache.delete(key);
   }

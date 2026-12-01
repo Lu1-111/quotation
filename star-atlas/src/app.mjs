@@ -83,7 +83,7 @@ export async function createStarAtlasApp({
     starMapStore.ensureInitialized(),
   ]);
 
-  // 为已有星球记录自动回填结构化出处（title / url / author），确保存量星球也能展示出处溯源
+  // 为已有星球记录自动回填结构化出处（title / url / author / readDate），确保存量星球也能展示出处溯源与阅读日期
   async function syncBackfilledSources() {
     const [uData, pData, sMap] = await Promise.all([userDb.read(), planetsDb.read(), starMapStore.read()]);
     const recByKey = new Map((uData.records || []).map((r) => [r.key, r]));
@@ -92,7 +92,13 @@ export async function createStarAtlasApp({
     let mapChanged = false;
     for (const sp of sMap.planets || []) {
       const dbRec = planetById.get(sp.planetDbId || sp.id);
-      if (dbRec?.sources?.length && (!Array.isArray(sp.sources) || sp.sources.length === 0)) {
+      if (!dbRec?.sources?.length) continue;
+      const missingSources = !Array.isArray(sp.sources) || sp.sources.length === 0;
+      const missingReadDate =
+        !missingSources &&
+        sp.sources.some((s) => !s?.readDate) &&
+        dbRec.sources.some((s) => Boolean(s?.readDate));
+      if (missingSources || missingReadDate) {
         sp.sources = dbRec.sources;
         mapChanged = true;
       }
@@ -144,6 +150,7 @@ export async function createStarAtlasApp({
   const converterAgent = createConverterAgent({
     userDb,
     planetsDb,
+    starMapStore,
     getModel,
     onProgress(info) {
       pipelineState.converter.status = info.stage === 'converted' ? 'idle' : 'running';
@@ -540,6 +547,34 @@ export async function createStarAtlasApp({
         return sendJson(res, 200, folded);
       }
 
+      // 自定义星域名称（保留内置筛选原则不变）
+      const renameMatch = pathname.match(/^\/api\/starmap\/submaps\/([^/]+)$/);
+      if ((req.method === 'PATCH' && renameMatch) || (req.method === 'POST' && pathname === '/api/starmap/rename')) {
+        const body = await readJsonBody(req);
+        const targetSubMapId = renameMatch ? decodeURIComponent(renameMatch[1]) : body.subMapId;
+        const renamed = await starMapStore.renameSubMap(targetSubMapId, body.name);
+        pushLog('星域命名', `已将星域「${renamed.previousName}」更名为「${renamed.subMap?.name || ''}」（内置归类规则保持不变）`);
+        broadcast('starmap.updated', { stats: null, newlyPlacedIds: [], starMap: renamed.starMap });
+        return sendJson(res, 200, renamed);
+      }
+
+      // 将特定星球移至其他星域（移动后的星系、分支、3D 位置与连线由星图写入 Agent 决定）
+      const moveMatch = pathname.match(/^\/api\/starmap\/planets\/([^/]+)\/move$/);
+      if ((req.method === 'POST' && moveMatch) || (req.method === 'POST' && pathname === '/api/starmap/move-planet')) {
+        const body = await readJsonBody(req);
+        const targetPlanetId = moveMatch ? decodeURIComponent(moveMatch[1]) : body.planetId;
+        const moved = await starWriterAgent.movePlanetToSubMap({
+          planetId: targetPlanetId,
+          targetSubMapId: body.targetSubMapId,
+        });
+        pushLog(
+          '星图写入 Agent',
+          `已将星球「${moved.planet?.knowledgePoint || targetPlanetId}」从「${moved.fromSubMapName}」迁入「${moved.toSubMapName}」（新分支：${moved.planet?.branchName || '默认'}，新建连线 ${moved.addedLinks.length} 条）`,
+        );
+        broadcast('starmap.updated', { stats: null, newlyPlacedIds: [moved.planet?.id].filter(Boolean), starMap: moved.starMap });
+        return sendJson(res, 200, moved);
+      }
+
       if (req.method === 'POST' && pathname === '/api/starmap/rebuild') {
         pushLog('星图写入 Agent', '开始根据星球数据库重建完整 3D 星图...');
         const stats = await starWriterAgent.rebuildAll();
@@ -621,7 +656,7 @@ export async function createStarAtlasApp({
         if (merged.length === 0) {
           pipelineState.collection.status = 'idle';
           return sendJson(res, 400, {
-            error: '当前知乎账号的官方 OAuth 创作/收藏列表为空；请使用页面内「知乎扫码登录」采集近 50 条浏览历史。',
+            error: '当前知乎账号的官方 OAuth 创作/收藏列表为空；请使用页面内「知乎扫码登录」采集近 100 条浏览历史。',
           });
         }
         const result = await collector.syncFromOAuthRecords({ account: sess, oauthRecords: merged });

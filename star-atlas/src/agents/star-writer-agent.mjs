@@ -1,13 +1,22 @@
-// 星图写入 Agent（实时监听星球数据库变动，语义归类星系与分支，写入 3D 星图）：
+// 星图写入 Agent（实时监听星球数据库变动，全动态星域划分、语义归类星系与分支、跨星域智能迁移）：
 // 核心职责：
 // 1. 实时监听 planets-db.json 的变动（进程内事件 + fs.watch 文件变更），按序将新增条目写入星图；
-// 2. 语义判断知识领域：严禁死板按字面字符串拆分（例如“AI”与“人工智能”归为同一领域），优先归入已有星系，不可随意新建大量零散区域；仅在明显属于尚不存在的新领域时开辟新星系；
-// 3. 分支与配色：同一知识领域内的不同方向作为不同分支（如人工智能下的“多模态学习”与“强化学习”），同分支星球颜色完全相同，不同分支星球颜色明显区分；
-// 4. 关联连线：既支持同分支内相关星球连线，也支持跨分支（乃至跨星系）确有关联的知识点连线；
-// 5. 权重视觉编码：星球大小与亮度严格随权重单调递增（权重越高，星球越大越亮）。
+// 2. 全动态星域划分：所有星域均为动态生成，Agent 依据各星域内置的筛选原则（filterDomains / filterRule，不因用户改名变化）决策归属或动态开辟新星域；
+// 3. 语义判断知识领域与分支：严禁死板字面拆分同义领域，同分支星球颜色完全相同，不同分支星球颜色明显区分；
+// 4. 关联连线与避让主星禁区：支持同分支与跨分支连线，星球 3D 坐标严格避开星域中心预留的主星禁区；
+// 5. 跨星域迁移：用户选择将特定星球移至其他星域时，由 Agent 决定迁入后的星系、分支、3D 位置与关联连线。
 import { EventEmitter } from 'node:events';
 import { generateStructuredJson } from './llm.mjs';
-import { DEFAULT_MAIN_STAR_ZONE, enforceOutsideMainStarZone } from '../db/star-map-store.mjs';
+import {
+  DEFAULT_MAIN_STAR_ZONE,
+  buildDynamicSubMapName,
+  buildFilterRuleText,
+  enforceOutsideMainStarZone,
+  findMatchingSubMapByFilter,
+  generateDynamicSubMapId,
+  normalizeDomainToken,
+  normalizeFilterDomains,
+} from '../db/star-map-store.mjs';
 
 // 12 组高对比、协调的星图分支 RGB 色板（确保不同分支色彩鲜明区分，同分支严格同色）
 export const BRANCH_PALETTE = Object.freeze([
@@ -27,48 +36,76 @@ export const BRANCH_PALETTE = Object.freeze([
 
 // 常见同义领域词表（用于语义归并辅助校验与离线兜底，防止字面不同导致错误拆星系）
 const SEMANTIC_DOMAIN_GROUPS = [
-  ['人工智能', ['ai', 'aigc', 'llm', '大模型', '机器学习', '深度学习', '计算机与人工智能', '人工智能与深度学习', '神经网络', '自然语言处理', '计算机视觉', '多模态', '强化学习']],
-  ['物理学', ['物理', '量子力学', '量子物理', '理论物理', '天体物理', '经典力学', '自然科学与物理']],
+  ['人工智能', ['ai', 'aigc', 'llm', '大模型', '机器学习', '深度学习', '计算机与人工智能', '人工智能与深度学习', '神经网络', '自然语言处理', '计算机视觉', '多模态', '强化学习', '具身智能', '世界模型', 'agent']],
+  ['物理学', ['物理', '量子力学', '量子物理', '理论物理', '天体物理', '经典力学', '自然科学与物理', '量子计算', '核聚变']],
   ['认知心理学', ['心理学', '心理', '认知科学', '认知心理', '脑科学', '行为心理学', '医学与心理']],
   ['经济学与决策', ['经济学', '行为经济学', '金融', '金融学', '博弈论', '微观经济学', '宏观经济学', '决策科学']],
   ['数学与信息论', ['数学', '信息论', '概率论', '统计学', '概率与统计', '应用数学']],
-  ['生物医学', ['生物学', '分子生物学', '基因工程', '免疫学', '医学', '生命科学', '临床医学', '神经生物学']],
+  ['生物医学', ['生物学', '分子生物学', '基因工程', '免疫学', '医学', '生命科学', '临床医学', '神经生物学', '基因编辑']],
   ['计算机系统与工程', ['计算机', '计算机科学', '操作系统', '分布式系统', '软件工程', '数据库', '编程语言']],
-  ['人文与社会', ['历史', '哲学', '社会学', '文学', '法学', '政治学', '人文社科']],
+  ['人文与社会', ['历史', '哲学', '社会学', '文学', '法学', '政治学', '人文社科', '语言学']],
 ];
 
 export const STAR_WRITER_INSTRUCTIONS = [
-  '你是「星图写入 Agent」，负责将星球数据库中新增的知识点逐一写入 3D 知识星图中的最合理位置，并维护星系、分支、色彩一致性与知识点连线。',
+  '你是「星图写入 Agent」，负责将星球数据库中新增的知识点逐一写入 3D 知识星图中的最合理星域与位置，并维护动态星域、星系、分支、色彩一致性与知识点连线。',
   '',
-  '【必须严格遵守的领域与位置决策规则】',
-  '1. 语义归类，严禁死板字面匹配：',
-  '   - 在决定一条知识点属于哪个星系（领域）时，绝不能机械比较字段字符串是否完全一致！',
-  '   - 必须从语义内涵判断：例如“AI”“人工智能”“大模型”“机器学习”“强化学习”“多模态”在语义上都属于同一个领域（人工智能），必须归入已有星系，绝不可拆分成多个星系！',
-  '   - 同样，“心理学”与“认知心理学”、“物理”与“量子力学”、“概率论”与“数学与信息论”应优先归入语义覆盖的已有星系。',
-  '   - 只有在知识点明显属于当前星图中完全不存在的独立大领域（例如已有星图只有人工智能和心理学，新来了“生物医学”或“物理学”）时，才允许设置 createNewGalaxy: true 开辟一个新星系！切忌随意新建大量零散星系。',
-  '2. 分支划分（branchName）：',
-  '   - 一个领域星系内部包含若干细分方向（分支），例如“人工智能”星系下可有“多模态学习”“强化学习与对齐”“大模型推理与架构”等分支。',
-  '   - 能契合已有分支的优先归入已有分支（同分支星球将共享完全相同的颜色）；属于该领域内新的细分方向时，给出简洁清晰的新分支名（2-10 字，系统会自动分配不同颜色）。',
-  '   - 每个星系内的分支数量保持克制（通常 2-6 个清晰方向，不要一颗星球就建一个分支）。',
-  '3. 关联连线（links）：',
-  '   - 从“已有星球列表”中挑选与新知识点存在真实知识关联（前置依赖、互补机制、跨学科类比、共享数学/理论基础等）的 1-3 颗星球建立连线。',
-  '   - 优先连接同星系内的相关星球；若与其他分支（甚至其他星系）的某个知识点确实存在实质关联（例如“信息熵”连接“对比学习”或“GRPO KL 散度”，“双系统理论”连接“前景理论”），也应当大方建立跨分支连线并写明简短理由 reason！',
-  '   - 不要为了凑数胡乱连线；确实没有任何相关星球时 links 可为空数组。',
-  '4. 只输出一个合法 JSON 对象，不要 Markdown 代码块，不要任何多余解释。',
+  '【必须严格遵守的动态星域与领域位置决策规则】',
+  '1. 全动态星域归类（重要）：',
+  '   - 星域（subMap）完全动态演化，没有任何固定预设大类！',
+  '   - 每个已有星域都携带「内置筛选原则（filterDomains / filterRule）」。你必须依据 filterDomains / filterRule 判断新知识点是否应归入该星域，绝不能被用户自定义改名后的显示名（name）误导！',
+  '   - 若新知识点与某个已有非探索星域的 filterDomains 属于同一学科或高度紧密相关领域，设置 createNewSubMap=false 并填入该 subMapId。',
+  '   - 若新知识点属于与当前全部已有星域差异明显的新独立知识领域，设置 createNewSubMap=true，并动态命名 newSubMapName（如“量子物理星域”“游戏与交互设计星域”）、给出简洁 newSubMapDescription 和内置领域词表 newSubMapFilterDomains（1-4 个领域名）。',
+  '   - 保持星域数量克制且有凝聚力，不要每颗星球都单独建一个星域，也不要把毫无关系的学科硬塞在一起。',
+  '2. 语义归类星系，严禁死板字面匹配：',
+  '   - 例如“AI”“人工智能”“大模型”“强化学习”“多模态”在语义上同属“人工智能”，必须归入同一星系。',
+  '   - 仅在目标星域内确实不存在对应细分野星系时，才设 createNewGalaxy=true。',
+  '3. 分支划分（branchName）：',
+  '   - 能契合已有分支的优先归入已有分支（同分支星球共享完全相同颜色）；新细分方向给出 2-10 字简洁分支名。',
+  '4. 关联连线（links）：',
+  '   - 优先从目标星域的已有星球中挑选存在真实知识关联的 1-3 颗建立连线并写明简短理由 reason。',
+  '5. 只输出一个合法 JSON 对象，不要 Markdown 代码块，不要多余解释。',
   '',
   'JSON 输出结构：',
   '{',
   '  "placements": [',
   '    {',
   '      "planetDbId": "PL-0001",',
+  '      "createNewSubMap": false,',
+  '      "subMapId": "已有星域 id（createNewSubMap=false 时填写）",',
+  '      "newSubMapName": "动态新星域名称（仅 createNewSubMap=true 时填写）",',
+  '      "newSubMapDescription": "新星域简介（仅 createNewSubMap=true 时填写）",',
+  '      "newSubMapFilterDomains": ["核心领域1", "相近领域2"],',
   '      "createNewGalaxy": false,',
-  '      "galaxyId": "已有星系 id（当 createNewGalaxy=false 时必填）",',
-  '      "newGalaxyName": "新星系规范名称（仅当 createNewGalaxy=true 时填写）",',
-  '      "branchName": "所属分支名（优先复用该星系已有分支名）",',
+  '      "galaxyId": "已有星系 id（createNewGalaxy=false 时填写）",',
+  '      "newGalaxyName": "新星系规范名称（仅 createNewGalaxy=true 时填写）",',
+  '      "branchName": "所属分支名（优先复用已有分支名）",',
   '      "links": [',
   '        { "targetPlanetId": "已有星球 id 或本批次中靠前的 planetDbId", "reason": "简短关联说明（10-28字）", "strength": 0.85 }',
   '      ]',
   '    }',
+  '  ]',
+  '}',
+].join('\n');
+
+export const MOVE_PLANET_INSTRUCTIONS = [
+  '你是「星图写入 Agent（星际迁星编排模式）」。用户已决定将一颗知识星球从原星域迁入目标星域，请你为它决定迁入后的合理归属星系、细分分支、相对位置锚点以及与目标星域内已有星球的关联连线。',
+  '',
+  '【编排原则】',
+  '1. 优先归入目标星域中语义最契合的已有星系（galaxyId）；若目标星域中暂无契合星系，设 createNewGalaxy=true 并给出简洁规范的 newGalaxyName。',
+  '2. 选择或创建一个贴切的分支名 branchName（2-10 字），使迁入星球能自然融入目标星域的知识脉络。',
+  '3. 从「目标星域已有星球列表」中挑选 1-3 颗与迁入星球最存在实质知识关联（类比、前置、互补、跨域桥梁）的星球建立连线 links，并写出清晰简短的关联说明 reason（10-28 字）。若目标星域暂无星球或完全无关联，links 可为空数组。',
+  '4. 可通过 anchorPlanetId 指定一颗目标星域中最亲近的星球（通常是 links 中最强的那颗），引擎将据此为迁入星球计算自然紧凑且避开主星禁区的 3D 坐标。',
+  '5. 只输出一个合法 JSON 对象，不要 Markdown 代码块或任何解释。',
+  '',
+  'JSON 输出结构：',
+  '{',
+  '  "createNewGalaxy": false,',
+  '  "galaxyId": "目标星域已有星系 id",',
+  '  "newGalaxyName": "仅 createNewGalaxy=true 时填写",',
+  '  "branchName": "所属分支名",',
+  '  "anchorPlanetId": "目标星域中最亲近的星球 id 或 null",',
+  '  "links": [',
+  '    { "targetPlanetId": "目标星域已有星球 id", "reason": "简短关联说明", "strength": 0.82 }',
   '  ]',
   '}',
 ].join('\n');
@@ -97,7 +134,6 @@ export function findSemanticMatchingGalaxy(galaxies, rawDomain, knowledgePoint =
       return g;
     }
   }
-  // 再按关键词语义组匹配一次
   for (const [canonical, aliases] of SEMANTIC_DOMAIN_GROUPS) {
     if (aliases.some((a) => a.length >= 2 && text.includes(a))) {
       const hit = galaxies.find((g) => canonicalizeDomainName(g.name) === canonical);
@@ -107,7 +143,6 @@ export function findSemanticMatchingGalaxy(galaxies, rawDomain, knowledgePoint =
   return null;
 }
 
-// 暂取消大小与亮度区分（统一为 1.0），保留 weight 字段供后续按需开启视觉权重区分
 export function computeVisualMetricsFromWeight(weight) {
   const w = Math.max(1, Math.min(100, Number(weight) || 50));
   return {
@@ -117,10 +152,9 @@ export function computeVisualMetricsFromWeight(weight) {
   };
 }
 
-// 为新星系计算 3D 空间中心坐标（黄金角立体分布，确保星系间彼此独立且视觉均衡）
 export function computeNextGalaxyCenter(existingCount) {
   if (existingCount === 0) return { x: 0, y: 0, z: 0 };
-  const goldenAngle = 2.399963229728653; // ~137.508°
+  const goldenAngle = 2.399963229728653;
   const ring = Math.ceil(existingCount / 6);
   const radius = 320 + (ring - 1) * 210 + (existingCount % 2) * 35;
   const theta = existingCount * goldenAngle;
@@ -141,8 +175,15 @@ function pickDistinctBranchColor(galaxy, allGalaxies) {
   return [...BRANCH_PALETTE[totalBranches % BRANCH_PALETTE.length]];
 }
 
-// 为星球计算位于其所属星系与分支扇区内的无碰撞 3D 坐标（严格排除星域预留的主星禁区）
-function computePlanetPosition(galaxy, branch, existingPlanets, weight, mainStarZone = DEFAULT_MAIN_STAR_ZONE) {
+// 为星球计算位于其所属星系与分支扇区（或锚点星球邻域）内的无碰撞 3D 坐标（严格排除星域预留的主星禁区）
+function computePlanetPosition(
+  galaxy,
+  branch,
+  existingPlanets,
+  weight,
+  mainStarZone = DEFAULT_MAIN_STAR_ZONE,
+  anchorPlanet = null,
+) {
   const branchIndex = Math.max(0, (galaxy.branches || []).findIndex((b) => b.id === branch.id));
   const branchCount = Math.max(1, (galaxy.branches || []).length);
   const baseAngle = branch.sectorAngle ?? (branchIndex * 2.3999632) % (Math.PI * 2);
@@ -152,21 +193,31 @@ function computePlanetPosition(galaxy, branch, existingPlanets, weight, mainStar
   const zone = mainStarZone || DEFAULT_MAIN_STAR_ZONE;
   const minZoneDist = (Number(zone.radius) || 95) + 16;
 
-  // 权重越高越靠近分支主干与星系内圈，形成星核—星臂层次感
   const weightPull = 1 - ((Math.max(1, Math.min(100, weight)) - 1) / 99) * 0.42;
   let bestPos = null;
 
   for (let attempt = 0; attempt < 28; attempt += 1) {
-    const spread = ((attempt % 7) - 3) * 0.16 + (rank % 3 - 1) * 0.22;
-    const angle = baseAngle + spread + Math.floor(attempt / 7) * 0.35;
-    const radialDist = (64 + rank * 24 + attempt * 8) * weightPull + (branchCount > 1 ? 22 : 0);
-    const yOffset = Math.sin((rank + attempt + 1) * 1.7 + branchIndex) * (32 + rank * 6);
+    let rawCandidate;
+    if (anchorPlanet?.pos && attempt < 14) {
+      const a = baseAngle + attempt * 0.62;
+      const dist = 42 + attempt * 9;
+      rawCandidate = {
+        x: Number((anchorPlanet.pos.x + Math.cos(a) * dist).toFixed(2)),
+        y: Number((anchorPlanet.pos.y + Math.sin(a * 1.5) * 26).toFixed(2)),
+        z: Number((anchorPlanet.pos.z + Math.sin(a) * dist).toFixed(2)),
+      };
+    } else {
+      const spread = ((attempt % 7) - 3) * 0.16 + (rank % 3 - 1) * 0.22;
+      const angle = baseAngle + spread + Math.floor(attempt / 7) * 0.35;
+      const radialDist = (64 + rank * 24 + attempt * 8) * weightPull + (branchCount > 1 ? 22 : 0);
+      const yOffset = Math.sin((rank + attempt + 1) * 1.7 + branchIndex) * (32 + rank * 6);
+      rawCandidate = {
+        x: Number((galaxy.center.x + Math.cos(angle) * radialDist).toFixed(2)),
+        y: Number((galaxy.center.y + yOffset).toFixed(2)),
+        z: Number((galaxy.center.z + Math.sin(angle) * radialDist).toFixed(2)),
+      };
+    }
 
-    const rawCandidate = {
-      x: Number((galaxy.center.x + Math.cos(angle) * radialDist).toFixed(2)),
-      y: Number((galaxy.center.y + yOffset).toFixed(2)),
-      z: Number((galaxy.center.z + Math.sin(angle) * radialDist).toFixed(2)),
-    };
     const candidate = enforceOutsideMainStarZone(rawCandidate, zone, `${galaxy.id}:${branch.id}:${rank}:${attempt}`);
     const distToStar = Math.hypot(
       candidate.x - zone.center.x,
@@ -191,7 +242,6 @@ function computePlanetPosition(galaxy, branch, existingPlanets, weight, mainStar
   return bestPos;
 }
 
-// 规则兜底分支命名（仅在无模型配置时启用）
 function inferBranchFallback(galaxyName, entry) {
   const text = `${entry.domain} ${entry.knowledgePoint} ${entry.summary}`.toLowerCase();
   if (canonicalizeDomainName(galaxyName) === '人工智能') {
@@ -221,8 +271,7 @@ function inferBranchFallback(galaxyName, entry) {
   return `${galaxyName}核心分支`;
 }
 
-// 规则兜底关联探测（支持同分支与跨分支语义连线）
-function inferLinksFallback(entry, existingPlanets) {
+function inferLinksFallback(entry, existingPlanets, { allowCrossDomainFallback = false } = {}) {
   const text = `${entry.knowledgePoint} ${entry.summary}`.toLowerCase();
   const scored = [];
   const crossKeywords = [
@@ -231,9 +280,12 @@ function inferLinksFallback(entry, existingPlanets) {
     ['注意力', '投影', '多模态', '扩散', 'clip'],
     ['记忆', '认知', '双系统', '决策'],
     ['rna', '基因', '免疫', '疫苗'],
+    ['模型', '算法', '架构', '系统', '优化'],
+    ['设计', '机制', '交互', '体验', '策略'],
   ];
 
   for (const peer of existingPlanets) {
+    if (peer.id === entry.id) continue;
     const peerText = `${peer.knowledgePoint} ${peer.summary}`.toLowerCase();
     let score = 0;
     let reason = '';
@@ -260,19 +312,41 @@ function inferLinksFallback(entry, existingPlanets) {
     }
   }
 
+  // 跨星域手动迁入时，若目标星域暂无关键词命中但存在星球，连接权重最高的 1 颗核心星球建立跨域桥梁
+  if (scored.length === 0 && allowCrossDomainFallback && existingPlanets.length > 0) {
+    const hub = [...existingPlanets]
+      .filter((p) => p.id !== entry.id)
+      .sort((a, b) => (Number(b.weight) || 0) - (Number(a.weight) || 0))[0];
+    if (hub) {
+      scored.push({
+        targetPlanetId: hub.id,
+        reason: `跨星域迁入与「${hub.knowledgePoint}」建立跨域知识桥梁`,
+        strength: 0.62,
+      });
+    }
+  }
+
   return scored.sort((a, b) => b.strength - a.strength).slice(0, 2);
 }
 
 function buildWriterPrompt(starMap, pendingBatch) {
-  const galaxiesSummary = starMap.galaxies.map((g) => ({
-    galaxyId: g.id,
-    name: g.name,
-    aliases: g.aliases || [],
-    branches: (g.branches || []).map((b) => b.name),
-  }));
+  const atlasSubMaps = (starMap.subMaps || [])
+    .filter((m) => !m.fogEnabled && m.mode !== 'exploration')
+    .map((m) => ({
+      subMapId: m.id,
+      displayName: m.name,
+      filterDomains: m.filterDomains || [],
+      filterRule: m.filterRule || '',
+      galaxies: (starMap.galaxies || []).filter((g) => g.subMapId === m.id).map((g) => ({
+        galaxyId: g.id,
+        name: g.name,
+        branches: (g.branches || []).map((b) => b.name),
+      })),
+    }));
 
   const existingPlanets = starMap.planets.slice(-80).map((p) => ({
     id: p.id,
+    subMapId: p.subMapId,
     galaxyId: p.galaxyId,
     domain: p.domain,
     branchName: p.branchName,
@@ -289,8 +363,8 @@ function buildWriterPrompt(starMap, pendingBatch) {
   }));
 
   return [
-    '【当前星图已有星系（领域）与分支】',
-    galaxiesSummary.length ? JSON.stringify(galaxiesSummary, null, 2) : '（当前星图为空，尚无星系）',
+    '【当前已有动态星域（请严格依据 filterDomains / filterRule 判断归属，勿受用户自定义 displayName 影响）】',
+    atlasSubMaps.length ? JSON.stringify(atlasSubMaps, null, 2) : '（当前尚无星域，请按知识点领域动态创建合适的新星域）',
     '',
     '【当前星图已有星球（可用于建立同分支或跨分支连线）】',
     existingPlanets.length ? JSON.stringify(existingPlanets, null, 2) : '（尚无已有星球）',
@@ -298,7 +372,60 @@ function buildWriterPrompt(starMap, pendingBatch) {
     `【星球数据库新增待写入条目（共 ${incoming.length} 条）】`,
     JSON.stringify(incoming, null, 2),
     '',
-    '请为以上每条待写入条目决策归属星系（严禁死板字面拆分同义领域）、所属分支与关联连线。',
+    '请为以上每条待写入条目决策动态星域归属（归入已有星域或动态新建星域）、归属星系、分支与关联连线。',
+  ].join('\n');
+}
+
+function buildMovePlanetPrompt(planet, targetSubMap, targetGalaxies, targetPlanets) {
+  return [
+    '【待迁入的星球】',
+    JSON.stringify(
+      {
+        id: planet.id,
+        domain: planet.domain,
+        branchName: planet.branchName,
+        knowledgePoint: planet.knowledgePoint,
+        summary: planet.summary,
+        weight: planet.weight,
+      },
+      null,
+      2,
+    ),
+    '',
+    '【目标星域信息】',
+    JSON.stringify(
+      {
+        subMapId: targetSubMap.id,
+        name: targetSubMap.name,
+        description: targetSubMap.description,
+        filterDomains: targetSubMap.filterDomains || [],
+        galaxies: targetGalaxies.map((g) => ({
+          galaxyId: g.id,
+          name: g.name,
+          branches: (g.branches || []).map((b) => b.name),
+        })),
+      },
+      null,
+      2,
+    ),
+    '',
+    '【目标星域已有星球（用于挑选最合理的锚点与关联连线）】',
+    targetPlanets.length
+      ? JSON.stringify(
+          targetPlanets.slice(-50).map((p) => ({
+            id: p.id,
+            galaxyId: p.galaxyId,
+            domain: p.domain,
+            branchName: p.branchName,
+            knowledgePoint: p.knowledgePoint,
+            summary: String(p.summary || '').slice(0, 90),
+          })),
+          null,
+          2,
+        )
+      : '（目标星域尚无其他星球）',
+    '',
+    '请决定该星球迁入目标星域后的星系、分支、位置锚点与关联连线。',
   ].join('\n');
 }
 
@@ -309,16 +436,70 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
   let watching = false;
   let lastRunStats = null;
 
-  function ensureGalaxy(starMap, { createNewGalaxy, galaxyId, newGalaxyName, rawDomain, knowledgePoint, targetSubMapId = null }) {
-    // 若条目指定了探索子星图（开拓模式），只在目标子星图内匹配或新建星系，不混入常规主星图
+  // 全动态星域归属或创建（无任何硬编码固定星域桶）
+  function ensureDynamicSubMap(starMap, { explicitSubMapId, decisionSubMapId, createNewSubMap, newSubMapName, newSubMapDescription, newSubMapFilterDomains, domainName }) {
+    starMap.subMaps = Array.isArray(starMap.subMaps) ? starMap.subMaps : [];
+
+    // 1. 显式指定目标星域（例如开拓迷雾星图）
+    if (explicitSubMapId) {
+      const explicit = starMap.subMaps.find((m) => m.id === explicitSubMapId);
+      if (explicit) return explicit;
+    }
+
+    const atlasSubMaps = starMap.subMaps.filter((m) => !m.fogEnabled && m.mode !== 'exploration');
+
+    // 2. Agent 明确指定归入某已有非探索星域
+    if (!createNewSubMap && decisionSubMapId) {
+      const byId = atlasSubMaps.find((m) => m.id === decisionSubMapId);
+      if (byId) return byId;
+    }
+
+    // 3. 按内置筛选原则（filterDomains）语义匹配已有非探索星域（防止重复开辟同领域星域）
+    const matched = findMatchingSubMapByFilter(atlasSubMaps, domainName, { includeExploration: false });
+    if (matched) return matched;
+
+    // 4. 动态开辟一个全新的星域（完全由当前知识点领域衍生，无固定模板）
+    const canonical = normalizeDomainToken(domainName) || String(domainName || '新知领域').trim();
+    const filterDomains = normalizeFilterDomains(
+      Array.isArray(newSubMapFilterDomains) && newSubMapFilterDomains.length ? newSubMapFilterDomains : [canonical, domainName],
+    );
+    const existingIds = new Set(starMap.subMaps.map((m) => m.id));
+    const newId = generateDynamicSubMapId(newSubMapName || canonical, existingIds);
+    const now = new Date().toISOString();
+    const created = {
+      id: newId,
+      name: String(newSubMapName || '').trim().slice(0, 24) || buildDynamicSubMapName(canonical),
+      customName: false,
+      description:
+        String(newSubMapDescription || '').trim().slice(0, 120) ||
+        `围绕「${filterDomains.join('、') || canonical}」动态凝聚而成的知识星域。`,
+      filterDomains,
+      filterRule: buildFilterRuleText(filterDomains),
+      mode: 'atlas',
+      fogEnabled: false,
+      fogCleared: true,
+      mainStarZone: {
+        center: { ...DEFAULT_MAIN_STAR_ZONE.center },
+        radius: DEFAULT_MAIN_STAR_ZONE.radius,
+      },
+      mainStar: null,
+      galaxyIds: [],
+      seedPlanetId: null,
+      topic: canonical,
+      createdAt: now,
+      updatedAt: now,
+    };
+    starMap.subMaps.push(created);
+    return created;
+  }
+
+  function ensureGalaxy(starMap, { createNewGalaxy, galaxyId, newGalaxyName, rawDomain, knowledgePoint, ownerSubMap }) {
+    const targetSubMapId = ownerSubMap?.id || null;
     const scopedGalaxies = targetSubMapId
       ? starMap.galaxies.filter((g) => g.subMapId === targetSubMapId)
-      : starMap.galaxies.filter((g) => {
-          const sm = (starMap.subMaps || []).find((m) => m.id === g.subMapId);
-          return !sm || sm.mode !== 'exploration';
-        });
+      : starMap.galaxies;
 
-    // 1. 优先按显式 galaxyId 查找（需落在同一作用域内）
+    // 1. 优先按显式 galaxyId 查找（需落在同一星域内）
     if (!createNewGalaxy && galaxyId) {
       const byId = scopedGalaxies.find((g) => g.id === galaxyId);
       if (byId) {
@@ -329,7 +510,7 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
       }
     }
 
-    // 2. 语义防重复兜底：即使模型误设 createNewGalaxy=true，若语义上与同作用域内已有星系一致，仍归入已有星系
+    // 2. 语义防重复兜底
     const semanticMatch = findSemanticMatchingGalaxy(scopedGalaxies, newGalaxyName || rawDomain, knowledgePoint);
     if (semanticMatch) {
       if (rawDomain && !semanticMatch.aliases.includes(rawDomain) && semanticMatch.name !== rawDomain) {
@@ -338,25 +519,25 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
       return { galaxy: semanticMatch, created: false };
     }
 
-    // 3. 确实属于新领域：开辟新星系
+    // 3. 在目标星域内开辟新星系
     const canonicalName = canonicalizeDomainName(newGalaxyName || rawDomain);
-    const id = `gal-${starMap.galaxies.length + 1}`;
+    const existingGalIds = new Set(starMap.galaxies.map((g) => g.id));
+    let nextNum = starMap.galaxies.length + 1;
+    while (existingGalIds.has(`gal-${nextNum}`)) nextNum += 1;
+    const id = `gal-${nextNum}`;
     const galaxy = {
       id,
       name: canonicalName,
       aliases: rawDomain && rawDomain !== canonicalName ? [rawDomain] : [],
-      subMapId: targetSubMapId || null,
+      subMapId: targetSubMapId,
       center: computeNextGalaxyCenter(scopedGalaxies.length),
       branches: [],
       createdAt: new Date().toISOString(),
     };
     starMap.galaxies.push(galaxy);
-    if (targetSubMapId) {
-      const sm = (starMap.subMaps || []).find((m) => m.id === targetSubMapId);
-      if (sm && !sm.galaxyIds.includes(galaxy.id)) {
-        sm.galaxyIds.push(galaxy.id);
-        sm.updatedAt = new Date().toISOString();
-      }
+    if (ownerSubMap && !ownerSubMap.galaxyIds.includes(galaxy.id)) {
+      ownerSubMap.galaxyIds.push(galaxy.id);
+      ownerSubMap.updatedAt = new Date().toISOString();
     }
     return { galaxy, created: true };
   }
@@ -382,7 +563,6 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
   function applyPlacementToStarMap(starMap, entry, decision) {
     const alreadyExists = starMap.planets.find((p) => p.planetDbId === entry.id);
     if (alreadyExists) {
-      // 已写入则只同步最新权重、摘要与出处列表
       const metrics = computeVisualMetricsFromWeight(entry.weight);
       alreadyExists.weight = metrics.weight;
       alreadyExists.sizeFactor = metrics.sizeFactor;
@@ -394,13 +574,23 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
       return { planet: alreadyExists, createdGalaxy: false, addedLinks: [] };
     }
 
+    const ownerSubMap = ensureDynamicSubMap(starMap, {
+      explicitSubMapId: entry.targetSubMapId || null,
+      decisionSubMapId: decision?.subMapId || null,
+      createNewSubMap: Boolean(decision?.createNewSubMap),
+      newSubMapName: decision?.newSubMapName,
+      newSubMapDescription: decision?.newSubMapDescription,
+      newSubMapFilterDomains: decision?.newSubMapFilterDomains,
+      domainName: decision?.newGalaxyName || entry.domain,
+    });
+
     const { galaxy, created: createdGalaxy } = ensureGalaxy(starMap, {
       createNewGalaxy: Boolean(decision?.createNewGalaxy),
       galaxyId: decision?.galaxyId,
       newGalaxyName: decision?.newGalaxyName,
       rawDomain: entry.domain,
       knowledgePoint: entry.knowledgePoint,
-      targetSubMapId: entry.targetSubMapId || null,
+      ownerSubMap,
     });
 
     const branch = ensureBranch(
@@ -410,17 +600,14 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
     );
 
     const metrics = computeVisualMetricsFromWeight(entry.weight);
-    const scopedPeers = entry.targetSubMapId
-      ? starMap.planets.filter((p) => p.subMapId === entry.targetSubMapId)
-      : starMap.planets;
-    const ownerSubMap = (starMap.subMaps || []).find((m) => m.id === (entry.targetSubMapId || galaxy.subMapId));
-    const pos = computePlanetPosition(galaxy, branch, scopedPeers, metrics.weight, ownerSubMap?.mainStarZone);
+    const scopedPeers = starMap.planets.filter((p) => p.subMapId === ownerSubMap.id);
+    const pos = computePlanetPosition(galaxy, branch, scopedPeers, metrics.weight, ownerSubMap.mainStarZone);
 
     const planet = {
       id: entry.id,
       planetDbId: entry.id,
       galaxyId: galaxy.id,
-      subMapId: galaxy.subMapId || entry.targetSubMapId || null,
+      subMapId: ownerSubMap.id,
       domain: galaxy.name,
       rawDomain: entry.domain,
       branchId: branch.id,
@@ -438,14 +625,10 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
     };
     starMap.planets.push(planet);
 
-    if (entry.targetSubMapId) {
-      const sm = (starMap.subMaps || []).find((m) => m.id === entry.targetSubMapId);
-      if (sm && !sm.seedPlanetId) {
-        sm.seedPlanetId = planet.id;
-      }
+    if (entry.targetSubMapId && ownerSubMap && !ownerSubMap.seedPlanetId) {
+      ownerSubMap.seedPlanetId = planet.id;
     }
 
-    // 写入关联连线（优先保证开拓/跃迁模式中与起点星球相连，同时兼容同分支与跨分支连线）
     const addedLinks = [];
     const candidateLinks = [...(Array.isArray(decision?.links) ? decision.links : [])];
     if (entry.originPlanetId && !candidateLinks.some((l) => l?.targetPlanetId === entry.originPlanetId)) {
@@ -481,6 +664,168 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
     }
 
     return { planet, createdGalaxy, addedLinks };
+  }
+
+  // 用户手动将特定星球移至其他星域，由 Agent 决策迁入后的星系、分支、3D 位置与关联连线
+  async function movePlanetToSubMap({ planetId, targetSubMapId }) {
+    const task = queue.then(async () => {
+      processing = true;
+      try {
+        const starMap = await starMapStore.read();
+        const planet = (starMap.planets || []).find((p) => p.id === planetId || p.planetDbId === planetId);
+        if (!planet) {
+          throw Object.assign(new Error(`未找到编号为 ${planetId} 的星球。`), { status: 404 });
+        }
+        const targetSubMap = (starMap.subMaps || []).find((m) => m.id === targetSubMapId);
+        if (!targetSubMap) {
+          throw Object.assign(new Error(`未找到目标星域 ${targetSubMapId}。`), { status: 404 });
+        }
+        if (planet.subMapId === targetSubMap.id) {
+          throw Object.assign(new Error('该星球已经位于目标星域中，无需迁移。'), { status: 400 });
+        }
+
+        const fromSubMapId = planet.subMapId;
+        const fromSubMap = (starMap.subMaps || []).find((m) => m.id === fromSubMapId);
+        const targetGalaxies = (starMap.galaxies || []).filter(
+          (g) => g.subMapId === targetSubMap.id || (targetSubMap.galaxyIds || []).includes(g.id),
+        );
+        const targetGalaxyIdSet = new Set(targetGalaxies.map((g) => g.id));
+        const targetPlanets = (starMap.planets || []).filter(
+          (p) => p.id !== planet.id && (p.subMapId === targetSubMap.id || targetGalaxyIdSet.has(p.galaxyId)),
+        );
+
+        const { model } = await getModel();
+        let mode = 'fallback_rules';
+        let decision = null;
+
+        if (model) {
+          try {
+            decision = await generateStructuredJson({
+              model,
+              instructions: MOVE_PLANET_INSTRUCTIONS,
+              prompt: buildMovePlanetPrompt(planet, targetSubMap, targetGalaxies, targetPlanets),
+              temperature: 0.2,
+              timeoutMs: 12_000,
+              maxRetries: 1,
+            });
+            mode = 'llm';
+          } catch {
+            decision = null;
+          }
+        }
+
+        if (!decision) {
+          const matchGal = findSemanticMatchingGalaxy(targetGalaxies, planet.domain, planet.knowledgePoint) || targetGalaxies[0] || null;
+          const fallbackLinks = inferLinksFallback(planet, targetPlanets, { allowCrossDomainFallback: true });
+          decision = {
+            createNewGalaxy: !matchGal,
+            galaxyId: matchGal?.id || null,
+            newGalaxyName: matchGal ? null : canonicalizeDomainName(planet.domain),
+            branchName: inferBranchFallback(matchGal?.name || planet.domain, planet),
+            anchorPlanetId: fallbackLinks[0]?.targetPlanetId || null,
+            links: fallbackLinks,
+          };
+        }
+
+        // 1. 移除星球在原星域内的旧连线
+        starMap.links = (starMap.links || []).filter((l) => l.from !== planet.id && l.to !== planet.id);
+
+        // 2. 在目标星域内确定或创建星系与分支
+        const { galaxy: targetGalaxy } = ensureGalaxy(starMap, {
+          createNewGalaxy: Boolean(decision.createNewGalaxy),
+          galaxyId: decision.galaxyId,
+          newGalaxyName: decision.newGalaxyName,
+          rawDomain: planet.rawDomain || planet.domain,
+          knowledgePoint: planet.knowledgePoint,
+          ownerSubMap: targetSubMap,
+        });
+        const targetBranch = ensureBranch(
+          starMap,
+          targetGalaxy,
+          decision.branchName || inferBranchFallback(targetGalaxy.name, planet),
+        );
+
+        // 3. 计算迁入后的 3D 坐标（参考 Agent 指定的锚点星球，且严格避开目标星域主星禁区与已有星球碰撞）
+        const anchorPlanet = decision.anchorPlanetId
+          ? targetPlanets.find((p) => p.id === decision.anchorPlanetId) || null
+          : null;
+        const newPos = computePlanetPosition(
+          targetGalaxy,
+          targetBranch,
+          targetPlanets,
+          planet.weight || 55,
+          targetSubMap.mainStarZone,
+          anchorPlanet,
+        );
+
+        const oldGalaxyId = planet.galaxyId;
+        planet.subMapId = targetSubMap.id;
+        planet.galaxyId = targetGalaxy.id;
+        planet.domain = targetGalaxy.name;
+        planet.branchId = targetBranch.id;
+        planet.branchName = targetBranch.name;
+        planet.color = [...targetBranch.color];
+        planet.pos = newPos;
+        planet.movedAt = new Date().toISOString();
+
+        // 若原星系已不再包含任何星球，清理空星系避免残留
+        if (oldGalaxyId && oldGalaxyId !== targetGalaxy.id) {
+          const remainingInOldGalaxy = starMap.planets.some((p) => p.galaxyId === oldGalaxyId);
+          if (!remainingInOldGalaxy) {
+            starMap.galaxies = starMap.galaxies.filter((g) => g.id !== oldGalaxyId);
+            if (fromSubMap) {
+              fromSubMap.galaxyIds = (fromSubMap.galaxyIds || []).filter((gid) => gid !== oldGalaxyId);
+            }
+          }
+        }
+
+        // 4. 写入 Agent 决策的新连线（限定连接至目标星域内的已有星球）
+        const addedLinks = [];
+        const targetPlanetMap = new Map(targetPlanets.map((p) => [p.id, p]));
+        const rawLinks = Array.isArray(decision.links) ? decision.links : [];
+        for (const rawLink of rawLinks.slice(0, 3)) {
+          const tid = String(rawLink?.targetPlanetId || '').trim();
+          const peer = targetPlanetMap.get(tid);
+          if (!peer || peer.id === planet.id) continue;
+          const dup = starMap.links.some(
+            (l) => (l.from === planet.id && l.to === peer.id) || (l.from === peer.id && l.to === planet.id),
+          );
+          if (dup) continue;
+          const link = {
+            from: planet.id,
+            to: peer.id,
+            reason: String(rawLink?.reason || '跨星域迁移关联').trim().slice(0, 60),
+            strength: Number(Math.max(0.35, Math.min(1, Number(rawLink?.strength) || 0.76)).toFixed(2)),
+            crossBranch: planet.branchId !== peer.branchId || planet.galaxyId !== peer.galaxyId,
+            crossGalaxy: planet.galaxyId !== peer.galaxyId,
+          };
+          starMap.links.push(link);
+          addedLinks.push(link);
+        }
+
+        starMap.activeSubMapId = targetSubMap.id;
+        const savedMap = await starMapStore.save(starMap);
+        const updatedPlanet = savedMap.planets.find((p) => p.id === planet.id) || planet;
+
+        const moveResult = {
+          ok: true,
+          mode,
+          planet: updatedPlanet,
+          fromSubMapId,
+          fromSubMapName: fromSubMap?.name || '',
+          toSubMapId: targetSubMap.id,
+          toSubMapName: targetSubMap.name,
+          addedLinks,
+          starMap: savedMap,
+        };
+        events.emit('moved', moveResult);
+        return moveResult;
+      } finally {
+        processing = false;
+      }
+    });
+    queue = task.catch(() => {});
+    return task;
   }
 
   async function processPendingInternal() {
@@ -531,16 +876,26 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
         for (const entry of batch) {
           let decision = placementsById.get(entry.id);
           if (!decision) {
-            // 兜底逻辑（无模型配置或单条缺失时）
-            const match = findSemanticMatchingGalaxy(starMap.galaxies, entry.domain, entry.knowledgePoint);
+            const matchedSub = findMatchingSubMapByFilter(starMap.subMaps || [], entry.domain, { includeExploration: false });
+            const scopedGals = matchedSub
+              ? starMap.galaxies.filter((g) => g.subMapId === matchedSub.id)
+              : [];
+            const match = findSemanticMatchingGalaxy(scopedGals, entry.domain, entry.knowledgePoint);
             const targetDomain = match ? match.name : canonicalizeDomainName(entry.domain);
+            const peerPlanets = matchedSub
+              ? starMap.planets.filter((p) => p.subMapId === matchedSub.id)
+              : [];
             decision = {
               planetDbId: entry.id,
+              createNewSubMap: !matchedSub,
+              subMapId: matchedSub?.id || null,
+              newSubMapName: matchedSub ? null : buildDynamicSubMapName(targetDomain),
+              newSubMapFilterDomains: [targetDomain],
               createNewGalaxy: !match,
               galaxyId: match?.id || null,
               newGalaxyName: match ? null : targetDomain,
               branchName: inferBranchFallback(targetDomain, entry),
-              links: inferLinksFallback(entry, starMap.planets),
+              links: inferLinksFallback(entry, peerPlanets),
             };
           }
 
@@ -589,7 +944,6 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
   }
 
   const handleDbChange = ({ reason }) => {
-    // 忽略自身刚写回 placed 状态或出处回填触发的事件，避免空循环
     if (reason === 'planets_placed' || reason === 'planets_sources_backfilled' || reason === 'init') return;
     processPending().catch((err) => {
       events.emit('error', err);
@@ -601,7 +955,6 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
     watching = true;
     planetsDb.events.on('change', handleDbChange);
     planetsDb.startWatching();
-    // 启动时自动检查是否已有待写入条目
     processPending().catch((err) => {
       events.emit('error', err);
     });
@@ -619,6 +972,7 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
     startWatching,
     stopWatching,
     processPending,
+    movePlanetToSubMap,
     rebuildAll,
     isProcessing: () => processing,
     getLastStats: () => lastRunStats,

@@ -8,11 +8,11 @@
 
 import { graph as staticGraph } from "./quotation-case.js";
 
-import { createAtlasOrbits, layoutAtlasOrbits } from "./atlas-orbits.js?v=2";
-import { createDeepSky } from "./deep-sky.js?v=3";
-import { createStellarRenderer } from "./stellar-surface.js?v=7";
+import { createAtlasOrbits, layoutAtlasOrbits } from "./atlas-orbits.js?v=3";
+import { createDeepSky } from "./deep-sky.js?v=6";
+import { createStellarRenderer } from "./stellar-surface.js?v=11";
 import { atlasFlightPose, atlasHomeCamera, atlasInspectCamera, atlasMovementPose, stellarWorldRadius } from "./atlas-framing.js";
-import { createPlanetSurface, drawPlanetPhase } from "./planet-surface.js?v=3";
+import { createPlanetSurface, drawPlanetPhase } from "./planet-surface.js?v=4";
 
 const TAU = Math.PI * 2;
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -688,6 +688,93 @@ export function createGalaxy({
   let mainStarId = null;
   let selectedAt = 0;
 
+  // 真正的 3D 空间体积星云雾（与恒星光照系统联动，按深度 z 排序，同时自然过渡星球与背景）
+  let volumeFogSprites = null;
+  let volumeFogWarmSprite = null;
+  let volumeFogField = [];
+
+  function makeNebulaCloudSprite(r, g, b, seedNum, intensityScale = 1) {
+    const size = 256;
+    const c = document.createElement("canvas");
+    c.width = c.height = size;
+    const g2 = c.getContext("2d");
+    const rng = mulberry32(seedNum);
+    const half = size / 2;
+
+    for (let k = 0; k < 20; k++) {
+      const ang = rng() * TAU;
+      const dist = (rng() ** 0.82) * half * 0.46;
+      const cx = half + Math.cos(ang) * dist;
+      const cy = half + Math.sin(ang) * dist;
+      const rad = half * (0.30 + rng() * 0.36);
+      const alpha = (0.14 + rng() * 0.14) * intensityScale;
+      const grad = g2.createRadialGradient(cx, cy, 0, cx, cy, rad);
+      grad.addColorStop(0, `rgba(${r},${g},${b},${alpha.toFixed(3)})`);
+      grad.addColorStop(0.38, `rgba(${Math.round(r * 0.9)},${Math.round(g * 0.92)},${Math.round(b * 0.96)},${(alpha * 0.56).toFixed(3)})`);
+      grad.addColorStop(0.74, `rgba(${Math.round(r * 0.7)},${Math.round(g * 0.74)},${Math.round(b * 0.88)},${(alpha * 0.18).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+      g2.fillStyle = grad;
+      g2.beginPath();
+      g2.arc(cx, cy, rad, 0, TAU);
+      g2.fill();
+    }
+    g2.globalCompositeOperation = "destination-in";
+    const mask = g2.createRadialGradient(half, half, half * 0.14, half, half, half);
+    mask.addColorStop(0, "rgba(0,0,0,1)");
+    mask.addColorStop(0.62, "rgba(0,0,0,0.74)");
+    mask.addColorStop(1, "rgba(0,0,0,0)");
+    g2.fillStyle = mask;
+    g2.fillRect(0, 0, size, size);
+    g2.globalCompositeOperation = "source-over";
+    return c;
+  }
+
+  function getVolumeFogSprites() {
+    if (volumeFogSprites) return volumeFogSprites;
+    const palettes = [
+      [62, 124, 238],  // 深空靛蓝星云
+      [138, 76, 218],  // 神秘曜石紫星云
+      [44, 166, 198],  // 幽邃极光青云
+      [96, 148, 228],  // 星际银蓝薄雾
+      [172, 92, 194],  // 深空紫绯星云
+    ];
+    volumeFogSprites = palettes.map(([r, g, b], idx) =>
+      makeNebulaCloudSprite(r, g, b, 91031 + idx * 7919, 1.05),
+    );
+    volumeFogWarmSprite = makeNebulaCloudSprite(255, 184, 102, 77319, 1.18);
+    return volumeFogSprites;
+  }
+
+  function buildVolumetricFogField() {
+    volumeFogField = [];
+    if (!skyId) return;
+    const spritesList = getVolumeFogSprites();
+    const rng = mulberry32(hashString(`vol-fog:${skyId}`));
+    const unitR = Math.max(48, primaryRadius || 68);
+    const total = 62;
+
+    for (let i = 0; i < total; i++) {
+      const arm = i % 3;
+      const distFactor = 2.0 + (rng() ** 0.72) * 14.2;
+      const dist = unitR * distFactor;
+      const baseTheta = (arm * TAU) / 3 + distFactor * 0.26 + (rng() - 0.5) * 1.4;
+      const elev = (rng() - 0.5) * unitR * (2.6 + distFactor * 0.44);
+      volumeFogField.push({
+        spriteIdx: Math.floor(rng() * spritesList.length),
+        dist,
+        baseTheta,
+        elev,
+        orbitSpeed: (0.0024 + rng() * 0.004) * (rng() < 0.5 ? 1 : -1),
+        worldRadius: unitR * (2.4 + rng() * 3.8),
+        baseAlpha: 0.24 + rng() * 0.16,
+        roll: rng() * TAU,
+        rollSpeed: (rng() - 0.5) * 0.018,
+        stretch: 1.08 + rng() * 0.48,
+        phase: rng() * TAU,
+      });
+    }
+  }
+
   function isAtAtlasHome() {
     return atlasHome && Math.hypot(camera.x - atlasHome.x, camera.y - atlasHome.y, camera.z - atlasHome.z) < .01
       && Math.cos(camera.yaw - atlasHome.yaw) > .999999 && Math.abs(camera.pitch - atlasHome.pitch) < .001;
@@ -1358,10 +1445,10 @@ export function createGalaxy({
       canvas.style.cursor = hovered ? "pointer" : "grab";
     }
     const focus = selected || hovered;
-    // 模拟接近强光时的曝光调整，让远方星空逐渐退出视野。
+    // 模拟接近强光时的克制曝光压暗，保留动态日冕与远方深空星云层次。
     const exposureSun = skyId && projected.find(item => item.n.isMainStar);
     if (exposureSun) {
-      const exposure = clamp((exposureSun.bodyRadius / Math.min(W, H) - .065) * 2.55, 0, .80);
+      const exposure = clamp((exposureSun.bodyRadius / Math.min(W, H) - .105) * 1.9, 0, .56);
       if (exposure > 0) {
         ctx.globalCompositeOperation = "source-over";
         ctx.fillStyle = `rgba(2, 4, 8, ${exposure})`;
@@ -1447,8 +1534,112 @@ export function createGalaxy({
     }
     ctx.globalCompositeOperation = "source-over";
 
-    /* 节点：远处先画 */
+    /* 节点与 3D 体积星云雾：统一按相机真实深度 z 从远到近排序渲染 */
     const visibleSun = skyId ? projected.find(item => item.n.isMainStar) : null;
+    const focusProj = selected ? projected.find(item => item.n.id === selected.id) : null;
+
+    if (skyId && volumeFogField.length > 0) {
+      const fogSprites = getVolumeFogSprites();
+      const renderItems = [];
+      for (const item of projected) {
+        renderItems.push({ kind: "node", z: item.z, item });
+      }
+      const ox = skyOrigin.x, oy = skyOrigin.y, oz = skyOrigin.z;
+      const starR = Math.max(48, primaryRadius || 68);
+      for (const vol of volumeFogField) {
+        const th = vol.baseTheta + t * vol.orbitSpeed;
+        const wx = ox + Math.cos(th) * vol.dist;
+        const wy = oy + vol.elev + Math.sin(t * 0.12 + vol.phase) * 16;
+        const wz = oz + Math.sin(th) * vol.dist;
+        const p = projectInto(wx, wy, wz, {});
+        if (!p || p.z < 95) continue;
+        const screenR = clamp(vol.worldRadius * p.scale, 46, Math.max(W, H) * 0.68);
+        if (p.x < -screenR || p.x > W + screenR || p.y < -screenR || p.y > H + screenR) continue;
+
+        // 与恒星光照系统耦合：计算体积雾距离恒星的衰减照度 + 相对视线的米氏前向散射
+        const sdx = wx - ox, sdy = wy - oy, sdz = wz - oz;
+        const distToStar = Math.hypot(sdx, sdy, sdz) || 1;
+        const vdx = camera.x - wx, vdy = camera.y - wy, vdz = camera.z - wz;
+        const distToCam = Math.hypot(vdx, vdy, vdz) || 1;
+        // 恒星位于云团后方时产生更强的前向散射（Mie forward scatter）
+        const cosScatter = -(sdx * vdx + sdy * vdy + sdz * vdz) / (distToStar * distToCam);
+        const forwardScatter = 0.55 + 0.65 * Math.pow(clamp((cosScatter + 1) * 0.5, 0, 1), 2.2);
+        const starIllum = clamp(Math.pow((5.5 * starR) / distToStar, 1.35) * forwardScatter, 0.08, 1.25);
+
+        // 近镜头柔滑淡出，穿越体积雾时绝不糊屏或遮挡视线
+        const nearFade = clamp((p.z - 115) / 360, 0, 1);
+        const farFade = 1 - clamp((p.z - 4600) / 3200, 0, 1);
+        let focusClear = 1;
+        if (focusProj && p.z < focusProj.z) {
+          const dFocus = Math.hypot(p.x - focusProj.x, p.y - focusProj.y);
+          focusClear = clamp(dFocus / (screenR * 0.82), 0.14, 1);
+        }
+        const breathK = 0.90 + 0.10 * Math.sin(t * 0.35 + vol.phase);
+        const coolAlpha = vol.baseAlpha * (0.62 + 0.45 * starIllum) * nearFade * farFade * focusClear * breathK;
+        const warmAlpha = vol.baseAlpha * Math.min(1.1, starIllum * 0.88) * nearFade * farFade * focusClear * breathK;
+        if (coolAlpha + warmAlpha < 0.012) continue;
+        renderItems.push({
+          kind: "fog",
+          z: p.z,
+          x: p.x,
+          y: p.y,
+          screenR,
+          coolAlpha,
+          warmAlpha,
+          roll: vol.roll + t * vol.rollSpeed,
+          stretch: vol.stretch,
+          sprite: fogSprites[vol.spriteIdx],
+        });
+      }
+      renderItems.sort((a, b) => b.z - a.z);
+
+      for (const entry of renderItems) {
+        if (entry.kind === "fog") {
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          ctx.translate(entry.x, entry.y);
+          ctx.rotate(entry.roll);
+          ctx.scale(entry.stretch, 1);
+          if (entry.coolAlpha > 0.008) {
+            ctx.globalAlpha = entry.coolAlpha;
+            ctx.drawImage(entry.sprite, -entry.screenR, -entry.screenR, entry.screenR * 2, entry.screenR * 2);
+          }
+          // 靠近恒星或受恒星前向照耀的体积雾自然泛出炽暖金散射光层
+          if (volumeFogWarmSprite && entry.warmAlpha > 0.015) {
+            ctx.globalAlpha = entry.warmAlpha;
+            ctx.drawImage(volumeFogWarmSprite, -entry.screenR * 0.9, -entry.screenR * 0.9, entry.screenR * 1.8, entry.screenR * 1.8);
+          }
+          ctx.restore();
+          continue;
+        }
+        const item = entry.item;
+        const n = item.n;
+        if (collapsedMains.has(n.id)) {
+          if (item.collapseProgress < 0.25) {
+            const shrink = 1 - item.collapseProgress / 0.25;
+            const size = (16 + n.S * 0.7) * shrink;
+            ctx.globalCompositeOperation = "lighter";
+            ctx.globalAlpha = 0.55 + 0.45 * shrink;
+            ctx.drawImage(sprites[n.cluster] || sprites.gold, item.x - size, item.y - size, size * 2, size * 2);
+            ctx.globalAlpha = 1;
+            ctx.globalCompositeOperation = "source-over";
+            continue;
+          }
+          const emergence = clamp((item.collapseProgress - 0.25) / 0.45, 0, 1);
+          const r = drawVortex(item, n, t, emergence);
+          if (n === selected) {
+            ctx.fillStyle = "rgba(230,186,255,.92)";
+            ctx.font = '11px "PingFang SC","Microsoft YaHei",sans-serif';
+            ctx.textAlign = "center";
+            ctx.fillText(`${n.name} · 已坍缩`, item.x, item.y + r + 14);
+          }
+          continue;
+        }
+        drawAtlasNode(item, focus, t, visibleSun);
+      }
+      ctx.globalAlpha = 1;
+      return;
+    }
 
     for (const item of projected) {
       const n = item.n;
@@ -1630,8 +1821,10 @@ export function createGalaxy({
     return n.isMainStar ? r : clamp(r, 1.9, Math.max(122, Math.min(W, H) * .4));
   }
 
-  function planetLight(item) {
-    const dx = skyOrigin.x - item.world.x, dy = skyOrigin.y - item.world.y, dz = skyOrigin.z - item.world.z;
+  function planetLight(item, sun = null) {
+    // 严格以当前星域中心恒星的实时世界坐标作为唯一主光源，实时计算受光面与晨昏线
+    const sourcePos = sun?.world || skyOrigin;
+    const dx = sourcePos.x - item.world.x, dy = sourcePos.y - item.world.y, dz = sourcePos.z - item.world.z;
     const distance = Math.hypot(dx, dy, dz) || 1;
     const vx = camera.x - item.world.x, vy = camera.y - item.world.y, vz = camera.z - item.world.z;
     const viewLength = Math.hypot(vx, vy, vz) || 1;
@@ -1644,34 +1837,37 @@ export function createGalaxy({
     const u = { x: v.y * r.z - v.z * r.y, y: v.z * r.x - v.x * r.z, z: v.x * r.y - v.y * r.x };
     const depth = (dx * v.x + dy * v.y + dz * v.z) / distance;
     const angle = Math.atan2(dx * u.x + dy * u.y + dz * u.z, dx * r.x + dy * r.y + dz * r.z);
+    const starR = primaryRadius || (sun?.n?.atlasWorldRadius) || 48;
     return {
       depth, angle,
-      angularSize: clamp(primaryRadius / distance, 0, .95),
-      irradiance: primaryRadius ? clamp((6 * primaryRadius / distance) ** 2, .45, 1.25) : 1,
+      angularSize: clamp(starR / distance, 0, .95),
+      irradiance: clamp((6.2 * starR / distance) ** 2, .42, 1.38),
     };
   }
 
   function surfaceFor(item, radius, color, time, light) {
     const { depth, angularSize, irradiance } = light;
-    const phase = Math.round(clamp(depth, -1, 1) * 10) / 10;
-    const angle = Math.round(light.angle * 12 / Math.PI) * Math.PI / 12;
-    const resolution = radius < 32 ? 64 : radius < 56 ? 128 : 224;
-    if (radius >= 32) {
-      const seed = hashString(item.n.id);
-      const speed = .082 + (seed % 47) * .001;
-      const rotation = Math.floor(time * 16) / 16 * speed;
-      const lightAngle = Math.round(light.angle * 128) / 128;
-      const lightDepth = Math.round(clamp(depth, -1, 1) * 128) / 128;
-      return createPlanetSurface(seed, lightAngle, color, lightDepth, resolution, rotation, irradiance, angularSize);
-    }
-    return createPlanetSurface(hashString(item.n.id), angle, color, phase, resolution, 0, irradiance, angularSize);
+    const seed = hashString(item.n.id);
+    // 所有星域的所有行星（无论全景还是近景）一经生成均持续自转，自转角速度与相位各具特色
+    const spinDirection = (seed & 1) ? 1 : -1;
+    const speed = (0.11 + (seed % 53) * 0.0022) * spinDirection;
+    const initialPhase = ((seed >>> 6) % 360) * Math.PI / 180;
+    const resolution = radius < 28 ? 64 : radius < 56 ? 128 : 224;
+    const fps = radius >= 28 ? 16 : 8;
+    const rotation = initialPhase + (Math.floor(time * fps) / fps) * speed;
+    const lightQuant = radius >= 28 ? 128 : 36;
+    const lightAngle = Math.round(light.angle * lightQuant) / lightQuant;
+    const lightDepth = Math.round(clamp(depth, -1, 1) * lightQuant) / lightQuant;
+    return createPlanetSurface(seed, lightAngle, color, lightDepth, resolution, rotation, irradiance, angularSize);
   }
 
   function drawAtlasNode(item, focus, time, sun) {
     const n = item.n;
-    const color = CLUSTERS[n.cluster]?.color || [213, 223, 237];
+    const color = (Array.isArray(n.branchColor) && n.branchColor.length === 3)
+      ? n.branchColor
+      : (CLUSTERS[n.cluster]?.color || [213, 223, 237]);
     const radius = item.bodyRadius;
-    const margin = n.isMainStar ? radius * 2.5 : radius + 35;
+    const margin = n.isMainStar ? radius * 17 : radius + 42;
     if (item.x < -margin || item.x > W + margin || item.y < -margin || item.y > H + margin) return;
     const inspecting = n === selected;
     const highlight = inspecting || n === hovered;
@@ -1682,58 +1878,57 @@ export function createGalaxy({
     if (n.isMainStar) {
       stellarRenderer ||= createStellarRenderer(() => { lastOverlay = null; });
       ctx.globalAlpha = alpha;
-      stellarRenderer(ctx, radius, hashString(n.id), time, { x: camera.x - item.world.x, y: camera.y - item.world.y, z: camera.z - item.world.z, yaw: camera.yaw, frameFraction: radius / Math.min(W, H) }, inspecting && starInspected && stellarBand === '304');
+      stellarRenderer(ctx, radius, hashString(n.id), time, {
+        x: camera.x - item.world.x,
+        y: camera.y - item.world.y,
+        z: camera.z - item.world.z,
+        yaw: camera.yaw,
+        frameFraction: radius / Math.min(W, H),
+      });
     } else {
       const transit = sun && item.z > sun.z &&
         Math.hypot(item.x - sun.x, item.y - sun.y) < sun.bodyRadius + radius;
       if (transit) {
-        // 凌星时未受光的半球遮住光球；即使缩小到一个点，也保留实心剪影。
         ctx.fillStyle = "#0b0c11";
         ctx.beginPath();
         ctx.arc(0, 0, radius, 0, TAU);
         ctx.fill();
       }
-      const surfaceMix = clamp((radius - 8) / 12, 0, 1);
-      if (!transit && surfaceMix < 1) {
-        // 远景保留柔和的定位光，让微小和背光的星球都能被发现。
-        ctx.globalAlpha = alpha * (1 - surfaceMix) * .82;
-        const haloSize = Math.max(12, radius * 5);
-        ctx.drawImage(sprites[n.cluster] || sprites.white, -haloSize, -haloSize, haloSize * 2, haloSize * 2);
-      }
-      if (!primaryRadius && !transit && surfaceMix < 1) {
-        ctx.globalAlpha = alpha * (1 - surfaceMix);
-        const r = Math.max(1.55, radius * .62);
-        const halo = r * 4;
-        ctx.drawImage(sprites[n.cluster] || sprites.white, -halo, -halo, halo * 2, halo * 2);
-        if (n.hasCross) {
-          const spike = r * 3.1;
-          ctx.save();
-          ctx.rotate(-.11);
-          const ray = ctx.createLinearGradient(0, 0, spike, 0);
-          ray.addColorStop(0, "rgba(255,240,208,.8)");
-          ray.addColorStop(1, "rgba(255,240,208,0)");
-          ctx.fillStyle = ray;
-          for (let i = 0; i < 4; i++) {
-            ctx.beginPath();
-            ctx.moveTo(0, -.65);
-            ctx.lineTo(spike, 0);
-            ctx.lineTo(0, .65);
-            ctx.fill();
-            ctx.rotate(Math.PI / 2);
-          }
-          ctx.restore();
-        }
-        ctx.fillStyle = "rgb(" + color.join(",") + ")";
+
+      const light = planetLight(item, sun);
+
+      // 与恒星光照联动的行星局部体积散射过渡雾：朝受光侧轻柔偏移，把星球自然融进星云背景而毫不突兀
+      if (!transit) {
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        const [cr, cg, cb] = color;
+        const litShift = radius * 0.42;
+        const lx = Math.cos(light.angle) * litShift;
+        const ly = -Math.sin(light.angle) * litShift;
+        const hazeR = clamp(radius * 3.4, 14, 130);
+        const litFactor = clamp(0.45 + 0.55 * light.irradiance, 0.35, 1.15);
+        // 混合恒星暖金光与行星本体色，打造真实的星际大气尘埃过渡雾晕
+        const mr = Math.round(cr * 0.52 + 255 * 0.48);
+        const mg = Math.round(cg * 0.54 + 206 * 0.46);
+        const mb = Math.round(cb * 0.62 + 148 * 0.38);
+        const hazeAlpha = alpha * (0.20 + 0.14 * litFactor) * clamp(1 - (radius - 26) / 70, 0.38, 1);
+        const haze = ctx.createRadialGradient(lx, ly, radius * 0.3, lx * 0.35, ly * 0.35, hazeR);
+        haze.addColorStop(0, `rgba(${mr},${mg},${mb},${hazeAlpha.toFixed(3)})`);
+        haze.addColorStop(0.36, `rgba(${cr},${cg},${cb},${(hazeAlpha * 0.48).toFixed(3)})`);
+        haze.addColorStop(0.72, `rgba(${Math.round(cr * 0.65)},${Math.round(cg * 0.72)},${Math.round(cb * 0.92)},${(hazeAlpha * 0.14).toFixed(3)})`);
+        haze.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
+        ctx.fillStyle = haze;
         ctx.beginPath();
-        ctx.arc(0, 0, r * .72, 0, TAU);
+        ctx.arc(lx * 0.35, ly * 0.35, hazeR, 0, TAU);
         ctx.fill();
+        ctx.restore();
       }
-      const light = planetLight(item);
-      if (primaryRadius && radius <= 7) {
-        ctx.globalAlpha = alpha;
+
+      // 始终以受恒星光照的写实行星/相位圆盘呈现（不再强行切换彩色光点）
+      ctx.globalAlpha = alpha;
+      if (radius <= 5.2) {
         drawPlanetPhase(ctx, radius, light.angle, color, light.depth, light.irradiance, light.angularSize);
-      } else if (surfaceMix > 0 || primaryRadius) {
-        ctx.globalAlpha = alpha * (primaryRadius ? 1 : surfaceMix);
+      } else {
         ctx.drawImage(surfaceFor(item, radius, color, time, light), -radius, -radius, radius * 2, radius * 2);
       }
     }
@@ -1769,6 +1964,7 @@ export function createGalaxy({
     primaryRadius = main?.isMainStar ? stellarWorldRadius(nodes, main) : 0;
     sampleOrbit = createAtlasOrbits(nodes, main, skyId, worldRadius);
     for (const n of nodes) sampleOrbit(n, sceneTime, n.orbitPos);
+    buildVolumetricFogField();
     if (main) frameCurrentOrbits(main);
     const home = atlasHome || HOME;
     skyDistance = Math.max(1, Math.hypot(home.x - skyOrigin.x, home.y - skyOrigin.y, home.z - skyOrigin.z));

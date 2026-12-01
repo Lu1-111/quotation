@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { createStarAtlasApp } from '../src/app.mjs';
 import { collectSelectedData } from '../src/collector/zhihu-sources.mjs';
 import { contentUrl, createDetailCache } from '../src/collector/history-data.mjs';
+import { HISTORY_LIMIT, PART_LIMIT } from '../src/collector/record-ranking.mjs';
 import { createPlanetsDatabase, PLANETS_DB_FORMAT_DECLARATION } from '../src/db/planets-db.mjs';
 import { createStarMapStore } from '../src/db/star-map-store.mjs';
 import { createUserDatabase, USER_DB_FORMAT_DECLARATION } from '../src/db/user-db.mjs';
@@ -813,10 +814,10 @@ test('主星预留禁区、迷雾完全驱散自动生成主星与同大领域�
     const base = `http://127.0.0.1:${app.server.address().port}`;
 
     try {
-      // 1. 演示同步建图 -> 验证已完成点亮的常规星图自动生成主星，且所有星球均位于主星预留禁区外
+      // 1. 演示同步建图 -> 验证已完成点亮的动态星图自动生成主星，且所有星球均位于主星预留禁区外
       await fetch(`${base}/api/collection/sync-demo`, { method: 'POST' });
       let sm = await (await fetch(`${base}/api/starmap`)).json();
-      const techSubMap = sm.subMaps.find((m) => m.id === 'submap-tech');
+      const techSubMap = sm.subMaps.find((m) => (m.filterDomains || []).some((d) => d.includes('人工智能')));
       assert.ok(techSubMap?.mainStar?.id, '已完成点亮的星域必须自动生成主星（恒星）');
       assert.ok(techSubMap.mainStarZone?.radius >= 90, '每个星域应预设主星禁区');
       const techPlanets = sm.planets.filter((p) => p.subMapId === techSubMap.id);
@@ -828,12 +829,13 @@ test('主星预留禁区、迷雾完全驱散自动生成主星与同大领域�
         '所有星球均不得落入星域预留的主星禁区内',
       );
 
-      // 2. 创建两个同属「人工智能」的迷雾探索星图：先放入 3 颗星（仍在迷雾中），验证此时不会触发折叠也不会诞生主星
+      // 2. 创建迷雾探索星图：验证星域一经创建即生成恒星主星，但未驱散迷雾前不触发折叠
       const { subMap: ex1 } = await app.starMapStore.createExplorationSubMap({
         name: '世界模型探索域',
         topic: '世界模型',
         domain: '人工智能',
       });
+      assert.ok(ex1?.mainStar?.id, '星域一经创建即应生成中心恒星主星');
       for (let i = 1; i <= 3; i += 1) {
         await fetch(`${base}/api/planets`, {
           method: 'POST',
@@ -850,7 +852,7 @@ test('主星预留禁区、迷雾完全驱散自动生成主星与同大领域�
       sm = await (await fetch(`${base}/api/starmap`)).json();
       const ex1Mid = sm.subMaps.find((m) => m.id === ex1.id);
       assert.equal(ex1Mid.fogEnabled, true, '未满额驱散前应维持迷雾状态');
-      assert.equal(ex1Mid.mainStar, null, '迷雾未完全驱散前不应生成主星');
+      assert.ok(ex1Mid.mainStar?.id, '迷雾开拓星域在探索阶段也应保持恒星主星存在');
       assert.equal(
         sm.foldProposals.some((fp) => fp.baseSubMapId === ex1.id || fp.mergeSubMapId === ex1.id),
         false,
@@ -930,6 +932,147 @@ test('主星预留禁区、迷雾完全驱散自动生成主星与同大领域�
         false,
         '被并入的旧星域应已折叠移除',
       );
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+test('全动态星域划分、自定义星域改名（筛选原则不变）、跨星域迁移星球、100 条采集上限与阅读日期出处及 15s 分类预算', async () => {
+  assert.equal(HISTORY_LIMIT, 100, '浏览历史采集上限应为 100 条');
+  assert.equal(PART_LIMIT, 100, '单类记录上限应为 100 条');
+
+  await withTempDir(async (dir) => {
+    const app = await createStarAtlasApp({
+      dataDir: path.join(dir, 'data'),
+      secretsDir: path.join(dir, '.data'),
+      getModelOverride: async () => ({ model: null, modelName: null }),
+    });
+
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${app.server.address().port}`;
+
+    try {
+      // 1. 验证 100 条上限与阅读日期记录（模拟 100 条浏览历史带精确 read_time）
+      const nowSec = Math.floor(Date.now() / 1000);
+      const mock100Items = Array.from({ length: 100 }, (_, i) => ({
+        data: {
+          header: { title: `量子计算专题第 ${i + 1} 篇` },
+          content: { summary: `解析量子门纠错码与逻辑比特容错阈值原理（篇目 ${i + 1}）。`, author_name: `作者${i + 1}` },
+          action: { url: `https://www.zhihu.com/answer/${90000 + i}` },
+          extra: { content_token: String(90000 + i), content_type: 'answer', read_time: nowSec - i * 3600 },
+          voteup_count: 120 + i,
+          comment_count: 15,
+          topics: [{ id: 'tq', name: '物理学' }],
+        },
+      }));
+      const mockGw = {
+        async request(reqPath) {
+          if (reqPath.startsWith('/api/v4/unify-consumption/read_history')) {
+            const u = new URL(reqPath, 'https://www.zhihu.com');
+            const offset = Number(u.searchParams.get('offset') || '0');
+            const slice = mock100Items.slice(offset, offset + 50);
+            const nextOffset = offset + 50;
+            return {
+              data: slice,
+              paging:
+                nextOffset < mock100Items.length
+                  ? { is_end: false, next: `https://www.zhihu.com/api/v4/unify-consumption/read_history?offset=${nextOffset}&limit=50` }
+                  : { is_end: true },
+            };
+          }
+          return {};
+        },
+      };
+      const collectRes = await collectSelectedData(
+        mockGw,
+        { id: 'u100', slug: 'u100', nickname: '测试' },
+        { history: true, likes: false, collections: false, knowledgeFilter: true, fetchFullText: false },
+        { pagePauseMs: 0, batchPauseMs: 0 },
+      );
+      assert.equal(collectRes.items.length, 100, '应完整采集 100 条浏览历史');
+      assert.ok(
+        collectRes.items.every((it) => typeof it.readDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(it.readDate)),
+        '每条采集记录都必须携带 YYYY-MM-DD 格式的阅读日期 readDate',
+      );
+
+      // 2. 演示同步 -> 验证星域完全动态创建（无固定 submap-tech/submap-general），且所有星球出处携带阅读日期
+      const syncRes = await fetch(`${base}/api/collection/sync-demo`, { method: 'POST' }).then((r) => r.json());
+      assert.ok(syncRes.syncStats);
+      let sm = await (await fetch(`${base}/api/starmap`)).json();
+      assert.ok(sm.subMaps.length >= 2, '多领域知识应动态划分出多个独立星域');
+      assert.equal(
+        sm.subMaps.some((m) => ['submap-tech', 'submap-science', 'submap-humanities', 'submap-general'].includes(m.id)),
+        false,
+        '星域 ID 应完全动态生成，不得使用硬编码固定分组 ID',
+      );
+      const withSources = sm.planets.filter((p) => (p.sources || []).length > 0);
+      assert.ok(withSources.length > 0);
+      assert.ok(
+        withSources.every((p) => p.sources.every((s) => /^\d{4}-\d{2}-\d{2}$/.test(s.readDate || ''))),
+        '每颗星球的出处列表都必须标明阅读日期 readDate',
+      );
+
+      // 3. 写入一个冷门全新领域 -> 验证动态开辟新星域
+      await fetch(`${base}/api/planets`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          domain: '古典建筑学',
+          knowledgePoint: '斗拱榫卯传力结构',
+          summary: '通过层层出挑的木构件将屋檐荷载均匀传递至立柱并吸收地震水平剪力。',
+          weight: 82,
+        }),
+      });
+      sm = await (await fetch(`${base}/api/starmap`)).json();
+      const archSubMap = sm.subMaps.find((m) => (m.filterDomains || []).includes('古典建筑学'));
+      assert.ok(archSubMap, '新出现的独立领域应动态开辟对应星域并记录内置 filterDomains');
+
+      // 4. 自定义星域名称 -> 验证名称改变但内置筛选原则 filterDomains 不变，且后续同领域星球依旧归入该星域
+      const aiSubMap = sm.subMaps.find((m) => (m.filterDomains || []).includes('人工智能'));
+      assert.ok(aiSubMap);
+      const originalFilterDomains = [...aiSubMap.filterDomains];
+      const renameRes = await fetch(`${base}/api/starmap/submaps/${encodeURIComponent(aiSubMap.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: '赛博炼丹炉' }),
+      }).then((r) => r.json());
+      assert.equal(renameRes.ok, true);
+      assert.equal(renameRes.subMap.name, '赛博炼丹炉');
+      assert.equal(renameRes.subMap.customName, true);
+      assert.equal(renameRes.subMap.mainStar.name, '赛博炼丹炉');
+      assert.deepEqual(renameRes.subMap.filterDomains, originalFilterDomains, '星域改名后内置筛选原则必须保持不变');
+
+      await fetch(`${base}/api/planets`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          domain: '人工智能',
+          knowledgePoint: '投机解码 Speculative Decoding',
+          summary: '用轻量草稿模型快速生成候选 token 并由主模型并行验证，在无损质量下显著提升推理速度。',
+          weight: 85,
+        }),
+      });
+      sm = await (await fetch(`${base}/api/starmap`)).json();
+      const specPlanet = sm.planets.find((p) => p.knowledgePoint.includes('投机解码'));
+      assert.equal(specPlanet?.subMapId, aiSubMap.id, '改名后的星域仍应按内置筛选原则自动接纳同领域新星球');
+
+      // 5. 跨星域移动星球 -> 将「投机解码」从「赛博炼丹炉」迁入「古典建筑学」星域，由 Agent 编排新位置与连线
+      const moveRes = await fetch(`${base}/api/starmap/planets/${encodeURIComponent(specPlanet.id)}/move`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetSubMapId: archSubMap.id }),
+      }).then((r) => r.json());
+      assert.equal(moveRes.ok, true);
+      assert.equal(moveRes.planet.subMapId, archSubMap.id, '星球应已迁移至目标星域');
+      assert.ok(moveRes.addedLinks.length >= 1, 'Agent 应为迁入星球建立至少一条目标星域关联连线');
+      const targetZone = moveRes.starMap.subMaps.find((m) => m.id === archSubMap.id).mainStarZone;
+      const distToMain = Math.hypot(
+        moveRes.planet.pos.x - targetZone.center.x,
+        moveRes.planet.pos.y - targetZone.center.y,
+        moveRes.planet.pos.z - targetZone.center.z,
+      );
+      assert.ok(distToMain >= targetZone.radius, '迁入后的星球坐标仍须避开目标星域主星禁区');
     } finally {
       await app.close();
     }

@@ -1,12 +1,15 @@
-// 3D 星图持久化存储（支持多子星图 subMaps、主星预留禁区、迷雾完全驱散自动生成主星与同域星域折叠）：
-// - 每个星域（subMap）预设一块中心主星禁区（mainStarZone），生成普通星球时不得落入禁区；
-// - 已完成点亮的常规星图及迷雾驱散至 100% 的探索星图自动在主星区生成恒星（mainStar），汇总星域简介与已点亮星球；
+// 3D 星图持久化存储（全动态星域划分、内置筛选原则、自定义星域名称、恒星主星与星域折叠）：
+// - 所有星域（subMaps）均为动态生成，无固定硬编码大桶；每个星域内置不变的筛选原则（filterDomains / filterRule）；
+// - 支持用户自定义星域显示名称（customName），改名不影响该星域内置的领域筛选原则；
+// - 每个星域预设中心主星禁区（mainStarZone），普通星球不得落入禁区；
+// - 已完成点亮的星图及迷雾驱散至 100% 的探索星图自动在主星区生成恒星（mainStar）；
 // - 实时侦测属于同一大领域的两张已点亮星域，生成互斥的「星域折叠」建议（同一星域不同时处于多个折叠请求中）。
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { contentUrl } from '../collector/history-data.mjs';
 
-export const STAR_MAP_SCHEMA_VERSION = 3;
+export const STAR_MAP_SCHEMA_VERSION = 4;
 export const DEFAULT_MAIN_STAR_ZONE = Object.freeze({
   center: Object.freeze({ x: 0, y: 0, z: 0 }),
   radius: 95,
@@ -14,40 +17,96 @@ export const DEFAULT_MAIN_STAR_ZONE = Object.freeze({
 // 迷雾探索子星图点亮达到该星球数时，判定迷雾 100% 完全驱散并诞生星域主星
 export const FOG_CLEAR_PLANET_THRESHOLD = 8;
 
-// 相近领域的亲缘分组定义（将联系密切的领域星系自动归入同一张子星图）
-export const SUBMAP_AFFINITY_GROUPS = Object.freeze([
-  {
-    id: 'submap-tech',
-    name: '智能与工程星域',
-    description: '人工智能、软件工程、计算机系统与数理信息等技术与工程密切关联领域',
-    keywords: ['人工智能', 'ai', '大模型', '软件工程', '软件开发', '计算机', '算法', '编程', '数学', '信息论', '数据', '安全', '网络', '机器人', '具身'],
-  },
-  {
-    id: 'submap-science',
-    name: '自然与生命星域',
-    description: '物理学、生物医学、认知心理与自然科学探索领域',
-    keywords: ['物理', '量子', '天文', '生物', '医学', '基因', '免疫', '心理', '认知', '脑科学', '脑机', '化学', '能源', '神经', '核聚变'],
-  },
-  {
-    id: 'submap-humanities',
-    name: '人文与创造星域',
-    description: '游戏设计、产品、经济决策、语言学、历史与人文社会领域',
-    keywords: ['游戏', '产品', '设计', '语言', '文学', '写作', '教育', '经济', '金融', '决策', '博弈', '历史', '哲学', '社会', '法学', '政治', '艺术'],
-  },
-]);
+// 仅用于语义等价归一的同义词提示（绝不限定星域种类或固定分区，任意新领域均可自由诞生新星域）
+const DOMAIN_SYNONYM_CLUSTERS = [
+  ['人工智能', ['ai', 'aigc', 'llm', '大模型', '机器学习', '深度学习', '神经网络', '自然语言处理', '计算机视觉', '多模态', '强化学习', '具身智能', '世界模型', 'agent', '智能体']],
+  ['计算机系统与软件工程', ['计算机', '计算机科学', '软件工程', '软件开发', '操作系统', '分布式系统', '数据库', '编程语言', '后端', '前端', '系统架构', '网络安全']],
+  ['物理学', ['物理', '量子力学', '量子物理', '量子计算', '理论物理', '天体物理', '经典力学', '核聚变', '热力学']],
+  ['数学与信息论', ['数学', '信息论', '概率论', '统计学', '概率与统计', '应用数学', '线性代数']],
+  ['生物医学', ['生物', '生物学', '分子生物学', '基因工程', '基因编辑', '免疫学', '医学', '生命科学', '临床医学', '神经科学', '脑科学', '合成生物学']],
+  ['认知心理学', ['心理学', '心理', '认知科学', '认知心理', '行为心理学', '元认知']],
+  ['经济学与商业决策', ['经济学', '经济', '行为经济学', '金融', '金融学', '博弈论', '决策科学', '创业与商业', '商业', '个人理财']],
+  ['游戏与产品设计', ['游戏设计', '游戏', '产品设计', '交互设计', '视觉设计', '工业设计']],
+  ['人文与社会科学', ['人文与社会', '历史', '哲学', '社会学', '文学', '法学', '政治学', '语言学', '教育学', '艺术', '学术出版']],
+];
 
-export function inferAffinitySubMap(domainName) {
-  const norm = String(domainName || '').trim().toLowerCase();
-  for (const group of SUBMAP_AFFINITY_GROUPS) {
-    if (group.keywords.some((kw) => norm.includes(kw) || kw.includes(norm))) {
-      return group;
+export function normalizeDomainToken(domainName) {
+  const raw = String(domainName || '').replace(/\s+/g, ' ').trim();
+  if (!raw) return '';
+  const lower = raw.toLowerCase();
+  for (const [canonical, aliases] of DOMAIN_SYNONYM_CLUSTERS) {
+    if (canonical.toLowerCase() === lower) return canonical;
+    if (aliases.some((a) => a === lower || (a.length >= 2 && (lower.includes(a) || a.includes(lower))))) {
+      return canonical;
     }
   }
-  return {
-    id: 'submap-general',
-    name: '跨学科通识星域',
-    description: '综合与跨领域知识星系',
-  };
+  return raw;
+}
+
+export function normalizeFilterDomains(rawList = [], fallbackDomains = []) {
+  const seen = new Set();
+  const out = [];
+  for (const item of [...(Array.isArray(rawList) ? rawList : []), ...(Array.isArray(fallbackDomains) ? fallbackDomains : [])]) {
+    const clean = String(item || '').replace(/\s+/g, ' ').trim().slice(0, 32);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out.slice(0, 12);
+}
+
+export function buildFilterRuleText(filterDomains = []) {
+  if (!filterDomains.length) return '按知识语义动态接纳相近领域星球';
+  return `内置归类原则：自动收纳「${filterDomains.join('、')}」及相关语义领域的知识星球（改名不影响此规则）`;
+}
+
+export function domainsSemanticallyOverlap(domainsA = [], domainsB = []) {
+  const normA = new Set(domainsA.map((d) => normalizeDomainToken(d).toLowerCase()).filter(Boolean));
+  const normB = new Set(domainsB.map((d) => normalizeDomainToken(d).toLowerCase()).filter(Boolean));
+  for (const a of normA) {
+    if (normB.has(a)) return a;
+    for (const b of normB) {
+      if (a.length >= 2 && b.length >= 2 && (a.includes(b) || b.includes(a))) {
+        return a.length <= b.length ? a : b;
+      }
+    }
+  }
+  return null;
+}
+
+export function findMatchingSubMapByFilter(subMaps = [], domainName = '', { includeExploration = false } = {}) {
+  const targetNorm = normalizeDomainToken(domainName);
+  const rawClean = String(domainName || '').trim();
+  if (!targetNorm && !rawClean) return null;
+
+  const candidates = subMaps.filter((m) => includeExploration || (!m.fogEnabled && m.mode !== 'exploration'));
+  const targetTokens = [targetNorm, rawClean].filter(Boolean);
+
+  for (const sm of candidates) {
+    const scope = normalizeFilterDomains(sm.filterDomains, [sm.topic]);
+    if (domainsSemanticallyOverlap(scope, targetTokens)) {
+      return sm;
+    }
+  }
+  return null;
+}
+
+export function generateDynamicSubMapId(seedName, existingIds = new Set()) {
+  const hash = createHash('sha1').update(String(seedName || Date.now())).digest('hex').slice(0, 8);
+  let id = `sector-${hash}`;
+  let idx = 2;
+  while (existingIds.has(id)) {
+    id = `sector-${hash}-${idx++}`;
+  }
+  return id;
+}
+
+export function buildDynamicSubMapName(domainName) {
+  const clean = String(domainName || '').replace(/星域$|星图$/, '').trim();
+  if (!clean) return '新知星域';
+  return `${clean}星域`;
 }
 
 export function computeFogDispelPercent(litCount) {
@@ -107,17 +166,14 @@ export function enforceOutsideMainStarZone(pos, zone, seedText = '') {
 }
 
 function buildMainStarForSubMap(subMap, subGalaxies, subPlanets) {
-  // 处于未驱散迷雾态时暂不诞生主星；一旦点亮/迷雾完全驱散即生成恒星主星
-  if (subMap.fogEnabled || subPlanets.length === 0) return null;
-
-  // 统计主导领域与覆盖星系
+  // 星域一经创建即在中心主星区生成恒星（无论常规星域还是迷雾开拓星域，均以恒星作为光照与公转中心）
   const domainCounts = new Map();
   for (const p of subPlanets) {
     const d = String(p.domain || '前沿探索').trim();
     domainCounts.set(d, (domainCounts.get(d) || 0) + 1);
   }
   const rankedDomains = [...domainCounts.entries()].sort((a, b) => b[1] - a[1]).map(([d]) => d);
-  const primaryDomain = rankedDomains[0] || subGalaxies[0]?.name || subMap.topic || subMap.name;
+  const primaryDomain = rankedDomains[0] || subMap.filterDomains?.[0] || subGalaxies[0]?.name || subMap.topic || subMap.name;
   const galaxyNames = subGalaxies.map((g) => g.name).filter(Boolean);
   const samplePoints = [...subPlanets]
     .sort((a, b) => (Number(b.weight) || 0) - (Number(a.weight) || 0))
@@ -128,14 +184,26 @@ function buildMainStarForSubMap(subMap, subGalaxies, subPlanets) {
   const scopeDesc = galaxyNames.length
     ? `本星域凝聚了「${galaxyNames.join('、')}」等知识星系`
     : `本星域围绕「${primaryDomain}」展开探索`;
-  const coreDesc = samplePoints.length
-    ? `，已点亮 ${subPlanets.length} 颗知识星球，核心坐标涵盖「${samplePoints.join('」「')}」等脉络。`
-    : `，已点亮 ${subPlanets.length} 颗知识星球。`;
+  let coreDesc;
+  if (subPlanets.length === 0) {
+    coreDesc = '，星域恒星已于中心点亮，静候第一颗知识星球入轨。';
+  } else if (subMap.fogEnabled) {
+    const pct = computeFogDispelPercent(subPlanets.length);
+    coreDesc = samplePoints.length
+      ? `，当前已点亮 ${subPlanets.length} 颗知识星球（暗雾驱散 ${pct}%），核心坐标涵盖「${samplePoints.join('」「')}」等脉络。`
+      : `，当前已点亮 ${subPlanets.length} 颗知识星球（暗雾驱散 ${pct}%）。`;
+  } else {
+    coreDesc = samplePoints.length
+      ? `，已点亮 ${subPlanets.length} 颗知识星球，核心坐标涵盖「${samplePoints.join('」「')}」等脉络。`
+      : `，已点亮 ${subPlanets.length} 颗知识星球。`;
+  }
 
   return {
     id: `STAR-${subMap.id}`,
     name: subMap.name,
     domain: primaryDomain,
+    filterDomains: [...(subMap.filterDomains || [])],
+    filterRule: subMap.filterRule || buildFilterRuleText(subMap.filterDomains || []),
     summary: `${scopeDesc}${coreDesc}`,
     galaxies: galaxyNames,
     pos: { ...subMap.mainStarZone.center },
@@ -145,7 +213,7 @@ function buildMainStarForSubMap(subMap, subGalaxies, subPlanets) {
   };
 }
 
-// 侦测所有可进行「星域折叠」的已点亮同域星域对（严格保证同一星域不会同时出现在多个折叠请求中）
+// 侦测所有可进行「星域折叠」的已点亮同域星域对（基于内置筛选领域与星系语义重叠，不受用户自定义名称影响，严格互斥）
 export function computeFoldProposals(starMap) {
   const subMaps = Array.isArray(starMap?.subMaps) ? starMap.subMaps : [];
   const galaxies = Array.isArray(starMap?.galaxies) ? starMap.galaxies : [];
@@ -157,22 +225,16 @@ export function computeFoldProposals(starMap) {
       const mGalaxies = galaxies.filter((g) => g.subMapId === m.id || (m.galaxyIds || []).includes(g.id));
       const gIdSet = new Set(mGalaxies.map((g) => g.id));
       const mPlanets = planets.filter((p) => p.subMapId === m.id || gIdSet.has(p.galaxyId));
-      const domainSet = new Set(
-        [
-          ...mGalaxies.map((g) => String(g.name || '').trim()),
-          ...mPlanets.map((p) => String(p.domain || '').trim()),
-          m.mainStar?.domain || '',
-        ].filter(Boolean),
-      );
-      const primaryDomain = m.mainStar?.domain || mGalaxies[0]?.name || mPlanets[0]?.domain || m.topic || m.name;
-      const affinity = inferAffinitySubMap(primaryDomain);
+      const semanticDomains = normalizeFilterDomains([
+        ...(Array.isArray(m.filterDomains) ? m.filterDomains : []),
+        ...mGalaxies.map((g) => g.name),
+        ...mPlanets.map((p) => p.domain),
+        m.mainStar?.domain || '',
+      ]);
       return {
         subMap: m,
         planetCount: mPlanets.length,
-        primaryDomain,
-        affinityId: affinity.id,
-        affinityName: affinity.name,
-        domainSet,
+        semanticDomains,
       };
     })
     .filter((entry) => entry.planetCount > 0);
@@ -191,23 +253,17 @@ export function computeFoldProposals(starMap) {
       const candidate = eligible[j];
       if (usedSubMapIds.has(candidate.subMap.id)) continue;
 
-      // 判定同大领域：共享任一细分野星系名，或同属同一个非通识亲缘大星域（如智能与工程 / 自然与生命 / 人文与创造）
-      let sharedDomain = null;
-      for (const d of base.domainSet) {
-        if (candidate.domainSet.has(d)) {
-          sharedDomain = d;
-          break;
-        }
-      }
-      const sameAffinity =
-        base.affinityId === candidate.affinityId && base.affinityId !== 'submap-general';
-
-      if (sharedDomain || sameAffinity) {
+      const overlap = domainsSemanticallyOverlap(base.semanticDomains, candidate.semanticDomains);
+      if (overlap) {
+        const displayDomain =
+          base.semanticDomains.find((d) => normalizeDomainToken(d).toLowerCase() === overlap) ||
+          normalizeDomainToken(overlap) ||
+          overlap;
         usedSubMapIds.add(base.subMap.id);
         usedSubMapIds.add(candidate.subMap.id);
         proposals.push({
           id: `fold-${base.subMap.id}__${candidate.subMap.id}`,
-          domainLabel: sharedDomain || base.affinityName,
+          domainLabel: displayDomain,
           baseSubMapId: base.subMap.id,
           baseSubMapName: base.subMap.name,
           basePlanetCount: base.planetCount,
@@ -225,16 +281,16 @@ export function computeFoldProposals(starMap) {
 
 export const STAR_MAP_FORMAT_DECLARATION = Object.freeze({
   database: 'star_map_store',
-  title: '3D 知识星图结构存储（多子星图、恒星主星与星域折叠版）',
+  title: '3D 知识星图结构存储（全动态星域、自定义名称、恒星主星与星域折叠版）',
   schemaVersion: STAR_MAP_SCHEMA_VERSION,
   description:
-    '由星图写入 Agent 与星球探索模块维护。每个星域预留主星禁区，已点亮或迷雾完全驱散后自动生成恒星主星，并实时侦测同大领域已点亮星域的星域折叠建议。',
+    '由星图写入 Agent 与星球探索模块动态维护。所有星域按知识语义动态创建与演进，每个星域拥有内置不变的筛选原则（filterDomains / filterRule）与可自定义的显示名称（name）。',
   structure: {
     activeSubMapId: 'string | null，当前激活展示的子星图编号。',
-    subMaps: '子星图数组：包含 id、name、description、mode、fogEnabled、mainStarZone、mainStar、galaxyIds。',
+    subMaps: '动态星域数组：包含 id、name、customName、description、filterDomains、filterRule、mode、fogEnabled、mainStarZone、mainStar、galaxyIds。',
     foldProposals: '当前可执行的互斥星域折叠建议数组（同一星域不同时处于多个折叠请求中）。',
     galaxies: '领域星系数组，每个星系归属一个 subMapId。',
-    planets: '星图星球数组，均位于所属星域 mainStarZone 之外。',
+    planets: '星图星球数组，均位于所属星域 mainStarZone 之外，支持 Agent 驱动的跨星域迁移。',
     links: '星球间关联连线数组。',
   },
 });
@@ -253,20 +309,27 @@ export function createEmptyStarMap() {
   };
 }
 
-// 自动补齐与规范化 subMaps、主星禁区、迷雾驱散升级恒星主星及折叠侦测
+// 自动补齐与规范化动态 subMaps、内置筛选原则、主星禁区、迷雾驱散升级恒星主星及折叠侦测
 export function normalizeSubMaps(data) {
   const galaxies = Array.isArray(data?.galaxies) ? data.galaxies : [];
   const planets = Array.isArray(data?.planets) ? data.planets : [];
   const links = Array.isArray(data?.links) ? data.links : [];
   const subMaps = Array.isArray(data?.subMaps)
-    ? data.subMaps.map((m) => ({
-        ...m,
-        galaxyIds: [...new Set(m.galaxyIds || [])],
-        mainStarZone: normalizeMainStarZone(m.mainStarZone),
-      }))
+    ? data.subMaps.map((m) => {
+        const filterDomains = normalizeFilterDomains(m.filterDomains, []);
+        return {
+          ...m,
+          customName: Boolean(m.customName),
+          filterDomains,
+          filterRule: m.filterRule || buildFilterRuleText(filterDomains),
+          galaxyIds: [...new Set(m.galaxyIds || [])],
+          mainStarZone: normalizeMainStarZone(m.mainStarZone),
+        };
+      })
     : [];
 
   const subMapById = new Map(subMaps.map((m) => [m.id, m]));
+  const existingIds = new Set(subMaps.map((m) => m.id));
 
   for (const g of galaxies) {
     let targetId = g.subMapId && subMapById.has(g.subMapId) ? g.subMapId : null;
@@ -275,12 +338,22 @@ export function normalizeSubMaps(data) {
       if (owner) {
         targetId = owner.id;
       } else {
-        const aff = inferAffinitySubMap(g.name);
-        if (!subMapById.has(aff.id)) {
+        // 完全动态：优先按内置 filterDomains 匹配已有非探索星域，否则按该星系领域动态创建新星域
+        const matched = findMatchingSubMapByFilter(subMaps, g.name, { includeExploration: false });
+        if (matched) {
+          targetId = matched.id;
+        } else {
+          const canonical = normalizeDomainToken(g.name) || g.name || '新知领域';
+          const newId = generateDynamicSubMapId(canonical, existingIds);
+          existingIds.add(newId);
+          const filterDomains = normalizeFilterDomains([canonical, g.name]);
           const created = {
-            id: aff.id,
-            name: aff.name,
-            description: aff.description,
+            id: newId,
+            name: buildDynamicSubMapName(canonical),
+            customName: false,
+            description: `围绕「${canonical}」及其关联知识脉络动态凝聚而成的知识星域。`,
+            filterDomains,
+            filterRule: buildFilterRuleText(filterDomains),
             mode: 'atlas',
             fogEnabled: false,
             fogCleared: true,
@@ -288,14 +361,14 @@ export function normalizeSubMaps(data) {
             mainStar: null,
             galaxyIds: [],
             seedPlanetId: null,
-            topic: null,
+            topic: canonical,
             createdAt: g.createdAt || new Date().toISOString(),
             updatedAt: new Date().toISOString(),
           };
           subMaps.push(created);
           subMapById.set(created.id, created);
+          targetId = created.id;
         }
-        targetId = aff.id;
       }
     }
     g.subMapId = targetId;
@@ -306,6 +379,21 @@ export function normalizeSubMaps(data) {
   }
 
   const galaxyById = new Map(galaxies.map((g) => [g.id, g]));
+
+  // 确保每张星域都拥有明确且持久的内置筛选原则 filterDomains（历史旧星域自动从现有星系初始化，一旦初始化后改名也不变动）
+  for (const sm of subMaps) {
+    if (!Array.isArray(sm.filterDomains) || sm.filterDomains.length === 0) {
+      const smGalaxies = galaxies.filter((g) => g.subMapId === sm.id || (sm.galaxyIds || []).includes(g.id));
+      const inferred = normalizeFilterDomains(
+        [...smGalaxies.map((g) => normalizeDomainToken(g.name) || g.name), sm.topic || ''].filter(Boolean),
+      );
+      sm.filterDomains = inferred;
+      sm.filterRule = buildFilterRuleText(inferred);
+    } else if (!sm.filterRule) {
+      sm.filterRule = buildFilterRuleText(sm.filterDomains);
+    }
+  }
+
   for (const p of planets) {
     if (!p.subMapId || !subMapById.has(p.subMapId)) {
       p.subMapId = galaxyById.get(p.galaxyId)?.subMapId || subMaps[0]?.id || null;
@@ -326,12 +414,18 @@ export function normalizeSubMaps(data) {
     }
   }
 
-  // 清理非探索模式下空无星系的残留空子图（保留探索模式子星图）
-  const activeSubMaps = subMaps.filter((m) => m.mode === 'exploration' || m.galaxyIds.some((gid) => galaxyById.has(gid)));
+  // 清理非探索模式下完全空无星系且无星球的残留空子图（保留探索模式子星图）
+  const activeSubMaps = subMaps.filter(
+    (m) =>
+      m.mode === 'exploration' ||
+      m.galaxyIds.some((gid) => galaxyById.has(gid)) ||
+      planets.some((p) => p.subMapId === m.id),
+  );
 
-  // 检查迷雾是否已完全驱散（>= FOG_CLEAR_PLANET_THRESHOLD 颗星）并同步构建每张已点亮星图的主星（恒星）
+  // 同步清理已无星球的空星系引用，检查迷雾是否已完全驱散并同步构建每张已点亮星图的主星（恒星）
   for (const sm of activeSubMaps) {
-    const smGalaxies = galaxies.filter((g) => g.subMapId === sm.id || (sm.galaxyIds || []).includes(g.id));
+    sm.galaxyIds = (sm.galaxyIds || []).filter((gid) => galaxyById.has(gid) && galaxyById.get(gid).subMapId === sm.id);
+    const smGalaxies = galaxies.filter((g) => g.subMapId === sm.id || sm.galaxyIds.includes(g.id));
     const smGidSet = new Set(smGalaxies.map((g) => g.id));
     const smPlanets = planets.filter((p) => p.subMapId === sm.id || smGidSet.has(p.galaxyId));
 
@@ -416,6 +510,36 @@ export function createStarMapStore(filePath) {
     });
   }
 
+  // 用户自定义星域显示名称（内置筛选原则 filterDomains / filterRule 保持原封不动）
+  async function renameSubMap(subMapId, newName) {
+    return enqueue(async () => {
+      const cleanName = String(newName || '').replace(/\s+/g, ' ').trim();
+      if (!cleanName || cleanName.length > 24) {
+        throw Object.assign(new Error('星域名称长度需在 1–24 个字符之间。'), { status: 400 });
+      }
+      const current = await read();
+      const target = current.subMaps.find((m) => m.id === subMapId);
+      if (!target) {
+        throw Object.assign(new Error(`未找到编号为 ${subMapId} 的星域。`), { status: 404 });
+      }
+      const previousName = target.name;
+      target.name = cleanName;
+      target.customName = true;
+      // 严禁改动 target.filterDomains 与 target.filterRule，保持内置筛选原则不变
+      target.updatedAt = new Date().toISOString();
+      current.updatedAt = target.updatedAt;
+
+      const normalized = normalizeSubMaps(current);
+      await atomicWriteJson(filePath, normalized);
+      return {
+        ok: true,
+        previousName,
+        subMap: normalized.subMaps.find((m) => m.id === subMapId),
+        starMap: normalized,
+      };
+    });
+  }
+
   async function createExplorationSubMap({ id, name, description, topic, domain }) {
     return enqueue(async () => {
       const current = await read();
@@ -427,10 +551,14 @@ export function createStarMapStore(filePath) {
         await atomicWriteJson(filePath, current);
         return { subMap: existing, starMap: current };
       }
+      const filterDomains = normalizeFilterDomains([normalizeDomainToken(domain || topic), domain, topic].filter(Boolean));
       const subMap = {
         id: subMapId,
         name: name || `${topic || domain || '未知域'} · 开拓星图`,
+        customName: false,
         description: description || `围绕「${topic || domain}」开启的未知星域，点亮足够星辰即可驱散暗雾并诞生主星。`,
+        filterDomains,
+        filterRule: buildFilterRuleText(filterDomains),
         mode: 'exploration',
         fogEnabled: true,
         fogCleared: false,
@@ -451,7 +579,7 @@ export function createStarMapStore(filePath) {
     });
   }
 
-  // 星域折叠：将两个同大领域且均已点亮（非迷雾状态）的星域合二为一（星球多者为基础，星球少者并入，并更新主星信息）
+  // 星域折叠：将两个同大领域且均已点亮（非迷雾状态）的星域合二为一（星球多者为基础，星球少者并入，合并筛选领域并更新主星信息）
   async function foldSubMaps(idA, idB) {
     return enqueue(async () => {
       const current = await read();
@@ -474,9 +602,13 @@ export function createStarMapStore(filePath) {
       const base = countA >= countB ? mapA : mapB;
       const merged = countA >= countB ? mapB : mapA;
 
+      // 合并内置筛选原则领域集合，保留基础星域自定义名称
+      base.filterDomains = normalizeFilterDomains([...(base.filterDomains || []), ...(merged.filterDomains || [])]);
+      base.filterRule = buildFilterRuleText(base.filterDomains);
+
       const baseGalaxies = current.galaxies.filter((g) => g.subMapId === base.id);
       const mergedGalaxies = current.galaxies.filter((g) => g.subMapId === merged.id);
-      const galaxyRemap = new Map(); // oldGalaxyId -> targetGalaxyId
+      const galaxyRemap = new Map();
 
       for (const mg of mergedGalaxies) {
         const sameName = baseGalaxies.find(
@@ -484,7 +616,6 @@ export function createStarMapStore(filePath) {
         );
         if (sameName) {
           galaxyRemap.set(mg.id, sameName.id);
-          // 合并分支定义
           for (const br of mg.branches || []) {
             if (!(sameName.branches || []).some((b) => b.id === br.id)) {
               sameName.branches = sameName.branches || [];
@@ -504,12 +635,10 @@ export function createStarMapStore(filePath) {
         }
       }
 
-      // 移除已被同名合并的旧星系对象
       if (galaxyRemap.size > 0) {
         current.galaxies = current.galaxies.filter((g) => !galaxyRemap.has(g.id));
       }
 
-      // 迁移被折叠星域中的所有星球至基础星域，并确保落在基础星域主星禁区外且不重叠
       const basePlanets = current.planets.filter((p) => p.subMapId === base.id);
       for (const p of current.planets) {
         if (p.subMapId !== merged.id && !galaxyRemap.has(p.galaxyId)) continue;
@@ -517,7 +646,6 @@ export function createStarMapStore(filePath) {
         if (galaxyRemap.has(p.galaxyId)) {
           p.galaxyId = galaxyRemap.get(p.galaxyId);
         }
-        // 避免与基础星域已有星球坐标重合，并严格避开主星禁区
         let candidate = enforceOutsideMainStarZone(p.pos, base.mainStarZone, p.id);
         for (let step = 0; step < 12; step += 1) {
           const tooClose = basePlanets.some(
@@ -536,7 +664,6 @@ export function createStarMapStore(filePath) {
         basePlanets.push(p);
       }
 
-      // 移除被折叠的旧星域，切换至合并后的基础星域，并通过 normalizeSubMaps 重算主星摘要与剩余折叠建议
       current.subMaps = current.subMaps.filter((m) => m.id !== merged.id);
       current.activeSubMapId = base.id;
       current.updatedAt = new Date().toISOString();
@@ -579,6 +706,7 @@ export function createStarMapStore(filePath) {
     read,
     save,
     setActiveSubMap,
+    renameSubMap,
     createExplorationSubMap,
     foldSubMaps,
     clear,

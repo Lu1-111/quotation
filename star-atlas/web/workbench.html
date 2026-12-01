@@ -15,7 +15,7 @@
 </script>
 <link rel="stylesheet" href="./src/theme.css?v=14">
 <link rel="stylesheet" href="./src/cover.css?v=38">
-<link rel="stylesheet" href="./src/atlas.css?v=9">
+<link rel="stylesheet" href="./src/atlas.css?v=14">
 <style>
   body.wb-page {
     min-height: 100svh;
@@ -258,14 +258,14 @@
       <p class="muted-note" id="oauthAccountNote" style="margin-top:12px"></p>
     </article>
 
-    <!-- 通道 B：页面内知乎扫码登录（采集近 50 条浏览历史） -->
+    <!-- 通道 B：页面内知乎扫码登录（采集近 100 条浏览历史） -->
     <article class="wb-card">
       <div class="panel-head">
-        <span class="panel-kicker">LOGIN B · 页面内扫码登录（获取近 50 条浏览历史）</span>
+        <span class="panel-kicker">LOGIN B · 页面内扫码登录（获取近 100 条浏览历史）</span>
         <span class="status-chip" id="qrStatusChip">未登录</span>
       </div>
       <h2 class="wb-card-title">工作台内扫码登录知乎</h2>
-      <p class="panel-desc">直接在下方渲染实时知乎登录二维码，用手机知乎 App 扫码即可登录（无需系统弹窗，后台启动同样可用）；登录后即可高速采集近 50 条浏览足迹。</p>
+      <p class="panel-desc">直接在下方渲染实时知乎登录二维码，用手机知乎 App 扫码即可登录（无需系统弹窗，后台启动同样可用）；登录后即可高速采集近 100 条浏览足迹并记录阅读日期。</p>
       <div class="btn-row">
         <button type="button" class="drawer-btn primary" id="btnStartQr">在页面内加载知乎二维码</button>
         <button type="button" class="drawer-btn" id="btnOpenDesktopWin">弹出独立 Edge 窗口</button>
@@ -280,11 +280,11 @@
   <section class="wb-grid-2">
     <article class="wb-card">
       <div class="panel-head">
-        <span class="panel-kicker">STEP 2 · 高速采集与同步（≤15s 初次 / ≤10s 增量）</span>
+        <span class="panel-kicker">STEP 2 · 高速采集与全量高推理分类（上限 100 条 · 同等高质量）</span>
         <span class="status-chip" id="collectStatusChip">就绪</span>
       </div>
       <div class="check-row">
-        <label><input type="checkbox" id="optHistory" checked> 浏览历史（近 50 条）</label>
+        <label><input type="checkbox" id="optHistory" checked> 浏览历史（近 100 条）</label>
         <label><input type="checkbox" id="optLikes"> 点赞记录</label>
         <label><input type="checkbox" id="optCollections"> 收藏夹</label>
         <label><input type="checkbox" id="optFilter" checked> 规则预过滤</label>

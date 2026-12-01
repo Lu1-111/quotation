@@ -2852,3 +2852,162 @@ body:has(.pioneer-view:not([hidden])) .toast {
   .galaxy-status { margin: 0; }
   .galaxy-motion { min-height: 44px; }
 }
+
+/* 星域重命名、阅读日期与跨星域迁移弹窗样式（与新版星空 HUD 兼容） */
+.galaxy-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.galaxy-rename-btn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(14, 18, 30, 0.56);
+  color: rgba(232, 236, 244, 0.72);
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 0.2s var(--ease), color 0.2s var(--ease), background 0.2s var(--ease);
+}
+.galaxy-rename-btn:hover {
+  border-color: rgba(255, 210, 122, 0.62);
+  color: #ffe6b8;
+  background: rgba(255, 210, 122, 0.14);
+}
+.ks-filter-rule {
+  margin: 10px 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: rgba(232, 236, 244, 0.72);
+}
+.ks-read-date {
+  white-space: nowrap;
+  color: rgba(255, 218, 148, 0.84);
+}
+.ks-mainstar-actions {
+  margin-bottom: 12px;
+}
+.ks-explore-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ks-move-btn {
+  border-color: rgba(130, 188, 255, 0.36) !important;
+  color: rgba(212, 232, 255, 0.92) !important;
+  background: rgba(130, 188, 255, 0.08) !important;
+}
+.ks-move-btn:hover {
+  border-color: rgba(130, 188, 255, 0.72) !important;
+  background: rgba(130, 188, 255, 0.16) !important;
+  color: #fff !important;
+}
+.submap-rename-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(8, 12, 22, 0.72);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: rgba(232, 236, 244, 0.86);
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 0.2s var(--ease), color 0.2s var(--ease), background 0.2s var(--ease);
+}
+.submap-rename-btn:hover {
+  border-color: rgba(255, 210, 122, 0.7);
+  color: #ffe6b8;
+  background: rgba(255, 210, 122, 0.18);
+}
+.rename-modal,
+.move-planet-modal {
+  width: min(540px, calc(100vw - 32px));
+}
+.rename-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.filter-rule-box {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 210, 122, 0.24);
+  background: rgba(255, 210, 122, 0.05);
+}
+.filter-rule-box p {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: rgba(232, 236, 244, 0.82);
+}
+.move-target-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+.move-target-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 15px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(255, 255, 255, 0.04);
+  color: #eef2fa;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s var(--ease), background 0.2s var(--ease), transform 0.2s var(--ease);
+}
+.move-target-item:hover {
+  border-color: rgba(255, 210, 122, 0.6);
+  background: rgba(255, 210, 122, 0.09);
+  transform: translateY(-1px);
+}
+.move-target-info {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.move-target-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.move-target-head strong {
+  font-family: var(--font-serif);
+  font-weight: 500;
+  font-size: 15px;
+  color: #ffe6b8;
+}
+.move-target-meta {
+  margin: 0;
+  font-size: 12px;
+  color: rgba(232, 236, 244, 0.66);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.move-target-go {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: #ffd27a;
+}

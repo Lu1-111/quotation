@@ -1,5 +1,6 @@
-// 采集记录权重计算与时间排序（沿用原框架算法，保证用户数据库格式一致）
+// 采集记录权重计算与时间排序（沿用原框架算法，采集上限提升至 100 条并记录阅读日期）
 import { DATA_KINDS, policyAllows, reviewRecord } from './content-policy.mjs';
+import { resolveReadDateInfo } from './history-data.mjs';
 
 export const DEFAULT_SETTINGS = Object.freeze({
   history: true,
@@ -13,8 +14,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
 export const BASE_WEIGHTS = Object.freeze({ pin: 1, article: 2, answer: 3 });
 export const ANSWER_MIN_VOTES = 5;
 export const ANSWER_MIN_COMMENTS = 2;
-export const HISTORY_LIMIT = 50;
-export const PART_LIMIT = 50;
+export const HISTORY_LIMIT = 100;
+export const PART_LIMIT = 100;
 export const FRESHNESS_WEIGHT = 1;
 export const FRESHNESS_DAYS = 30;
 
@@ -151,14 +152,19 @@ function similarCounts(records) {
 
 function mergeRecord(left, right) {
   if (!left) {
+    const readInfo = resolveReadDateInfo(right.sourceReadTime ?? right.signalTime, right.readAt ?? right.observedAt);
     return {
       ...right,
+      readAt: right.readAt || readInfo.readAt,
+      readDate: right.readDate || readInfo.readDate,
       kinds: [right.kind || 'history'],
       signals: [{ kind: right.kind || 'history', time: right.signalTime ?? right.sourceReadTime ?? null }],
     };
   }
   const kinds = [...new Set([...left.kinds, right.kind || 'history'])];
   const signals = [...left.signals, { kind: right.kind || 'history', time: right.signalTime ?? right.sourceReadTime ?? null }];
+  const mergedReadTime = left.sourceReadTime ?? right.sourceReadTime ?? null;
+  const readInfo = resolveReadDateInfo(mergedReadTime, left.readAt ?? right.readAt ?? left.observedAt ?? right.observedAt);
   return {
     ...left,
     title: left.title || right.title,
@@ -168,7 +174,9 @@ function mergeRecord(left, right) {
     voteCount: left.voteCount ?? right.voteCount ?? null,
     commentCount: left.commentCount ?? right.commentCount ?? null,
     topics: left.topics?.length ? left.topics : right.topics || [],
-    sourceReadTime: left.sourceReadTime ?? right.sourceReadTime ?? null,
+    sourceReadTime: mergedReadTime,
+    readAt: left.readAt || right.readAt || readInfo.readAt,
+    readDate: left.readDate || right.readDate || readInfo.readDate,
     kinds,
     signals,
   };

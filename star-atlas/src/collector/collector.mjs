@@ -1,6 +1,6 @@
 // 统一数据采集服务：
 // - 底层复用 Playwright 专用浏览器 + 知乎登录态复用（保持暖实例以加速增量同步）
-// - 初次 50 条采集目标 <= 15s，后续增量同步目标 <= 10s
+// - 初次最多 100 条采集目标 <= 15s，后续增量同步目标 <= 10s，同步记录每篇内容的阅读日期
 // - 同步完成后写入用户数据库（user-db.json），并触发绑定回调（如画像 Agent 与数据转换 Agent）
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -8,7 +8,7 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserSetupError, loadBrowser } from './browser-runtime.mjs';
 import { DATA_KINDS, POLICY_VERSION, hasSelectedKinds, policyAllows, reviewRecord } from './content-policy.mjs';
-import { HistoryError, createDetailCache, parseHistoryJson } from './history-data.mjs';
+import { HistoryError, createDetailCache, parseHistoryJson, resolveReadDateInfo } from './history-data.mjs';
 import { DEFAULT_SETTINGS, rankRecords, trimToLimit, validateSettings } from './record-ranking.mjs';
 import { collectSelectedData } from './zhihu-sources.mjs';
 
@@ -553,7 +553,17 @@ export function createCollectorService({
     for (const kind of DATA_KINDS.filter((k) => selected[k])) {
       const current = items
         .filter((item) => (item.kind || 'history') === kind)
-        .map((item) => ({ ...item, kind, observedAt: item.observedAt ?? syncedAt }));
+        .map((item) => {
+          const observedAt = item.observedAt ?? syncedAt;
+          const readInfo = resolveReadDateInfo(item.sourceReadTime ?? item.signalTime, item.readAt ?? observedAt);
+          return {
+            ...item,
+            kind,
+            observedAt,
+            readAt: item.readAt || readInfo.readAt,
+            readDate: item.readDate || readInfo.readDate,
+          };
+        });
       nextDatasets[kind] = trimToLimit(current);
     }
     cachedDatasets = nextDatasets;

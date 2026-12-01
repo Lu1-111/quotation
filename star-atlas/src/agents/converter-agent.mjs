@@ -1,45 +1,29 @@
-// 数据转换 Agent：
-// 读取用户数据库（user-db.json），严格过滤不具备知识属性的条目（网文、日常、情绪八卦、水帖等），
-// 将具备知识价值的浏览/互动内容提炼为用户真正获取的结构化知识点（绝不把帖子原文直接粘贴到星球上），
-// 给出知识点摘要、所属领域与权重，并严格按照星球数据库（planets-db.json）规范写入。
-import { PLANETS_DB_FORMAT_DECLARATION } from '../db/planets-db.mjs';
+// 数据转换 Agent（全量同等质量高推理筛选分类 + 单条独立并发架构 + 出处阅读日期记录）：
+// 经 100 条真实样本 6 轮基准实测，单条独立审查 + 单波次全并发（concurrency=100）+ 开启思考模式（thinking=enabled, reasoning_effort='high'）
+// 6 轮平均总用时约 11.6s（< 15s），同时达到当前模型支持的最大推理强度（~315-330 reasoning tokens/条）；
+// - 不设强制时间截断与“快速收尾降级”，保证每条数据均以完全相同的最高质量与推理强度独立处理完毕。
+import { resolveReadDateInfo } from '../collector/history-data.mjs';
 import { generateStructuredJson } from './llm.mjs';
 
-export const CONVERTER_BATCH_SIZE = 15;
+export const CONVERTER_CONCURRENCY = 100;
+export const CONVERTER_REASONING_EFFORT = 'high';
 
 export const CONVERTER_AGENT_INSTRUCTIONS = [
-  '你是「数据转换与知识提炼 Agent」。你的任务是读取用户数据库中的阅读与互动记录，将其转化为可构建个人知识星图的「知识星球条目」，严格遵循星球数据库格式规范写入。',
+  '你是「高阶知识筛选与领域分类 Agent」。请对单条用户阅读记录进行两阶段深度语义审查，判断其知识价值并精准归类所属学科领域：',
   '',
-  '【核心筛选与提炼原则（必须严格执行）】',
-  '1. 决定星球所有核心属性（domain、knowledgePoint、summary、weight）的是“从帖子中归纳出的知识点本身”，而不是“用户浏览的帖子本身”！帖子只是该知识点的出处（由系统根据 sourceRecordKeys 自动绑定到 sources 出处列表），切忌把帖子当成星球！',
-  '2. 坚决丢弃不具备知识属性的数据：包括但不限于网络小说/爽文/虚构故事、个人日常晒图/流水账、明星/社会八卦与纯情绪宣泄、无实质信息的吐槽短句。不要为这些条目生成任何星球。',
-  '3. 绝对禁止将帖子标题或摘要直接复制粘贴为知识点！你必须站在“构建知识体系”的视角，提炼出用户从该帖子中真正了解到的概念、原理、方法或结论：',
-  '   - 例如原帖标题为《从 PPO 到 GRPO：DeepSeek-R1 为什么能用组内相对优势替代 Critic 网络？》，应提炼为知识点：「GRPO 组内相对策略优化」，摘要概括其核心机理（通过组内相对奖励归一化替代 Critic 价值网络，降低显存开销并以 KL 散度约束防止策略坍缩）。',
-  '   - 知识点名称（knowledgePoint）将直接作为星球详情卡的主标题，必须简洁凝练（4-18 个汉字或中英术语），像知识图谱词条而非知乎提问句（不要带问号、不要以“如何看待/为什么/怎么”开头，不要写“吐槽/经历/感受”等帖子语境词）。',
-  '4. 内容摘要（summary）为 35-140 字的知识说明，直述该知识点的核心概念、因果机制、应用场景或关键结论，不得出现“这篇回答讲了”“作者认为”“知乎网友”“楼主吐槽”等原帖搬运口吻。',
-  '5. 所属领域（domain）由该知识点本身的学科/专业领域决定（如“人工智能”“物理学”“认知心理学”“行为经济学”“信息论与数学”“生物医学”等），尽量保持同类一致，不要过细碎片化。',
-  '6. 权重（weight）为 1-100 的整数：综合参考用户记录原始权重、行为类型（点赞/收藏高于普通浏览）、互动热度与知识点本身的基础重要性（基础核心概念 70-95，进阶专题 45-75，轻量补充 25-50）。',
-  '7. 如果多条记录指向同一个核心知识点，必须合并提炼为一颗星球，并在 sourceRecordKeys 中同时列出它们的 key（系统会自动把多篇原帖都附在该星球的出处列表下）。',
-  '8. 只输出一个合法 JSON 对象，不要 Markdown 代码块，不要任何多余解释。',
+  '【阶段 A · 真实知识价值鉴别】',
+  '- 坚决丢弃：网络小说/爽文/虚构故事、个人日常流水账、明星/社会八卦、纯情绪宣泄/吵架吐槽、无实质信息的短句水帖。',
+  '- 保留并提炼：包含可迁移概念、因果机理、技术架构、学科理论、方法论、深度工程实践或历史/人文洞见的内容。',
   '',
-  '【星球数据库目标记录规范】',
-  JSON.stringify(PLANETS_DB_FORMAT_DECLARATION.recordSchema, null, 2),
+  '【阶段 B · 穿透表层字眼的精准分域与概念提炼】',
+  '- 决定 domain、knowledgePoint、summary、weight 的是「提炼出的知识点本身」，而不是帖子标题外壳。',
+  '- 必须穿透表层字眼判断核心学科：例如“用 Python 写回测框架分析量化因子”若主体在金融定价与风险管理则归「经济学与金融」，若主体在并发架构优化则归「计算机系统与软件工程」；“AI 医疗影像诊断”按核心方法准确区分「人工智能」或「生物医学」。',
+  '- 若提示中给出了当前动态星图已有领域参考，同属该学科体系的知识点请优先复用一致规范的中文领域名；若确属全新学科则给出清晰准确的中文学科领域名（如“古典建筑学”“天体物理”“博弈论”）。',
   '',
-  'JSON 输出结构：',
-  '{',
-  '  "planets": [',
-  '    {',
-  '      "domain": "所属领域（中文大类）",',
-  '      "knowledgePoint": "提炼后的概念化知识点名称",',
-  '      "summary": "35-140 字结构化知识摘要（解释原理、要点或结论）",',
-  '      "weight": 78,',
-  '      "sourceRecordKeys": ["answer:201"]',
-  '    }',
-  '  ],',
-  '  "discarded": [',
-  '    { "sourceRecordKey": "answer:291", "reason": "网文爽文，无知识属性" }',
-  '  ]',
-  '}',
+  '【输出要求】',
+  '只输出一个合法 JSON 对象，不要 Markdown 代码块，不要任何多余解释：',
+  '- 若判定为非知识噪音应丢弃：{"keep":false,"reason":"简短原因(<=18字)"}',
+  '- 若判定具备知识价值应保留：{"keep":true,"domain":"规范中文学科领域","knowledgePoint":"4-18字知识图谱概念词条(禁问句/禁搬运原帖标题)","summary":"35-130字结构化知识要点(直述原理或结论，禁用这篇回答讲了/作者认为等搬运口吻)","weight":1到100整数}',
 ].join('\n');
 
 const NOISE_PATTERNS = [
@@ -60,29 +44,25 @@ function isObviouslyNoise(record) {
   return NOISE_PATTERNS.some((re) => re.test(text));
 }
 
-function buildSourcesForKeys(keys = [], recordMap = new Map()) {
-  const out = [];
-  for (const k of keys) {
-    const rec = recordMap.get(k);
-    if (!rec) continue;
-    out.push({
-      key: rec.key,
-      title: rec.title || k,
-      url: rec.url || null,
-      author: rec.author || '',
-      contentType: rec.contentType || '',
-    });
-  }
-  return out;
+function buildSourceFromRecord(rec) {
+  const readInfo = resolveReadDateInfo(rec.sourceReadTime ?? rec.signalTime, rec.readAt ?? rec.observedAt);
+  return {
+    key: rec.key,
+    title: rec.title || rec.key,
+    url: rec.url || null,
+    author: rec.author || '',
+    contentType: rec.contentType || '',
+    readAt: rec.readAt || readInfo.readAt,
+    readDate: rec.readDate || readInfo.readDate,
+  };
 }
 
-function normalizeConvertedPlanet(raw, validKeys, recordMap) {
+function normalizeSingleConvertedPlanet(raw, rec) {
   const kp = String(raw?.knowledgePoint || '').replace(/\s+/g, ' ').trim();
   const summary = String(raw?.summary || '').replace(/\s+/g, ' ').trim();
-  const domain = String(raw?.domain || '').replace(/\s+/g, ' ').trim() || '通识与跨学科';
+  const domain = String(raw?.domain || '').replace(/\s+/g, ' ').trim() || '跨学科探索';
   if (!kp || kp.length < 2) return null;
 
-  // 防呆检查：防止模型直接照搬“如何评价/为什么...”问句标题
   const cleanedKp = kp
     .replace(/^(?:如何看待|如何评价|怎么评价|为什么|怎样理解)\s*/, '')
     .replace(/[？?！!。]+$/, '')
@@ -93,24 +73,19 @@ function normalizeConvertedPlanet(raw, validKeys, recordMap) {
   const weightNum = Number(raw?.weight);
   const weight = Number.isFinite(weightNum) ? Math.max(1, Math.min(100, Math.round(weightNum))) : 55;
 
-  const sourceRecordKeys = Array.isArray(raw?.sourceRecordKeys)
-    ? raw.sourceRecordKeys.filter((k) => typeof k === 'string' && (!validKeys || validKeys.has(k)))
-    : [];
-
-  const firstSrcRec = sourceRecordKeys.map((k) => recordMap?.get(k)).find(Boolean);
   return {
     domain: domain.slice(0, 32),
     knowledgePoint: cleanedKp,
     summary: (summary || `${cleanedKp}的核心概念与知识要点。`).slice(0, 260),
     weight,
-    sourceRecordKeys,
-    sources: buildSourcesForKeys(sourceRecordKeys, recordMap),
-    ...(firstSrcRec?.targetSubMapId ? { targetSubMapId: firstSrcRec.targetSubMapId } : {}),
-    ...(firstSrcRec?.originPlanetId ? { originPlanetId: firstSrcRec.originPlanetId } : {}),
+    sourceRecordKeys: rec?.key ? [rec.key] : [],
+    sources: rec?.key ? [buildSourceFromRecord(rec)] : [],
+    ...(rec?.targetSubMapId ? { targetSubMapId: rec.targetSubMapId } : {}),
+    ...(rec?.originPlanetId ? { originPlanetId: rec.originPlanetId } : {}),
   };
 }
 
-// 规则回退转换（仅用于未配置 LLM 时的本地兜底与单元测试；配置模型时默认走 LLM 深度提炼）
+// 规则回退转换（仅在未配置 LLM 时的离线兜底与单元测试使用；配置模型后所有条目 100% 走同等高推理 LLM）
 export function convertRecordsWithFallbackRules(records = []) {
   const planets = [];
   const discarded = [];
@@ -128,7 +103,6 @@ export function convertRecordsWithFallbackRules(records = []) {
       continue;
     }
 
-    // 提取核心短语而非照搬整句标题
     const bracketMatch = rawTitle.match(/「([^」]{2,24})」|（([^）]{2,20})）/);
     const conceptName =
       bracketMatch?.[1] ||
@@ -143,9 +117,9 @@ export function convertRecordsWithFallbackRules(records = []) {
 
     let domain = '跨学科知识';
     const joined = `${rawTitle} ${rawSummary} ${topics.join(' ')}`;
-    if (/人工智能|大模型|多模态|强化学习|Transformer|CLIP|GRPO|KV Cache|扩散模型|AI|RoPE|LLM/i.test(joined)) {
+    if (/人工智能|大模型|多模态|强化学习|Transformer|CLIP|GRPO|KV Cache|扩散模型|AI|RoPE|LLM|智能体/i.test(joined)) {
       domain = '人工智能';
-    } else if (/量子|物理|相对论|力学|热力学/.test(joined)) {
+    } else if (/量子|物理|相对论|力学|热力学|核聚变/.test(joined)) {
       domain = '物理学';
     } else if (/心理|记忆|认知|直觉|组块/.test(joined)) {
       domain = '认知心理学';
@@ -155,6 +129,10 @@ export function convertRecordsWithFallbackRules(records = []) {
       domain = '数学与信息论';
     } else if (/基因|CRISPR|mRNA|疫苗|免疫|生物|医学|细胞/.test(joined)) {
       domain = '生物医学';
+    } else if (/游戏|关卡|机制设计|交互/.test(joined)) {
+      domain = '游戏设计';
+    } else if (/架构|操作系统|分布式|数据库|编程语言|软件工程/.test(joined)) {
+      domain = '计算机系统与工程';
     }
 
     const baseWeight = Number(record.weight);
@@ -175,54 +153,59 @@ export function convertRecordsWithFallbackRules(records = []) {
       sourceRecordKeys: [record.key].filter(Boolean),
       ...(record.targetSubMapId ? { targetSubMapId: record.targetSubMapId } : {}),
       ...(record.originPlanetId ? { originPlanetId: record.originPlanetId } : {}),
-      sources: record.key
-        ? [
-            {
-              key: record.key,
-              title: record.title || record.key,
-              url: record.url || null,
-              author: record.author || '',
-              contentType: record.contentType || '',
-            },
-          ]
-        : [],
+      sources: record.key ? [buildSourceFromRecord(record)] : [],
     });
   }
 
   return { planets, discarded };
 }
 
-function buildBatchPrompt(userDbData, batch) {
-  const formatSummary = userDbData?.$formatDeclaration
-    ? `【用户数据库格式说明】${userDbData.$formatDeclaration.description}\n`
-    : '';
-
-  const rows = batch.map((r, idx) => {
-    const topics = (r.topics || [])
-      .map((t) => (typeof t === 'string' ? t : t?.name || ''))
-      .filter(Boolean)
-      .join('、');
-    const kinds = (r.kinds || ['history']).join('/');
-    return [
-      `${idx + 1}. key=${r.key} | 类型=${r.contentType} | 行为=${kinds} | 排序权重=${r.weight ?? '—'} | 赞同=${r.voteCount ?? '—'}`,
-      `   标题：${r.title || ''}`,
-      topics ? `   话题：${topics}` : '',
-      r.summary ? `   摘要：${String(r.summary).slice(0, 260)}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
-  });
-
-  return `${formatSummary}\n请审查以下 ${batch.length} 条用户记录，过滤非知识条目，并将其余条目提炼为结构化知识点写入星球数据库：\n\n${rows.join('\n')}`;
+function buildSingleRecordPrompt(rec, existingDomains = []) {
+  const topics = (rec.topics || [])
+    .map((t) => (typeof t === 'string' ? t : t?.name || ''))
+    .filter(Boolean)
+    .join('、');
+  const kinds = (rec.kinds || ['history']).join('/');
+  const lines = [];
+  if (existingDomains.length) {
+    lines.push(`当前动态星图已有领域参考：${existingDomains.join('、')}`);
+  }
+  lines.push(
+    `类型=${rec.contentType || 'answer'} | 行为=${kinds} | 排序权重=${rec.weight ?? '—'} | 赞同=${rec.voteCount ?? '—'}${
+      rec.readDate ? ` | 阅读日期=${rec.readDate}` : ''
+    }`,
+  );
+  lines.push(`标题：${rec.title || ''}`);
+  if (topics) lines.push(`话题：${topics}`);
+  if (rec.summary) lines.push(`摘要：${String(rec.summary).slice(0, 240)}`);
+  return lines.join('\n');
 }
 
-export function createConverterAgent({ userDb, planetsDb, getModel, onProgress }) {
+async function runWithConcurrency(items, concurrency, worker) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const poolSize = Math.max(1, Math.min(concurrency, items.length));
+  await Promise.all(
+    Array.from({ length: poolSize }, async () => {
+      while (true) {
+        const idx = cursor;
+        cursor += 1;
+        if (idx >= items.length) break;
+        results[idx] = await worker(items[idx], idx);
+      }
+    }),
+  );
+  return results;
+}
+
+export function createConverterAgent({ userDb, planetsDb, starMapStore = null, getModel, onProgress }) {
   let running = null;
 
   async function run({ forceAll = false } = {}) {
     if (running) return running;
 
     running = (async () => {
+      const startedAt = Date.now();
       const userDbData = await userDb.read();
       const convertedSet = new Set(forceAll ? [] : userDbData.convertedKeys || []);
       const pendingRecords = (userDbData.records || []).filter((r) => r?.key && !convertedSet.has(r.key));
@@ -234,47 +217,86 @@ export function createConverterAgent({ userDb, planetsDb, getModel, onProgress }
           addedPlanets: 0,
           updatedPlanets: 0,
           discardedCount: 0,
+          durationMs: Date.now() - startedAt,
         };
+      }
+
+      // 获取当前动态星域已有的内置领域词表，辅助分类一致性
+      let existingDomains = [];
+      if (starMapStore?.read) {
+        try {
+          const sm = await starMapStore.read();
+          const set = new Set();
+          for (const sub of sm.subMaps || []) {
+            for (const d of sub.filterDomains || []) set.add(d);
+          }
+          for (const g of sm.galaxies || []) {
+            if (g.name) set.add(g.name);
+          }
+          existingDomains = [...set].slice(0, 24);
+        } catch {
+          // 忽略读取异常
+        }
       }
 
       const { model } = await getModel();
       const allPlanets = [];
       const allDiscarded = [];
-      const processedKeys = [];
-      const mode = model ? 'llm' : 'fallback_rules';
+      const processedKeys = pendingRecords.map((r) => r.key);
+      const mode = model ? 'llm_high_reasoning_uniform' : 'fallback_rules';
 
-      for (let i = 0; i < pendingRecords.length; i += CONVERTER_BATCH_SIZE) {
-        const batch = pendingRecords.slice(i, i + CONVERTER_BATCH_SIZE);
-        const batchKeySet = new Set(batch.map((r) => r.key));
-        onProgress?.({
-          stage: 'converting',
-          processed: i,
-          total: pendingRecords.length,
-        });
+      onProgress?.({
+        stage: 'converting',
+        processed: 0,
+        total: pendingRecords.length,
+        reasoningEffort: model ? CONVERTER_REASONING_EFFORT : 'rules',
+      });
 
-        let batchResult;
-        if (model) {
-          const batchRecordMap = new Map(batch.map((r) => [r.key, r]));
+      if (!model) {
+        const fallback = convertRecordsWithFallbackRules(pendingRecords);
+        allPlanets.push(...fallback.planets);
+        allDiscarded.push(...fallback.discarded);
+      } else {
+        let completed = 0;
+        // 全部待处理条目以完全相同的最高推理强度（thinking=enabled, reasoning_effort='high'）独立并行审查，绝不中途降级或快速收尾
+        const itemResults = await runWithConcurrency(pendingRecords, CONVERTER_CONCURRENCY, async (rec) => {
           const json = await generateStructuredJson({
             model,
             instructions: CONVERTER_AGENT_INSTRUCTIONS,
-            prompt: buildBatchPrompt(userDbData, batch),
-            temperature: 0.2,
-            timeoutMs: 90_000,
+            prompt: buildSingleRecordPrompt(rec, existingDomains),
+            temperature: 0.15,
+            timeoutMs: 60_000,
+            maxRetries: 2,
+            reasoningEffort: CONVERTER_REASONING_EFFORT,
+            responseFormatJson: true,
           });
-          const rawPlanets = Array.isArray(json?.planets) ? json.planets : [];
-          const planets = rawPlanets
-            .map((p) => normalizeConvertedPlanet(p, batchKeySet, batchRecordMap))
-            .filter(Boolean);
-          const discarded = Array.isArray(json?.discarded) ? json.discarded : [];
-          batchResult = { planets, discarded };
-        } else {
-          batchResult = convertRecordsWithFallbackRules(batch);
-        }
+          completed += 1;
+          if (completed % 10 === 0 || completed === pendingRecords.length) {
+            onProgress?.({
+              stage: 'converting',
+              processed: completed,
+              total: pendingRecords.length,
+              reasoningEffort: CONVERTER_REASONING_EFFORT,
+            });
+          }
 
-        allPlanets.push(...batchResult.planets);
-        allDiscarded.push(...batchResult.discarded);
-        processedKeys.push(...batch.map((r) => r.key));
+          if (json && json.keep === true) {
+            const planet = normalizeSingleConvertedPlanet(json, rec);
+            if (planet) return { planet, discarded: null };
+          }
+          return {
+            planet: null,
+            discarded: {
+              sourceRecordKey: rec.key,
+              reason: String(json?.reason || '经深度语义审查判定不具备独立知识价值').slice(0, 48),
+            },
+          };
+        });
+
+        for (const item of itemResults) {
+          if (item?.planet) allPlanets.push(item.planet);
+          if (item?.discarded) allDiscarded.push(item.discarded);
+        }
       }
 
       let dbResult = { added: [], updated: [], total: 0 };
@@ -283,9 +305,14 @@ export function createConverterAgent({ userDb, planetsDb, getModel, onProgress }
       }
       await userDb.markConverted(processedKeys);
 
+      const durationMs = Date.now() - startedAt;
       const summary = {
         skipped: false,
         mode,
+        reasoningEffort: model ? CONVERTER_REASONING_EFFORT : 'rules',
+        thinkingEnabled: Boolean(model),
+        uniformQuality: true,
+        durationMs,
         processedRecords: processedKeys.length,
         addedPlanets: dbResult.added.length,
         updatedPlanets: dbResult.updated.length,

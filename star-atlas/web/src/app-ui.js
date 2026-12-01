@@ -2,9 +2,9 @@
 // - 封面进入分层渲染的知识星图，共用相机处理星体取景、选中和复位。
 // - 数据桥接：将星图写入 Agent 生成的 star-map.json 按当前子星图（subMaps）映射为原版 galaxy.js 节点
 // - 支持「星球探索」两大子模块：跃迁（Warp + 站内一体化阅读器）与开拓（Frontier 热点/自选/新领域触发 + 黑暗迷雾驱散 + 缩略图子星图切换器）
-import { createAtlasOrbits } from './atlas-orbits.js?v=2';
-import { createStellarRenderer } from './stellar-surface.js?v=7';
-import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=12';
+import { createAtlasOrbits } from './atlas-orbits.js?v=3';
+import { createStellarRenderer } from './stellar-surface.js?v=11';
+import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=16';
 import { createLiquidPlanet } from './planet-liquid.js';
 import { createFogOverlay } from './fog-overlay.js?v=6';
 import { cosmicTransition } from './cosmic-transition.js?v=2';
@@ -58,6 +58,8 @@ const state = {
   frontierTab: 'hot',
   dismissedFoldIds: new Set(),
   pendingFoldProposal: null,
+  pendingRenameSubMapId: null,
+  pendingMovePlanet: null,
   renderSeq: 0,
 };
 
@@ -172,6 +174,7 @@ function toOriginalGalaxyNodes(slice) {
       S: 2,
       d: 1,
       cluster: slot,
+      branchColor: Array.isArray(p.color) && p.color.length === 3 ? p.color : null,
       hasCross: top25Ids.has(p.id),
       center: g?.center || p.pos || { x: 0, y: 0, z: 0 },
       name: p.knowledgePoint,
@@ -179,6 +182,8 @@ function toOriginalGalaxyNodes(slice) {
       deps: depsByPlanet.get(p.id) || [],
       sources: {
         id: p.id,
+        knowledgePoint: p.knowledgePoint,
+        subMapId: slice.subMap?.id || p.subMapId || null,
         domain: p.domain,
         branchName: p.branchName,
         weight: p.weight,
@@ -188,9 +193,9 @@ function toOriginalGalaxyNodes(slice) {
     };
   });
 
-  // 若当前星域已完成点亮（迷雾完全驱散或常规已完成星图），将恒星主星落位在预留中心区
+  // 星域一经创建即拥有中心恒星主星（无论常规星域还是迷雾开拓星域，均作为光源与行星公转中心）
   const mainStar = slice.subMap?.mainStar;
-  if (mainStar && !slice.subMap?.fogEnabled) {
+  if (mainStar) {
     planetNodes.unshift({
       id: mainStar.id,
       isMainStar: true,
@@ -260,12 +265,28 @@ function normalizeZhihuWebUrl(rawUrl, contentType = '', key = '') {
   return null;
 }
 
+function formatSourceReadDate(src) {
+  if (!src) return null;
+  if (typeof src.readDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(src.readDate.trim())) {
+    return src.readDate.trim();
+  }
+  const raw = src.readAt || src.sourceReadTime;
+  if (!raw) return null;
+  const num = Number(raw);
+  const ms = Number.isFinite(num) && num > 0 ? (num > 1e12 ? num : num * 1000) : Date.parse(String(raw));
+  if (!Number.isFinite(ms)) return null;
+  const dt = new Date(ms);
+  if (Number.isNaN(dt.getTime())) return null;
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
 function renderPlanetProvenance(meta) {
   if (!meta || typeof meta !== 'object') return null;
 
-  // 恒星主星检视页面：星域名称（知识领域） - 领域简介 - 已点亮星球（点击立即跳转）
+  // 恒星主星检视页面：星域名称（知识领域） - 领域简介 - 恒星多波段观测 - 内置筛选原则与改名 - 已点亮星球
   if (meta.isMainStar && meta.mainStar) {
     const star = meta.mainStar;
+    const subMap = meta.subMap;
     const listPlanets = Array.isArray(meta.planets) ? meta.planets : [];
     cardCluster.textContent = `星域主星 · ${star.domain || star.name}`;
     cardMeta.textContent = (star.galaxies || []).length ? `涵盖星系：${star.galaxies.join(' · ')}` : '';
@@ -276,37 +297,37 @@ function renderPlanetProvenance(meta) {
     const inspectButton = document.createElement('button');
     inspectButton.type = 'button';
     inspectButton.className = 'node-card-collapse';
-    inspectButton.textContent = '近距离观察恒星';
-    const bands = document.createElement('div');
-    bands.className = 'stellar-bands';
-    bands.setAttribute('role', 'group');
-    bands.setAttribute('aria-label', '恒星观测波段');
-    const refreshBand = () => {
-      const current = galaxyScene?.getStellarBand();
-      inspectButton.hidden = Boolean(current);
-      bands.hidden = !current;
-      for (const button of bands.children) {
-        button.setAttribute('aria-pressed', String(current === button.value));
-      }
-    };
-    for (const [value, label] of [['white', '白光'], ['304', '极紫外 304 Å · 伪彩色']]) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.value = value;
-      button.textContent = label;
-      button.addEventListener('click', () => {
-        galaxyScene?.inspectNodeById(star.id, value);
-        refreshBand();
-      });
-      bands.appendChild(button);
-    }
+    inspectButton.textContent = '✦ 近距离观察恒星';
+    inspectButton.hidden = Boolean(galaxyScene?.getStellarBand?.());
     inspectButton.addEventListener('click', () => {
-      galaxyScene?.inspectNodeById(star.id, '304');
-      refreshBand();
-      bands.lastElementChild.focus({ preventScroll: true });
+      galaxyScene?.inspectNodeById(star.id);
+      inspectButton.hidden = true;
     });
-    refreshBand();
-    wrap.append(inspectButton, bands);
+    wrap.append(inspectButton);
+
+    if (subMap) {
+      const ruleDomains = Array.isArray(subMap.filterDomains) && subMap.filterDomains.length
+        ? subMap.filterDomains
+        : star.galaxies || [];
+      if (ruleDomains.length) {
+        const ruleP = document.createElement('p');
+        ruleP.className = 'ks-filter-rule';
+        ruleP.textContent = `内置归类领域：${ruleDomains.join(' · ')}（改名不变）`;
+        wrap.appendChild(ruleP);
+      }
+      const renameRow = document.createElement('div');
+      renameRow.className = 'ks-mainstar-actions';
+      const renameBtn = document.createElement('button');
+      renameBtn.type = 'button';
+      renameBtn.className = 'node-card-collapse ks-move-btn';
+      renameBtn.textContent = '✎ 自定义星域名称';
+      renameBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openRenameSubMapModal(subMap);
+      });
+      renameRow.appendChild(renameBtn);
+      wrap.appendChild(renameRow);
+    }
 
     const heading = document.createElement('p');
     heading.className = 'ks-title';
@@ -383,9 +404,18 @@ function renderPlanetProvenance(meta) {
       const subParts = [];
       if (src.contentType && CONTENT_TYPE_LABELS[src.contentType]) subParts.push(CONTENT_TYPE_LABELS[src.contentType]);
       if (src.author) subParts.push(`作者：${src.author}`);
+      const readDateStr = formatSourceReadDate(src);
+
       const sub = document.createElement('span');
       sub.className = 'ks-sub';
-      sub.textContent = subParts.join(' · ') || '站内可阅';
+      sub.textContent = subParts.join(' · ') || (readDateStr ? '' : '站内可阅');
+      if (readDateStr) {
+        if (subParts.length > 0) sub.appendChild(document.createTextNode(' · '));
+        const dateSpan = document.createElement('span');
+        dateSpan.className = 'ks-read-date';
+        dateSpan.textContent = `阅读于 ${readDateStr}`;
+        sub.appendChild(dateSpan);
+      }
       subRow.appendChild(sub);
 
       if (webUrl) {
@@ -404,7 +434,7 @@ function renderPlanetProvenance(meta) {
     wrap.appendChild(list);
   }
 
-  // 「星球探索 · 跃迁」按钮（在开拓迷雾星图中，跃迁会在当前迷雾星图中点亮更多星球并驱散迷雾）
+  // 操作栏：「星球探索 · 跃迁」 + 「移至其他星域」（存在 2 个及以上星域时显示）
   const exploreBar = document.createElement('div');
   exploreBar.className = 'ks-explore-bar';
   const warpBtn = document.createElement('button');
@@ -414,6 +444,19 @@ function renderPlanetProvenance(meta) {
     meta.subMapMode === 'exploration' ? '✦ 跃迁点亮新星 · 驱散迷雾' : '✦ 星球探索 · 跃迁';
   warpBtn.addEventListener('click', () => openWarpModal(meta));
   exploreBar.appendChild(warpBtn);
+
+  const otherSubMaps = (state.starMap?.subMaps || []).filter((m) => m.id !== meta.subMapId);
+  if (otherSubMaps.length > 0) {
+    const moveBtn = document.createElement('button');
+    moveBtn.type = 'button';
+    moveBtn.className = 'node-card-collapse ks-move-btn';
+    moveBtn.textContent = '⇄ 移至其他星域';
+    moveBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openMovePlanetModal(meta);
+    });
+    exploreBar.appendChild(moveBtn);
+  }
   wrap.appendChild(exploreBar);
 
   return wrap;
@@ -483,6 +526,7 @@ function pushStarMapToOriginalGalaxy({ resetCamera = false } = {}) {
 
   $('galaxyCount').textContent = slice.galaxies.length + ' 个星系　/　' + slice.planets.length + ' 颗知识星球';
   const eyebrow = $('galaxyEyebrow');
+  const renameBtn = $('galaxyRenameBtn');
   const fogBadge = $('galaxyFogBadge');
   const switchBtn = $('galaxySwitchMapBtn');
 
@@ -494,6 +538,9 @@ function pushStarMapToOriginalGalaxy({ resetCamera = false } = {}) {
     const isExplore = Boolean(slice.subMap.fogEnabled);
     if (eyebrow) {
       eyebrow.textContent = slice.subMap.name || '可知星域';
+    }
+    if (renameBtn) {
+      renameBtn.hidden = false;
     }
     if (fogBadge) {
       if (isExplore) {
@@ -509,6 +556,7 @@ function pushStarMapToOriginalGalaxy({ resetCamera = false } = {}) {
     if (shouldFog) fogOverlay.setLitCount(slice.planets.length);
   } else {
     if (eyebrow) eyebrow.textContent = '可知星域';
+    if (renameBtn) renameBtn.hidden = true;
     if (fogBadge) fogBadge.hidden = true;
     fogOverlay.setEnabled(false, 0);
   }
@@ -535,7 +583,7 @@ function drawSubMapThumbnail(canvas, slice) {
   const subMap = slice.subMap;
   const id = subMap?.id || 'atlas';
   const foggy = subMap?.fogEnabled ?? (subMap?.mode === 'exploration' && !subMap.mainStar);
-  const star = !foggy && subMap?.mainStar;
+  const star = subMap?.mainStar;
   const planets = slice.planets;
   const cx = w * .48, cy = h * .56;
   let seed = 2166136261;
@@ -820,6 +868,165 @@ async function executeSectorFold(proposal) {
   }
 }
 
+function openRenameSubMapModal(subMap) {
+  if (!subMap) return;
+  state.pendingRenameSubMapId = subMap.id;
+  const input = $('renameSubMapInput');
+  const ruleBox = $('renameFilterRuleBox');
+  if (input) {
+    input.value = subMap.name || '';
+  }
+  if (ruleBox) {
+    const domains = Array.isArray(subMap.filterDomains) && subMap.filterDomains.length
+      ? subMap.filterDomains.join(' · ')
+      : subMap.topic || '按动态语义归类';
+    ruleBox.innerHTML = `
+      <span class="explore-kicker">BUILT-IN FILTER RULE · 内置筛选原则（不可变）</span>
+      <p>${escapeHtml(subMap.filterRule || `自动收纳「${domains}」及相关语义领域的知识星球`)}</p>
+    `;
+  }
+  $('renameBackdrop').hidden = false;
+  $('renameSubMapModal').hidden = false;
+  setTimeout(() => {
+    input?.focus();
+    input?.select();
+  }, 40);
+}
+
+function closeRenameSubMapModal() {
+  $('renameBackdrop').hidden = true;
+  $('renameSubMapModal').hidden = true;
+  state.pendingRenameSubMapId = null;
+}
+
+async function submitRenameSubMap(e) {
+  e?.preventDefault();
+  const subMapId = state.pendingRenameSubMapId;
+  const input = $('renameSubMapInput');
+  const nextName = String(input?.value || '').trim();
+  if (!subMapId || !nextName) {
+    toast('请输入有效的星域名称');
+    return;
+  }
+  const btn = $('renameConfirmBtn');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '正在更新星域名称...';
+  }
+  try {
+    const res = await api(`/api/starmap/submaps/${encodeURIComponent(subMapId)}`, {
+      method: 'PATCH',
+      body: { name: nextName },
+    });
+    if (res.starMap) {
+      state.starMap = res.starMap;
+      pushStarMapToOriginalGalaxy({ resetCamera: false });
+    }
+    closeRenameSubMapModal();
+    toast(`星域已更名为「${res.subMap?.name || nextName}」（内置归类规则保持不变）`);
+  } catch (err) {
+    toast(`更名失败：${err.message}`);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '✦ 保存星域名称';
+    }
+  }
+}
+
+function openMovePlanetModal(planetMeta) {
+  if (!planetMeta?.id) return;
+  state.pendingMovePlanet = planetMeta;
+  const allSubMaps = Array.isArray(state.starMap?.subMaps) ? state.starMap.subMaps : [];
+  const targets = allSubMaps.filter((m) => m.id !== planetMeta.subMapId);
+
+  const titleEl = $('movePlanetTitle');
+  if (titleEl) {
+    titleEl.textContent = `迁移「${planetMeta.knowledgePoint || '当前星球'}」至其他星域`;
+  }
+
+  const body = $('movePlanetBody');
+  if (body) {
+    if (!targets.length) {
+      body.innerHTML = `<p class="pstage-desc">当前仅有这一个星域，暂无可迁入的其他星域。</p>`;
+    } else {
+      body.innerHTML = '';
+      const list = document.createElement('div');
+      list.className = 'move-target-list';
+      for (const sm of targets) {
+        const slice = getScopedSubMapSlice(state.starMap, sm.id);
+        const domains = (sm.filterDomains || []).length
+          ? sm.filterDomains.join(' · ')
+          : slice.galaxies.map((g) => g.name).join(' · ') || sm.topic || '动态星域';
+        const isExplore = sm.mode === 'exploration' || Boolean(sm.fogEnabled);
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'move-target-item';
+        item.innerHTML = `
+          <div class="move-target-info">
+            <div class="move-target-head">
+              <strong>${escapeHtml(sm.name)}</strong>
+              <span class="submap-mode-badge ${isExplore ? 'explore' : 'atlas'}">${isExplore ? '迷雾开拓' : '动态星域'} · ${slice.planets.length} 颗星</span>
+            </div>
+            <p class="move-target-meta">涵盖领域：${escapeHtml(domains)}</p>
+          </div>
+          <span class="move-target-go">迁入此域 →</span>
+        `;
+        item.addEventListener('click', () => executeMovePlanet(planetMeta, sm));
+        list.appendChild(item);
+      }
+      body.appendChild(list);
+    }
+  }
+
+  $('movePlanetBackdrop').hidden = false;
+  $('movePlanetModal').hidden = false;
+}
+
+function closeMovePlanetModal() {
+  $('movePlanetBackdrop').hidden = true;
+  $('movePlanetModal').hidden = true;
+  state.pendingMovePlanet = null;
+}
+
+async function executeMovePlanet(planetMeta, targetSubMap) {
+  closeMovePlanetModal();
+  try {
+    const res = await cosmicTransition.run(
+      {
+        mode: 'submap',
+        kicker: 'ORBITAL MIGRATION',
+        title: `星轨重编 · 迁往「${targetSubMap.name}」…`,
+        sub: '星图写入 Agent 正在为该星球规划新星域中的位置与关联星脉',
+        minDurationMs: 780,
+      },
+      async () =>
+        api(`/api/starmap/planets/${encodeURIComponent(planetMeta.id)}/move`, {
+          method: 'POST',
+          body: { targetSubMapId: targetSubMap.id },
+        }),
+    );
+    if (res.starMap) {
+      state.starMap = res.starMap;
+      pushStarMapToOriginalGalaxy({ resetCamera: true });
+    }
+    const movedId = res.planet?.id || planetMeta.id;
+    const linkCount = Array.isArray(res.addedLinks) ? res.addedLinks.length : 0;
+    toast(`已将「${res.planet?.knowledgePoint || planetMeta.knowledgePoint}」迁入「${targetSubMap.name}」（建立 ${linkCount} 条关联）`);
+    if (movedId && galaxyScene) {
+      setTimeout(() => {
+        try {
+          galaxyScene.selectNodeById(movedId);
+        } catch {
+          // ignore
+        }
+      }, 360);
+    }
+  } catch (err) {
+    toast(`迁移星球失败：${err.message}`);
+  }
+}
+
 function renderSubMapSwitcher() {
   stopSubMapPreviews();
   renderSubMapFoldSection();
@@ -854,8 +1061,9 @@ function renderSubMapSwitcher() {
     const pct = isExplore ? computeFogDispelPercent(slice.planets.length) : null;
     const code = `${isExplore ? 'FRONTIER' : 'SECTOR'} ${String(idx).padStart(2, '0')}`;
 
-    const card = document.createElement('button');
-    card.type = 'button';
+    const card = document.createElement('div');
+    card.setAttribute('role', 'button');
+    card.tabIndex = 0;
     card.className = `submap-card${isActive ? ' active' : ''}${isExplore ? ' exploration' : ''}`;
 
     const galaxiesHtml = slice.galaxies.length
@@ -868,9 +1076,10 @@ function renderSubMapSwitcher() {
       <div class="submap-thumb-wrap">
         <canvas class="submap-thumb" width="320" height="168"></canvas>
         <div class="submap-thumb-badges">
-          <span class="submap-mode-badge ${isExplore ? 'explore' : 'atlas'}">${isExplore ? `迷雾开拓 · 驱散 ${pct}%` : '常规星域'}</span>
+          <span class="submap-mode-badge ${isExplore ? 'explore' : 'atlas'}">${isExplore ? `迷雾开拓 · 驱散 ${pct}%` : '动态星域'}</span>
           ${isActive ? '<span class="submap-active-badge">当前所在</span>' : ''}
         </div>
+        <button type="button" class="submap-rename-btn" title="自定义星域名称">✎ 改名</button>
       </div>
       <div class="submap-card-body">
         <span class="submap-sector-code">${code}</span>
@@ -891,7 +1100,17 @@ function renderSubMapSwitcher() {
     thumbnailPainters.set(thumbCanvas, {paint, visible:true});
     thumbnailObserver.observe(thumbCanvas);
 
+    card.querySelector('.submap-rename-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openRenameSubMapModal(sm);
+    });
     card.addEventListener('click', () => switchToSubMap(sm.id));
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        switchToSubMap(sm.id);
+      }
+    });
     grid.appendChild(card);
   }
   animateSubMapPreviews();
@@ -1778,7 +1997,19 @@ function bindEvents() {
   galaxyBack.addEventListener('click', () => closeGalaxy());
   galaxyEmptyBack?.addEventListener('click', () => closeGalaxy());
 
-  // 子星图切换器、星域折叠与开拓新域入口
+  // 子星图切换器、星域改名、星球迁移、星域折叠与开拓新域入口
+  $('galaxyRenameBtn')?.addEventListener('click', () => {
+    const active = getActiveSubMap(state.starMap);
+    if (active) openRenameSubMapModal(active);
+  });
+  $('renameModalClose')?.addEventListener('click', closeRenameSubMapModal);
+  $('renameBackdrop')?.addEventListener('click', closeRenameSubMapModal);
+  $('renameCancelBtn')?.addEventListener('click', closeRenameSubMapModal);
+  $('renameSubMapForm')?.addEventListener('submit', submitRenameSubMap);
+
+  $('movePlanetModalClose')?.addEventListener('click', closeMovePlanetModal);
+  $('movePlanetBackdrop')?.addEventListener('click', closeMovePlanetModal);
+
   $('galaxySwitchMapBtn')?.addEventListener('click', openSubMapModal);
   $('subMapModalClose')?.addEventListener('click', closeSubMapModal);
   $('subMapBackdrop')?.addEventListener('click', closeSubMapModal);
@@ -1855,6 +2086,14 @@ function bindEvents() {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (pioneerController?.handleEscape()) return;
+    if (!$('renameSubMapModal').hidden) {
+      closeRenameSubMapModal();
+      return;
+    }
+    if (!$('movePlanetModal').hidden) {
+      closeMovePlanetModal();
+      return;
+    }
     if (!$('foldConfirmModal').hidden) {
       closeFoldConfirmModal();
       return;

@@ -197,6 +197,8 @@ export function createInAppReaderService({ collector }) {
       contentHtml = safeParagraph;
     }
 
+    const nowIso = new Date().toISOString();
+    const nowDate = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}`;
     const nowSec = String(Math.floor(Date.now() / 1000));
     const userDbRecord = {
       key: `${contentType}:${contentId}`,
@@ -212,7 +214,9 @@ export function createInAppReaderService({ collector }) {
       voteCount,
       commentCount,
       sourceReadTime: nowSec,
-      observedAt: new Date().toISOString(),
+      readAt: nowIso,
+      readDate: nowDate,
+      observedAt: nowIso,
       weight: 5.5,
       weightDetails: { source: 'planet_exploration_warp' },
       analysis: {

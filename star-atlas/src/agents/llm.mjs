@@ -57,12 +57,35 @@ export async function generateStructuredJson({
   timeoutMs = 90_000,
   signal,
   maxRetries = 1,
+  reasoningEffort = null,
+  thinkingBudgetTokens = null,
+  responseFormatJson = false,
 }) {
   if (!model) {
     throw new Error('未配置可用的大模型（AGENT_BASE_URL / AGENT_MODEL）。');
   }
 
+  const buildProviderOptions = (useReasoning, useJsonFormat) => {
+    const opts = {};
+    if (useReasoning && reasoningEffort && reasoningEffort !== 'none') {
+      opts.reasoning_effort = reasoningEffort;
+      opts.thinking = {
+        type: 'enabled',
+        ...(Number.isFinite(thinkingBudgetTokens) ? { budget_tokens: thinkingBudgetTokens } : {}),
+      };
+    } else {
+      opts.thinking = { type: 'disabled' };
+    }
+    if (useJsonFormat) {
+      opts.response_format = { type: 'json_object' };
+    }
+    return { starAtlasLlm: opts };
+  };
+
   let lastError = null;
+  let tryWithReasoning = Boolean(reasoningEffort && reasoningEffort !== 'none');
+  let tryWithJsonFormat = Boolean(responseFormatJson);
+
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     try {
       const result = await generateText({
@@ -70,17 +93,25 @@ export async function generateStructuredJson({
         system: instructions,
         prompt,
         temperature,
-        // 对 DeepSeek 等支持思考模式的兼容端点关闭冗余推理以提升 JSON 响应速度
-        providerOptions: {
-          'star-atlas-llm': {
-            thinking: { type: 'disabled' },
-          },
-        },
+        providerOptions: buildProviderOptions(tryWithReasoning, tryWithJsonFormat),
         abortSignal: signal ?? AbortSignal.timeout(timeoutMs),
       });
       return extractJsonObject(result.text);
     } catch (error) {
       lastError = error;
+      const msg = String(error?.message || '');
+      // 如果因上游网关/模型不支持扩展参数导致 HTTP 400，则自动兼容降级扩展字段并保持同一轮尝试
+      if ((tryWithReasoning || tryWithJsonFormat) && /thinking|reasoning_effort|response_format|400|invalid|unsupported/i.test(msg)) {
+        if (/response_format/i.test(msg)) {
+          tryWithJsonFormat = false;
+        } else {
+          tryWithReasoning = false;
+        }
+        continue;
+      }
+      if (error?.name === 'AbortError' || error?.name === 'TimeoutError') {
+        throw error;
+      }
       if (attempt < maxRetries) {
         prompt = `${prompt}\n\n【格式纠正】上一次输出未能解析为 JSON，请严格只输出一个合法 JSON 对象，不要包含 Markdown 代码块或任何额外解释。`;
       }

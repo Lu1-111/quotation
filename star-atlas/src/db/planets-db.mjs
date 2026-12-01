@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import { watch } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { contentUrl } from '../collector/history-data.mjs';
+import { contentUrl, resolveReadDateInfo } from '../collector/history-data.mjs';
 
 export const PLANETS_DB_SCHEMA_VERSION = 1;
 
@@ -82,7 +82,21 @@ function normalizeSources(rawSources) {
     const dedup = key || url || title;
     if (!dedup || seen.has(dedup)) continue;
     seen.add(dedup);
-    out.push({ key, title: title || key, url, author, contentType });
+    const readInfo = resolveReadDateInfo(item.sourceReadTime ?? item.readAt ?? item.readDate, null);
+    const readAt = typeof item.readAt === 'string' && item.readAt.trim() ? item.readAt.trim() : readInfo.readAt;
+    const readDate =
+      typeof item.readDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.readDate.trim())
+        ? item.readDate.trim()
+        : readInfo.readDate;
+    out.push({
+      key,
+      title: title || key,
+      url,
+      author,
+      contentType,
+      ...(readAt ? { readAt } : {}),
+      ...(readDate ? { readDate } : {}),
+    });
   }
   return out.slice(0, 8);
 }
@@ -339,17 +353,39 @@ export function createPlanetsDatabase(filePath) {
       const db = await read();
       let changed = false;
       for (const rec of db.records) {
-        if ((rec.sources || []).length > 0 || !(rec.sourceRecordKeys || []).length) continue;
+        const hasSources = (rec.sources || []).length > 0;
+        if (hasSources) {
+          // 存量星球出处若缺少阅读日期，自动从 user-db 回填 readAt / readDate
+          let sourceUpdated = false;
+          const patched = rec.sources.map((s) => {
+            if (s.readDate) return s;
+            const userRec = recordByKey.get(s.key);
+            if (!userRec) return s;
+            const info = resolveReadDateInfo(userRec.sourceReadTime ?? userRec.signalTime, userRec.readAt ?? userRec.observedAt);
+            if (!info.readDate) return s;
+            sourceUpdated = true;
+            return { ...s, readAt: userRec.readAt || info.readAt, readDate: userRec.readDate || info.readDate };
+          });
+          if (sourceUpdated) {
+            rec.sources = normalizeSources(patched);
+            changed = true;
+          }
+          continue;
+        }
+        if (!(rec.sourceRecordKeys || []).length) continue;
         const resolved = [];
         for (const key of rec.sourceRecordKeys) {
           const src = recordByKey.get(key);
           if (src) {
+            const info = resolveReadDateInfo(src.sourceReadTime ?? src.signalTime, src.readAt ?? src.observedAt);
             resolved.push({
               key: src.key,
               title: src.title || key,
               url: src.url || null,
               author: src.author || '',
               contentType: src.contentType || '',
+              readAt: src.readAt || info.readAt,
+              readDate: src.readDate || info.readDate,
             });
           }
         }

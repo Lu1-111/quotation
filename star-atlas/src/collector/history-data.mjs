@@ -116,6 +116,38 @@ export function contentMetadata(content = {}) {
   };
 }
 
+export function resolveReadDateInfo(sourceReadTime = null, fallbackTime = null) {
+  let ms = null;
+  if (sourceReadTime != null && sourceReadTime !== '') {
+    const num = Number(sourceReadTime);
+    if (Number.isFinite(num) && num > 0) {
+      ms = num > 1e12 ? num : num * 1000;
+    } else {
+      const parsed = Date.parse(String(sourceReadTime));
+      if (Number.isFinite(parsed)) ms = parsed;
+    }
+  }
+  if (ms == null && fallbackTime != null && fallbackTime !== '') {
+    const num = Number(fallbackTime);
+    if (Number.isFinite(num) && num > 0) {
+      ms = num > 1e12 ? num : num * 1000;
+    } else {
+      const parsed = Date.parse(String(fallbackTime));
+      if (Number.isFinite(parsed)) ms = parsed;
+    }
+  }
+  if (ms == null) return { readAt: null, readDate: null };
+  const dt = new Date(ms);
+  if (Number.isNaN(dt.getTime())) return { readAt: null, readDate: null };
+  const yyyy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  return {
+    readAt: dt.toISOString(),
+    readDate: `${yyyy}-${mm}-${dd}`,
+  };
+}
+
 export function normalizePost(content, kind, signalTime = null) {
   const id = String(content?.id ?? content?.token ?? '');
   const type = content?.type;
@@ -123,6 +155,7 @@ export function normalizePost(content, kind, signalTime = null) {
   const pinText = Array.isArray(content.content)
     ? content.content.map((part) => part.content || part.html || '').join(' ')
     : '';
+  const { readAt, readDate } = resolveReadDateInfo(signalTime, content.updated_time ?? content.created_time ?? null);
   return {
     key: `${kind}:${type}:${id}`,
     kind,
@@ -132,8 +165,10 @@ export function normalizePost(content, kind, signalTime = null) {
     summary: plainText(content.excerpt || content.summary || pinText),
     author: content.author?.name || '',
     url: contentUrl(content.url, type, id),
-    sourceReadTime: null,
+    sourceReadTime: signalTime == null ? null : String(signalTime),
     signalTime,
+    readAt,
+    readDate,
     ...contentMetadata(content),
   };
 }
@@ -147,6 +182,7 @@ export function normalizeHistoryItem(item) {
     throw new HistoryError('知乎历史记录字段发生变化，请检查取数适配。');
   }
   const sourceReadTime = extra.read_time == null ? null : String(extra.read_time);
+  const { readAt, readDate } = resolveReadDateInfo(sourceReadTime, null);
   const key = createHash('sha256').update(JSON.stringify([type, id, sourceReadTime])).digest('hex');
   return {
     key,
@@ -158,6 +194,8 @@ export function normalizeHistoryItem(item) {
     author: typeof data.content?.author_name === 'string' ? data.content.author_name : '',
     url: contentUrl(data.action?.url, type, id),
     sourceReadTime,
+    readAt,
+    readDate,
     ...contentMetadata({ ...data, ...data.content, ...extra }),
   };
 }

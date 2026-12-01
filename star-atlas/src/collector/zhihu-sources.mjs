@@ -1,5 +1,5 @@
-// 高速并发知乎数据源采集器（复用原框架接口适配与增量边界机制，优化为受控并发与预算控制）：
-// 目标：初次 50 条采集 <= 15 秒，后续增量同步 <= 10 秒。
+// 高速并发知乎数据源采集器（复用原框架接口适配与增量边界机制，支持最多 100 条受控并发采集）：
+// 目标：初次最多 100 条采集 <= 15 秒，后续增量同步 <= 10 秒。
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   HistoryError,
@@ -162,12 +162,12 @@ export async function collectSelectedData(
   settings,
   {
     checkActive = () => {},
-    pagePauseMs = 150,
+    pagePauseMs = 120,
     progress = () => {},
     cache,
     previous,
-    concurrency = 6,
-    batchPauseMs = 120,
+    concurrency = 8,
+    batchPauseMs = 90,
     enrichBudgetMs,
   } = {},
 ) {
@@ -211,7 +211,7 @@ export async function collectSelectedData(
     let reachedFrontier = false;
     let pageCalls = 0;
 
-    while (offset !== null && history.size < HISTORY_LIMIT && !reachedFrontier && pageCalls < 4) {
+    while (offset !== null && history.size < HISTORY_LIMIT && !reachedFrontier && pageCalls < 6) {
       checkActive();
       if (seenOffsets.has(offset)) throw new HistoryError('知乎返回了重复历史分页，同步已停止。');
       seenOffsets.add(offset);
@@ -281,7 +281,7 @@ export async function collectSelectedData(
       if (offset !== null && pagePauseMs > 0) await delay(pagePauseMs);
     }
 
-    // 增量同步时，若新记录不足 50 条则用上次已采集的旧记录补齐窗口
+    // 增量同步时，若新记录不足 100 条则用上次已采集的旧记录补齐窗口
     if (history.size < HISTORY_LIMIT && known.size) {
       const older = [...known.values()].sort((a, b) => (readTimestamp(b) || 0) - (readTimestamp(a) || 0));
       for (const record of older) {
@@ -298,21 +298,23 @@ export async function collectSelectedData(
   if (settings.likes) {
     const rawLikes = new Map();
     const slug = encodeURIComponent(owner.slug);
-    for await (const page of pages(`/api/v3/moments/${slug}/activities?limit=20&desktop=true`, 2)) {
+    for await (const page of pages(`/api/v3/moments/${slug}/activities?limit=20&desktop=true`, 5)) {
       for (const event of activities(page)) {
         if (!LIKE_VERBS.has(event.verb) || !event.target?.id) continue;
         const actor = event.actor;
         if (actor?.id && String(actor.id) !== owner.id && actor.url_token !== owner.slug) continue;
         const record = normalizePost(event.target, 'likes', event.created_time ?? null);
         if (!rawLikes.has(postKey(record))) rawLikes.set(postKey(record), record);
+        if (rawLikes.size >= HISTORY_LIMIT) break;
       }
+      if (rawLikes.size >= HISTORY_LIMIT) break;
     }
     const enrichedLikes = await enrichBatch([...rawLikes.values()], gateway, settings, {
       checkActive,
       cache,
       concurrency,
       batchPauseMs,
-      enrichBudgetMs: Math.min(budgetMs, 3500),
+      enrichBudgetMs: Math.min(budgetMs, 3800),
     });
     for (const item of enrichedLikes) {
       collected.push(reviewRecord(item, settings));
@@ -324,16 +326,19 @@ export async function collectSelectedData(
     const rawFavs = new Map();
     const slug = encodeURIComponent(owner.slug);
     for await (const lists of pages(`/api/v4/people/${slug}/collections?offset=0&limit=10`, 1)) {
-      for (const list of lists.slice(0, 3)) {
+      for (const list of lists.slice(0, 5)) {
         if (list.id == null) continue;
         if (list.creator?.id && String(list.creator.id) !== owner.id && list.creator.url_token !== owner.slug) continue;
-        for await (const page of pages(`/api/v4/collections/${encodeURIComponent(list.id)}/items?offset=0&limit=20`, 1)) {
+        for await (const page of pages(`/api/v4/collections/${encodeURIComponent(list.id)}/items?offset=0&limit=20`, 3)) {
           for (const item of page) {
             if (!item?.content?.id) continue;
             const record = normalizePost(item.content, 'collections', item.created ?? null);
             if (!rawFavs.has(postKey(record))) rawFavs.set(postKey(record), record);
+            if (rawFavs.size >= HISTORY_LIMIT) break;
           }
+          if (rawFavs.size >= HISTORY_LIMIT) break;
         }
+        if (rawFavs.size >= HISTORY_LIMIT) break;
       }
     }
     const enrichedFavs = await enrichBatch([...rawFavs.values()], gateway, settings, {

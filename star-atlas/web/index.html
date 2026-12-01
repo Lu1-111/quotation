@@ -17,7 +17,7 @@
 </script>
 <link rel="stylesheet" href="./src/theme.css?v=14">
 <link rel="stylesheet" href="./src/cover.css?v=38">
-<link rel="stylesheet" href="./src/atlas.css?v=13">
+<link rel="stylesheet" href="./src/atlas.css?v=14">
 </head>
 <body class="page-cover" data-view="cover">
 
@@ -97,7 +97,10 @@
   <canvas class="fog-canvas" id="fogCanvas" aria-hidden="true" hidden></canvas>
 
   <div class="galaxy-hud">
-    <h2 class="galaxy-eyebrow" id="galaxyEyebrow">可知星域</h2>
+    <div class="galaxy-title-row">
+      <h2 class="galaxy-eyebrow" id="galaxyEyebrow">可知星域</h2>
+      <button class="galaxy-rename-btn" id="galaxyRenameBtn" type="button" title="自定义星域名称" aria-label="自定义星域名称" hidden>✎</button>
+    </div>
     <div class="galaxy-status"><p class="galaxy-count" id="galaxyCount"></p><button class="galaxy-motion" id="galaxyMotion" type="button">暂停动态</button></div>
     <div class="galaxy-fog-badge" id="galaxyFogBadge" hidden></div>
     <div class="galaxy-hud-actions" role="group" aria-label="星图操作">
@@ -197,6 +200,44 @@
       <button class="explore-close" id="foldModalClose" type="button" aria-label="关闭">×</button>
     </header>
     <div class="explore-body" id="foldConfirmBody"></div>
+  </section>
+
+  <!-- 自定义星域名称弹窗（仅改显示名称，内置筛选原则不变） -->
+  <div class="explore-backdrop" id="renameBackdrop" hidden></div>
+  <section class="explore-modal rename-modal" id="renameSubMapModal" role="dialog" aria-modal="true" aria-label="自定义星域名称" hidden>
+    <header class="explore-head">
+      <div>
+        <p class="explore-kicker">SECTOR IDENTITY · 星域命名</p>
+        <h2 class="explore-title">自定义星域名称</h2>
+        <p class="explore-sub">你可以为该星域赋予任意专属名称；其内置的领域归类原则将保持不变。</p>
+      </div>
+      <button class="explore-close" id="renameModalClose" type="button" aria-label="关闭">×</button>
+    </header>
+    <div class="explore-body">
+      <form class="rename-form" id="renameSubMapForm">
+        <label class="frontier-input-label" for="renameSubMapInput">新的星域名称（1–24 字）</label>
+        <input type="text" id="renameSubMapInput" class="frontier-input" maxlength="24" minlength="1" required placeholder="输入专属星域名称...">
+        <div class="filter-rule-box" id="renameFilterRuleBox"></div>
+        <div class="fold-confirm-actions">
+          <button type="button" class="reader-pill-btn" id="renameCancelBtn">取消</button>
+          <button type="submit" class="reader-pill-btn accent" id="renameConfirmBtn">✦ 保存星域名称</button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <!-- 星球跨星域迁移弹窗（由 Agent 决定迁入后的位置与连线） -->
+  <div class="explore-backdrop" id="movePlanetBackdrop" hidden></div>
+  <section class="explore-modal move-planet-modal" id="movePlanetModal" role="dialog" aria-modal="true" aria-label="将星球移至其他星域" hidden>
+    <header class="explore-head">
+      <div>
+        <p class="explore-kicker">ORBITAL MIGRATION · 跨星域迁星</p>
+        <h2 class="explore-title" id="movePlanetTitle">将星球移至其他星域</h2>
+        <p class="explore-sub" id="movePlanetSub">选择目标星域后，星图写入 Agent 将自动编排它在目标星域中的归属星系、分支、3D 位置与关联连线。</p>
+      </div>
+      <button class="explore-close" id="movePlanetModalClose" type="button" aria-label="关闭">×</button>
+    </header>
+    <div class="explore-body" id="movePlanetBody"></div>
   </section>
 
   <!-- 星球探索 · 开拓子模块发起面板（热点知识话题 + 换一批 / 自定义兴趣主题） -->
@@ -375,6 +416,6 @@
   </section>
 </section>
 
-<script type="module" src="./src/app-ui.js?v=23"></script>
+<script type="module" src="./src/app-ui.js?v=28"></script>
 </body>
 </html>

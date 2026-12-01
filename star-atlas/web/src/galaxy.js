@@ -1466,7 +1466,173 @@ export function createGalaxy({
       });
     }
 
-    /* 连线：默认不显示；公开模式保留证据连线，选中节点时从它向外生长辉光连线 */
+    /* 宇宙星链渲染辅助：以 3D 空间贝塞尔曲线绘制自然星云光丝；恒星连线呈由日冕向外螺旋辐射的柔光流线 */
+    function buildCosmicCurvePoints(fromItem, toItem, isStarLink) {
+      const a = fromItem.world;
+      const b = toItem.world;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dz = b.z - a.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (!(dist > 1e-3)) return null;
+
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const uz = dz / dist;
+
+      // 计算与连线垂直的轨道切向（水平面切向 + 轻微三维拱起），避免星链僵直或挤在同一平面
+      let tx = -uz;
+      let ty = 0;
+      let tz = ux;
+      let tLen = Math.hypot(tx, tz);
+      if (tLen < 0.08) {
+        tx = 1;
+        ty = 0;
+        tz = 0;
+        tLen = 1;
+      }
+      tx /= tLen;
+      tz /= tLen;
+
+      // 正交竖直副法线，用于在 3D 空间柔和拱起曲线
+      let bx = uy * tz - uz * ty;
+      let by = uz * tx - ux * tz;
+      let bz = ux * ty - uy * tx;
+      const bLen = Math.hypot(bx, by, bz) || 1;
+      bx /= bLen;
+      by /= bLen;
+      bz /= bLen;
+
+      const seedKey = fromItem.n.id < toItem.n.id
+        ? `${fromItem.n.id}:${toItem.n.id}`
+        : `${toItem.n.id}:${fromItem.n.id}`;
+      const seed = hashString(seedKey);
+      const fracA = ((seed & 0xff) / 255) - 0.5;
+      const fracB = (((seed >>> 8) & 0xff) / 255) - 0.5;
+
+      let p0, c1, c2, p3;
+      if (isStarLink) {
+        // 恒星 -> 行星：模拟恒星帕克螺旋（Parker spiral）向外辐射的优雅曲线
+        const starItem = fromItem.n.isMainStar ? fromItem : toItem;
+        const planetItem = fromItem.n.isMainStar ? toItem : fromItem;
+        const sw = starItem.world;
+        const pw = planetItem.world;
+        const sdx = pw.x - sw.x;
+        const sdy = pw.y - sw.y;
+        const sdz = pw.z - sw.z;
+        const sDist = Math.hypot(sdx, sdy, sdz) || 1;
+        const sux = sdx / sDist;
+        const suy = sdy / sDist;
+        const suz = sdz / sDist;
+
+        // 统一朝公转方向柔和旋卷，形成协调的恒星向外辐射流线
+        let stx = -suz;
+        let stz = sux;
+        const stLen = Math.hypot(stx, stz) || 1;
+        stx /= stLen;
+        stz /= stLen;
+
+        const starR = worldRadius(starItem.n) || primaryRadius || 48;
+        const startOffset = Math.min(sDist * 0.28, starR * 1.04);
+        const curveAmp = clamp(sDist * (0.20 + Math.abs(fracA) * 0.14), starR * 0.55, sDist * 0.36);
+        const liftAmp = sDist * (0.06 + fracB * 0.10);
+
+        p0 = {
+          x: sw.x + sux * startOffset,
+          y: sw.y + suy * startOffset,
+          z: sw.z + suz * startOffset,
+        };
+        // 近恒星处顺径向切出，中段柔和弯曲辐射向外，末端轻盈切入行星
+        c1 = {
+          x: sw.x + sdx * 0.34 + stx * curveAmp * 0.92 + bx * liftAmp * 0.6,
+          y: sw.y + sdy * 0.34 + by * liftAmp * 0.95,
+          z: sw.z + sdz * 0.34 + stz * curveAmp * 0.92 + bz * liftAmp * 0.6,
+        };
+        c2 = {
+          x: sw.x + sdx * 0.72 + stx * curveAmp * 0.52 + bx * liftAmp * 0.4,
+          y: sw.y + sdy * 0.72 + by * liftAmp * 0.55,
+          z: sw.z + sdz * 0.72 + stz * curveAmp * 0.52 + bz * liftAmp * 0.4,
+        };
+        p3 = { x: pw.x, y: pw.y, z: pw.z };
+        // 若起点为行星，反转顺序以保持能量流向从选中天体出发
+        if (!fromItem.n.isMainStar) {
+          [p0, c1, c2, p3] = [p3, c2, c1, p0];
+        }
+      } else {
+        // 行星 <-> 行星：沿远离恒星的自然引力弧柔和弯曲，与深空背景浑然一体
+        const midX = (a.x + b.x) * 0.5;
+        const midY = (a.y + b.y) * 0.5;
+        const midZ = (a.z + b.z) * 0.5;
+        let ox = midX - skyOrigin.x;
+        let oy = midY - skyOrigin.y;
+        let oz = midZ - skyOrigin.z;
+        // 去掉沿连线方向的分量，保留纯径向向外弧度
+        const dot = ox * ux + oy * uy + oz * uz;
+        ox -= dot * ux;
+        oy -= dot * uy;
+        oz -= dot * uz;
+        const oLen = Math.hypot(ox, oy, oz);
+        if (oLen > 1e-3) {
+          ox /= oLen;
+          oy /= oLen;
+          oz /= oLen;
+        } else {
+          ox = tx;
+          oy = 0.25;
+          oz = tz;
+        }
+        const bow = dist * (0.16 + Math.abs(fracA) * 0.12);
+        const sideLift = dist * fracB * 0.14;
+        p0 = { x: a.x, y: a.y, z: a.z };
+        c1 = {
+          x: a.x + dx * 0.32 + ox * bow * 0.85 + bx * sideLift,
+          y: a.y + dy * 0.32 + oy * bow * 0.85 + by * sideLift,
+          z: a.z + dz * 0.32 + oz * bow * 0.85 + bz * sideLift,
+        };
+        c2 = {
+          x: a.x + dx * 0.68 + ox * bow * 0.85 + bx * sideLift,
+          y: a.y + dy * 0.68 + oy * bow * 0.85 + by * sideLift,
+          z: a.z + dz * 0.68 + oz * bow * 0.85 + bz * sideLift,
+        };
+        p3 = { x: b.x, y: b.y, z: b.z };
+      }
+
+      const steps = 22;
+      const pts = [];
+      for (let s = 0; s <= steps; s++) {
+        const u = s / steps;
+        const inv = 1 - u;
+        const inv2 = inv * inv;
+        const u2 = u * u;
+        const wx = inv2 * inv * p0.x + 3 * inv2 * u * c1.x + 3 * inv * u2 * c2.x + u2 * u * p3.x;
+        const wy = inv2 * inv * p0.y + 3 * inv2 * u * c1.y + 3 * inv * u2 * c2.y + u2 * u * p3.y;
+        const wz = inv2 * inv * p0.z + 3 * inv2 * u * c1.z + 3 * inv * u2 * c2.z + u2 * u * p3.z;
+        const pr = projectInto(wx * breathScale, wy * breathScale, wz * breathScale, {});
+        if (!pr) continue;
+        pts.push({ x: pr.x, y: pr.y, u });
+      }
+      return pts.length >= 2 ? { pts, seed } : null;
+    }
+
+    function traceSmoothCurve(pts) {
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length - 1; i++) {
+        const mx = (pts[i].x + pts[i + 1].x) * 0.5;
+        const my = (pts[i].y + pts[i + 1].y) * 0.5;
+        ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+      }
+      const lastPt = pts[pts.length - 1];
+      ctx.lineTo(lastPt.x, lastPt.y);
+    }
+
+    function nodeLinkRgb(node) {
+      if (node.isMainStar) return [255, 218, 152];
+      if (Array.isArray(node.branchColor) && node.branchColor.length === 3) return node.branchColor;
+      return CLUSTERS[node.cluster]?.color || [196, 214, 245];
+    }
+
+    /* 连线：默认不显示；公开模式保留柔和弧线，选中节点时呈现融入星空的自然曲线与恒星向外辐射流线 */
     ctx.globalCompositeOperation = "lighter";
     if (isPublicMode && publicEdges.length > 0) {
       const projById = new Map(projected.map((item) => [item.n.id, item]));
@@ -1476,11 +1642,16 @@ export function createGalaxy({
         if (!fromItem || !toItem) continue;
         const vis = PUBLIC_RELATION_VISUALS[edge.relation] || PUBLIC_RELATION_VISUALS.unknown;
         const highlighted = focus && (focus.id === edge.from || focus.id === edge.to);
-        ctx.strokeStyle = highlighted ? "rgba(255,210,122,.85)" : vis.edgeColor;
-        ctx.lineWidth = highlighted ? 1.8 : 1.25;
-        ctx.beginPath();
-        ctx.moveTo(fromItem.x, fromItem.y);
-        ctx.lineTo(toItem.x, toItem.y);
+        const curve = buildCosmicCurvePoints(fromItem, toItem, false);
+        ctx.strokeStyle = highlighted ? "rgba(255,218,156,.58)" : vis.edgeColor;
+        ctx.lineWidth = highlighted ? 1.45 : 0.95;
+        if (curve) {
+          traceSmoothCurve(curve.pts);
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(fromItem.x, fromItem.y);
+          ctx.lineTo(toItem.x, toItem.y);
+        }
         ctx.stroke();
       }
     } else if (selected) {
@@ -1491,7 +1662,6 @@ export function createGalaxy({
           const target = projected.find((q) => q.n.id === nbrId);
           if (!target || target.absorption || target.returning) return;
 
-          /* 整条线由暗到明线性淡入，不做端点生长 */
           const progress = clamp(
             (now - selectedAt - Math.min(idx * 25, 650)) / LINK_REVEAL_MS,
             0,
@@ -1499,36 +1669,93 @@ export function createGalaxy({
           );
           if (progress <= 0) return;
 
-          /* 纵深：两端平均深度，近亮远暗 */
-          const angularRadius = selItem.bodyRadius / Math.min(W, H);
-          const mapOpacity = skyId && selected.isMainStar ? 1 - .95 * clamp((angularRadius - .105) / .21, 0, 1) : 1;
-          const depthK = depthAlpha(Math.min(selItem.z, target.z), 1) * mapOpacity;
+          const isStarLink = Boolean(selItem.n.isMainStar || target.n.isMainStar);
+          const curve = buildCosmicCurvePoints(selItem, target, isStarLink);
+          if (!curve) return;
+          const { pts, seed } = curve;
+          const pStart = pts[0];
+          const pEnd = pts[pts.length - 1];
 
-          /* 方向渐变：从选中节点（亮）伸向邻居（渐隐），能量随距离衰减 */
-          const glow = ctx.createLinearGradient(selItem.x, selItem.y, target.x, target.y);
-          glow.addColorStop(0, `rgba(255,214,150,${(0.9 * progress * depthK).toFixed(3)})`);
-          glow.addColorStop(0.55, `rgba(255,205,130,${(0.4 * progress * depthK).toFixed(3)})`);
-          glow.addColorStop(1, `rgba(255,190,110,${(0.38 * progress * depthK).toFixed(3)})`);
+          /* 纵深与柔和淡入：融合背景星云，绝不生硬抢戏 */
+          const angularRadius = selItem.bodyRadius / Math.min(W, H);
+          const mapOpacity = skyId && selected.isMainStar ? 1 - .92 * clamp((angularRadius - .11) / .20, 0, 1) : 1;
+          const depthK = depthAlpha(Math.min(selItem.z, target.z), 1) * mapOpacity * progress;
+          if (depthK < 0.01) return;
+
+          const [r0, g0, b0] = nodeLinkRgb(selItem.n);
+          const [r1, g1, b1] = nodeLinkRgb(target.n);
+          // 中段轻混星云微蓝/暖象牙，自然贴合深空背景
+          const rm = Math.round(r0 * 0.44 + r1 * 0.36 + 216 * 0.20);
+          const gm = Math.round(g0 * 0.44 + g1 * 0.36 + 214 * 0.20);
+          const bm = Math.round(b0 * 0.42 + b1 * 0.38 + 236 * 0.20);
 
           ctx.lineCap = "round";
-          ctx.strokeStyle = glow;
-          ctx.lineWidth = 2.6;
-          ctx.beginPath();
-          ctx.moveTo(selItem.x, selItem.y);
-          ctx.lineTo(target.x, target.y);
+          ctx.lineJoin = "round";
+
+          /* 第 1 层：极柔星云弥散雾带（把星链温柔融进深空与体积雾） */
+          const mistGrad = ctx.createLinearGradient(pStart.x, pStart.y, pEnd.x, pEnd.y);
+          const mistA = (isStarLink ? 0.14 : 0.12) * depthK;
+          mistGrad.addColorStop(0, `rgba(${r0},${g0},${b0},0)`);
+          mistGrad.addColorStop(0.14, `rgba(${r0},${g0},${b0},${mistA.toFixed(3)})`);
+          mistGrad.addColorStop(0.55, `rgba(${rm},${gm},${bm},${(mistA * 0.65).toFixed(3)})`);
+          mistGrad.addColorStop(0.88, `rgba(${r1},${g1},${b1},${(mistA * 0.42).toFixed(3)})`);
+          mistGrad.addColorStop(1, `rgba(${r1},${g1},${b1},0)`);
+          ctx.strokeStyle = mistGrad;
+          ctx.lineWidth = isStarLink ? 5.6 : 4.6;
+          traceSmoothCurve(pts);
           ctx.stroke();
 
-          /* 亮芯：更细更亮，同样方向渐隐 */
-          const core = ctx.createLinearGradient(selItem.x, selItem.y, target.x, target.y);
-          core.addColorStop(0, `rgba(255,240,200,${(0.95 * progress * depthK).toFixed(3)})`);
-          core.addColorStop(0.6, `rgba(255,220,170,${(0.35 * progress * depthK).toFixed(3)})`);
-          core.addColorStop(1, `rgba(255,210,145,${(0.35 * progress * depthK).toFixed(3)})`);
-          ctx.strokeStyle = core;
-          ctx.lineWidth = 1.1;
-          ctx.beginPath();
-          ctx.moveTo(selItem.x, selItem.y);
-          ctx.lineTo(target.x, target.y);
+          /* 第 2 层：轻盈纤细的主星丝曲线（两端自然消融，无机械接缝） */
+          const silkGrad = ctx.createLinearGradient(pStart.x, pStart.y, pEnd.x, pEnd.y);
+          const silkA = (isStarLink ? 0.34 : 0.38) * depthK;
+          silkGrad.addColorStop(0, `rgba(${r0},${g0},${b0},${(isStarLink ? silkA * 0.15 : 0).toFixed(3)})`);
+          silkGrad.addColorStop(0.16, `rgba(${r0},${g0},${b0},${silkA.toFixed(3)})`);
+          silkGrad.addColorStop(0.55, `rgba(${rm},${gm},${bm},${(silkA * 0.56).toFixed(3)})`);
+          silkGrad.addColorStop(0.86, `rgba(${r1},${g1},${b1},${(silkA * 0.46).toFixed(3)})`);
+          silkGrad.addColorStop(1, `rgba(${r1},${g1},${b1},0)`);
+          ctx.strokeStyle = silkGrad;
+          ctx.lineWidth = isStarLink ? 1.35 : 1.25;
+          traceSmoothCurve(pts);
           ctx.stroke();
+
+          /* 第 3 层：极细微亮星尘芯 + 沿曲线向外缓缓流淌的微光脉冲粒子 */
+          const coreGrad = ctx.createLinearGradient(pStart.x, pStart.y, pEnd.x, pEnd.y);
+          const coreA = (isStarLink ? 0.24 : 0.26) * depthK;
+          coreGrad.addColorStop(0, `rgba(255,244,218,0)`);
+          coreGrad.addColorStop(0.18, `rgba(255,244,218,${coreA.toFixed(3)})`);
+          coreGrad.addColorStop(0.62, `rgba(${rm},${gm},${bm},${(coreA * 0.42).toFixed(3)})`);
+          coreGrad.addColorStop(1, `rgba(${r1},${g1},${b1},0)`);
+          ctx.strokeStyle = coreGrad;
+          ctx.lineWidth = 0.65;
+          traceSmoothCurve(pts);
+          ctx.stroke();
+
+          // 沿辐射曲线缓行的一缕微光星尘，凸显由恒星/选中星向外流淌的有机能量感
+          const phaseOffset = ((seed >>> 16) & 255) / 255;
+          const speed = isStarLink ? 0.14 : 0.18;
+          const moteCount = isStarLink ? 2 : 1;
+          for (let m = 0; m < moteCount; m++) {
+            const uFlow = (t * speed + phaseOffset + m / moteCount) % 1;
+            const fIdx = uFlow * (pts.length - 1);
+            const i0 = Math.floor(fIdx);
+            const i1 = Math.min(pts.length - 1, i0 + 1);
+            const frac = fIdx - i0;
+            const mx = pts[i0].x + (pts[i1].x - pts[i0].x) * frac;
+            const my = pts[i0].y + (pts[i1].y - pts[i0].y) * frac;
+            const env = Math.sin(uFlow * Math.PI);
+            const mAlpha = (isStarLink ? 0.42 : 0.36) * env * depthK;
+            if (mAlpha > 0.02) {
+              const mr = isStarLink ? 3.2 : 2.6;
+              const mg = ctx.createRadialGradient(mx, my, 0, mx, my, mr);
+              mg.addColorStop(0, `rgba(255,246,220,${mAlpha.toFixed(3)})`);
+              mg.addColorStop(0.45, `rgba(${rm},${gm},${bm},${(mAlpha * 0.45).toFixed(3)})`);
+              mg.addColorStop(1, `rgba(${rm},${gm},${bm},0)`);
+              ctx.fillStyle = mg;
+              ctx.beginPath();
+              ctx.arc(mx, my, mr, 0, TAU);
+              ctx.fill();
+            }
+          }
         });
       }
     }

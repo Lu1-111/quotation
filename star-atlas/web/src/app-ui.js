@@ -4,7 +4,7 @@
 // - 支持「星球探索」两大子模块：跃迁（Warp + 站内一体化阅读器）与开拓（Frontier 热点/自选/新领域触发 + 黑暗迷雾驱散 + 缩略图子星图切换器）
 import { createAtlasOrbits } from './atlas-orbits.js?v=3';
 import { createStellarRenderer } from './stellar-surface.js?v=11';
-import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=17';
+import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=18';
 import { createLiquidPlanet } from './planet-liquid.js';
 import { createFogOverlay } from './fog-overlay.js?v=6';
 import { cosmicTransition } from './cosmic-transition.js?v=2';

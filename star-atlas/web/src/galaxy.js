@@ -688,10 +688,12 @@ export function createGalaxy({
   let mainStarId = null;
   let selectedAt = 0;
 
-  // 真正的 3D 空间体积星云雾（与恒星光照系统联动，按深度 z 排序，同时自然过渡星球与背景）
+  // 真正的 3D 空间体积星云雾（与恒星光照系统联动，按深度 z 排序，覆盖全三维星球域并在最外缘柔滑淡出）
   let volumeFogSprites = null;
   let volumeFogWarmSprite = null;
   let volumeFogField = [];
+  let volumeFogFadeStart = 600;
+  let volumeFogOuterRadius = 1200;
 
   function makeNebulaCloudSprite(r, g, b, seedNum, intensityScale = 1) {
     const size = 256;
@@ -751,25 +753,66 @@ export function createGalaxy({
     const spritesList = getVolumeFogSprites();
     const rng = mulberry32(hashString(`vol-fog:${skyId}`));
     const unitR = Math.max(48, primaryRadius || 68);
-    const total = 62;
+
+    // 动态测量当前星域所有三维倾斜轨道行星的最大空间半径，确保星云完整包覆全域并略大于最外层星球
+    let maxPlanetDist = unitR * 10.2;
+    for (const n of nodes) {
+      if (n.isMainStar) continue;
+      const p = n.orbitPos || n.pos;
+      if (!p) continue;
+      const d = Math.hypot(p.x - skyOrigin.x, p.y - skyOrigin.y, p.z - skyOrigin.z);
+      if (d > maxPlanetDist) maxPlanetDist = d;
+    }
+
+    const innerR = unitR * 1.9;
+    const outerR = Math.max(maxPlanetDist * 1.54, unitR * 17.0);
+    // 在最外层行星轨道范围（0.95 × maxPlanetDist）以内维持完整饱满的体积雾，
+    // 越过最外层星球后在 [0.95× -> 1.54× maxPlanetDist] 宽过渡带内丝滑淡入深空背景
+    volumeFogFadeStart = maxPlanetDist * 0.95;
+    volumeFogOuterRadius = outerR;
+
+    const total = 118;
+    const coreCount = 60;
+    const spanScale = clamp(maxPlanetDist / (unitR * 10.5), 0.98, 1.95);
 
     for (let i = 0; i < total; i++) {
+      const isOuterRim = i >= coreCount;
       const arm = i % 3;
-      const distFactor = 2.0 + (rng() ** 0.72) * 14.2;
-      const dist = unitR * distFactor;
-      const baseTheta = (arm * TAU) / 3 + distFactor * 0.26 + (rng() - 0.5) * 1.4;
-      const elev = (rng() - 0.5) * unitR * (2.6 + distFactor * 0.44);
+
+      // 球坐标全三维空间分布：内中层包覆全部高倾角行星，外缘过渡壳延伸至 1.54 × 最远行星半径并柔和消散
+      let radialDist;
+      if (!isOuterRim) {
+        const u = rng() ** 0.75;
+        radialDist = innerR + u * (maxPlanetDist * 1.12 - innerR);
+      } else {
+        const u = rng() ** 0.82;
+        radialDist = maxPlanetDist * 0.94 + u * (outerR - maxPlanetDist * 0.94);
+      }
+
+      // 覆盖上下南北半球（高倾角轨道达 66°，sinPhi 取 [-0.96, +0.96] 避免南北两极出现星云空洞）
+      const rawLat = (rng() * 2 - 1);
+      const sinPhi = Math.sign(rawLat) * Math.pow(Math.abs(rawLat), isOuterRim ? 0.86 : 1.04) * 0.96;
+      const cosPhi = Math.sqrt(Math.max(0.05, 1 - sinPhi * sinPhi));
+
+      const horizDist = radialDist * cosPhi;
+      const elev = radialDist * sinPhi;
+      const baseTheta = (arm * TAU) / 3 + (radialDist / unitR) * 0.16 + (rng() - 0.5) * 1.95;
+
+      // 外缘云团尺寸略大且柔和铺展，在外边界过渡带与银河背景自然融合
+      const sizeBase = isOuterRim ? (3.8 + rng() * 4.4) : (2.7 + rng() * 3.8);
+      const alphaBase = isOuterRim ? (0.054 + rng() * 0.042) : (0.056 + rng() * 0.044);
+
       volumeFogField.push({
         spriteIdx: Math.floor(rng() * spritesList.length),
-        dist,
+        dist: horizDist,
         baseTheta,
         elev,
-        orbitSpeed: (0.0024 + rng() * 0.004) * (rng() < 0.5 ? 1 : -1),
-        worldRadius: unitR * (2.4 + rng() * 3.8),
-        baseAlpha: 0.065 + rng() * 0.055,
+        orbitSpeed: (0.0018 + rng() * 0.0034) * (rng() < 0.5 ? 1 : -1),
+        worldRadius: unitR * sizeBase * spanScale,
+        baseAlpha: alphaBase,
         roll: rng() * TAU,
-        rollSpeed: (rng() - 0.5) * 0.018,
-        stretch: 1.08 + rng() * 0.48,
+        rollSpeed: (rng() - 0.5) * 0.016,
+        stretch: 1.08 + rng() * 0.46,
         phase: rng() * TAU,
       });
     }
@@ -1931,20 +1974,29 @@ export function createGalaxy({
         // 恒星位于云团后方时产生更强的前向散射（Mie forward scatter）
         const cosScatter = -(sdx * vdx + sdy * vdy + sdz * vdz) / (distToStar * distToCam);
         const forwardScatter = 0.55 + 0.65 * Math.pow(clamp((cosScatter + 1) * 0.5, 0, 1), 2.2);
-        const starIllum = clamp(Math.pow((5.5 * starR) / distToStar, 1.35) * forwardScatter, 0.08, 1.25);
+        const starIllum = clamp(Math.pow((6.0 * starR) / distToStar, 1.28) * forwardScatter, 0.08, 1.22);
 
-        // 近镜头柔滑淡出，穿越体积雾时绝不糊屏或遮挡视线
+        // 最外边缘空间淡出：包覆全部行星后，在 [volumeFogFadeStart -> volumeFogOuterRadius] 丝滑渐隐入深空背景
+        const edgeSpan = Math.max(1, volumeFogOuterRadius - volumeFogFadeStart);
+        const edgeT = clamp((distToStar - volumeFogFadeStart) / edgeSpan, 0, 1);
+        const edgeSmooth = edgeT * edgeT * (3 - 2 * edgeT);
+        const outerEdgeFade = Math.pow(1 - edgeSmooth, 1.35);
+        if (outerEdgeFade < 0.015) continue;
+
+        // 近镜头柔滑淡出，穿越体积雾时绝不糊屏或遮挡视线；远景淡出随星云全域半径自适应延伸
         const nearFade = clamp((distZ - 115) / 360, 0, 1);
-        const farFade = 1 - clamp((distZ - 4600) / 3200, 0, 1);
+        const farStart = Math.max(5400, volumeFogOuterRadius * 3.4);
+        const farFade = 1 - clamp((distZ - farStart) / 3800, 0, 1);
         let focusClear = 1;
         if (focusProj && p.z > focusProj.z) {
           const dFocus = Math.hypot(p.x - focusProj.x, p.y - focusProj.y);
           focusClear = clamp(dFocus / (screenR * 0.82), 0.14, 1);
         }
         const breathK = 0.90 + 0.10 * Math.sin(t * 0.35 + vol.phase);
-        const coolAlpha = vol.baseAlpha * (0.62 + 0.45 * starIllum) * nearFade * farFade * focusClear * breathK;
-        const warmAlpha = vol.baseAlpha * Math.min(1.1, starIllum * 0.88) * nearFade * farFade * focusClear * breathK;
-        if (coolAlpha + warmAlpha < 0.012) continue;
+        const envFactor = nearFade * farFade * outerEdgeFade * focusClear * breathK;
+        const coolAlpha = vol.baseAlpha * (0.64 + 0.44 * starIllum) * envFactor;
+        const warmAlpha = vol.baseAlpha * Math.min(1.08, starIllum * 0.86) * envFactor;
+        if (coolAlpha + warmAlpha < 0.008) continue;
         renderItems.push({
           kind: "fog",
           z: p.z,

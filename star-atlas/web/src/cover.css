@@ -2952,3 +2952,738 @@ body[data-host-mode="public"] .shared-status-strip .meta-pill {
     min-height: 40px;
   }
 }
+
+/* ---------- 星史：星图下方的科幻叙事 ---------- */
+.galaxy-hud { z-index: 6; }
+.galaxy-back { z-index: 6; }
+.story-fx {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none; z-index: 2;
+}
+.story-catcher {
+  position: absolute; inset: 0; z-index: 3; cursor: pointer;
+}
+.story-catcher[hidden] { display: none; }
+.story-dock {
+  position: absolute; left: 50%; bottom: clamp(88px, 12vh, 122px);
+  transform: translateX(-50%); width: min(780px, 84vw); z-index: 5;
+  padding: 18px 24px 14px; border: 1px solid #ffd27a2e;
+  background: linear-gradient(180deg, #07080ff4, #07080fe8);
+  backdrop-filter: blur(10px); box-shadow: 0 24px 70px #000a;
+  color: #ffe6b8; font-family: "Noto Serif SC", "Songti SC", "SimSun", serif;
+}
+.story-dock[hidden] { display: none; }
+.story-meta {
+  display: flex; align-items: center; justify-content: space-between;
+  font: 10px/1 "IBM Plex Mono", Consolas, monospace; letter-spacing: .18em; color: #8e8a82;
+}
+.story-close {
+  border: 0; background: transparent; color: #8e8a82; font-size: 18px;
+  line-height: 1; cursor: pointer; padding: 0 4px;
+}
+.story-close:hover { color: #ffd27a; }
+.story-text {
+  margin: 12px 0 10px; min-height: 68px;
+  font-size: 17px; line-height: 1.95; letter-spacing: .02em;
+  text-shadow: 0 0 24px #ffd27a12;
+}
+.story-text .ghost { color: #ffd27a66; }
+.story-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  color: #6d6a63; font-size: 11.5px;
+}
+.story-mark { color: #ffd27a; animation: story-mark 2.4s ease-in-out infinite; }
+@keyframes story-mark {
+  0%, 100% { opacity: .3; }
+  50% { opacity: 1; }
+}
+body.story-on .galaxy-hint { opacity: 0; }
+
+/* 星史：电影字幕式呈现（覆盖基础样式） */
+.story-bar {
+  position: absolute; left: 0; right: 0; height: 0; z-index: 4;
+  background: #000; pointer-events: none;
+  transition: height .85s cubic-bezier(.22, 1, .36, 1);
+}
+.story-bar.top { top: 0; }
+.story-bar.bottom { bottom: 0; }
+body.story-on .story-bar { height: clamp(46px, 8vh, 86px); }
+body.story-on .galaxy-hud,
+body.story-on .galaxy-back,
+body.story-on .galaxy-hint {
+  animation: none !important;
+  opacity: 0 !important; pointer-events: none; transition: opacity .5s ease;
+}
+.story-dock {
+  width: min(840px, 88vw);
+  bottom: calc(clamp(46px, 8vh, 86px) + 38px);
+  padding: 0; border: 0; background: none; box-shadow: none;
+  backdrop-filter: none; text-align: center;
+}
+.story-meta { color: #7d776d; }
+.story-progress { height: 1px; margin: 10px 0 18px; background: #ffffff14; overflow: hidden; }
+.story-progress i {
+  display: block; height: 100%; width: 0;
+  background: linear-gradient(90deg, #ffd27a, #d64a32);
+  transition: width .7s cubic-bezier(.22, 1, .36, 1);
+}
+.story-text {
+  min-height: 122px; margin: 0;
+  font-size: clamp(18px, 1.55vw, 22px);
+  line-height: 2.05; letter-spacing: .04em;
+  text-shadow: 0 2px 30px #000c, 0 0 26px #ffd27a10;
+}
+.story-line { display: block; animation: story-rise .95s cubic-bezier(.22, 1, .36, 1) both; }
+@keyframes story-rise {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+.story-foot { justify-content: center; gap: 18px; }
+.story-fx .story-ring {
+  transform-box: fill-box; transform-origin: center;
+  animation: story-ring 2.6s ease-in-out infinite;
+}
+@keyframes story-ring {
+  0%, 100% { opacity: .85; transform: scale(1); }
+  50% { opacity: .3; transform: scale(1.3); }
+}
+.story-fx .story-trail {
+  stroke-dasharray: 5 9;
+  animation: story-trail 1.2s linear infinite;
+}
+@keyframes story-trail { to { stroke-dashoffset: -28; } }
+.story-tools { display: inline-flex; gap: 6px; align-items: center; }
+.story-pause {
+  border: 0; background: transparent; color: #8e8a82; font-size: 14px;
+  line-height: 1; cursor: pointer; padding: 0 4px;
+}
+.story-pause:hover { color: #ffd27a; }
+.story-catcher { cursor: pointer; }
+/* 星图整体压暗，减轻恒星眩光 */
+#galaxyCanvas { filter: none; }
+#deepSky { filter: none; }
+/* 星史：角色与幕名 */
+.story-stage { display: flex; align-items: baseline; justify-content: center; gap: 16px; min-height: 26px; margin: 2px 0 8px; }
+.story-act { font: 16px/1.3 "Noto Serif SC", "Songti SC", serif; letter-spacing: .16em; color: #d8cbb2; }
+.story-speaker { font-size: 17px; letter-spacing: .12em; color: #ffd27a; }
+.story-act:empty, .story-speaker:empty { display: none; }
+/* 全局恒星压暗 */
+#galaxyCanvas { filter: none; }
+#deepSky { filter: none; }
+/* 星史：播放前情境卡 */
+.story-prelude {
+  position: absolute; inset: 0; z-index: 8;
+  display: grid; align-content: center; justify-items: center; gap: 10px;
+  text-align: center; pointer-events: none;
+  background: radial-gradient(62% 62% at 50% 50%, #07080fcc, #07080ff2 78%);
+  opacity: 0; transition: opacity .9s ease;
+}
+.story-prelude.on { opacity: 1; }
+.story-prelude[hidden] { display: none; }
+.story-prelude-kicker {
+  font: 11px/1 "IBM Plex Mono", Consolas, monospace;
+  letter-spacing: .38em; color: #8e8a82; text-transform: uppercase;
+}
+.story-prelude h2 {
+  margin: 4px 0 2px; font-family: "Noto Serif SC", "Songti SC", serif;
+  font-size: clamp(30px, 3.8vw, 48px); font-weight: 400;
+  letter-spacing: .16em; color: #ffe6b8;
+  text-shadow: 0 0 40px #ffd27a22;
+}
+.story-prelude p {
+  margin: 0; font-size: 13px; letter-spacing: .18em; color: #9a9388;
+}
+.story-prelude-lines {
+  max-width: min(720px, 78vw); margin: 18px auto 0;
+  color: #a9a090; font-size: 14px; line-height: 2.05; letter-spacing: .04em;
+}
+.story-prelude-lines p { margin: 0 0 8px; }
+.story-prelude-lines .name { color: #ffd27a; margin-right: 8px; }
+
+/* 登录门 */
+.auth-gate {
+  position: fixed; inset: 0; z-index: 220; display: grid; place-items: center;
+  padding: 24px; overflow: auto; background: #05060b;
+  color: #e8ecf4;
+}
+.auth-gate[hidden] { display: none; }
+.auth-panel {
+  width: min(440px, 92vw); padding: 30px 30px 24px;
+  border: 1px solid #ffffff1a; background: #090b12;
+  box-shadow: 0 30px 90px #000c;
+}
+.auth-kicker { margin: 0 0 10px; font: 10px/1 "IBM Plex Mono", monospace; letter-spacing: .28em; color: #8e8a82; }
+.auth-title { margin: 0 0 8px; font-family: "Noto Serif SC", "Songti SC", serif; font-size: 26px; font-weight: 400; letter-spacing: .06em; color: #ffe6b8; }
+.auth-sub { margin: 0 0 20px; font-size: 12.5px; line-height: 1.8; color: #8e8a82; }
+.auth-tabs { display: flex; gap: 8px; margin-bottom: 18px; }
+.auth-tab {
+  flex: 1; padding: 9px 10px; border: 1px solid #ffffff1f; background: transparent;
+  color: #a9a090; font: inherit; font-size: 13px; cursor: pointer;
+}
+.auth-tab.on { border-color: #ffd27a66; background: #ffd27a14; color: #ffd27a; }
+.auth-pane { display: grid; gap: 10px; }
+.auth-pane[hidden] { display: none; }
+.auth-qr-box {
+  min-height: 220px; display: grid; place-items: center; padding: 12px;
+  border: 1px dashed #ffffff1f; color: #7d776d; font-size: 12px; text-align: center;
+}
+.auth-qr-box img { width: 200px; height: 200px; object-fit: contain; display: block; }
+.auth-primary {
+  width: 100%; padding: 11px 14px; border: 1px solid #ffd27a55;
+  background: #ffd27a12; color: #ffd27a; font: inherit; font-size: 13px;
+  letter-spacing: .08em; cursor: pointer;
+}
+.auth-primary:disabled { opacity: .45; cursor: wait; }
+.auth-pane label { display: grid; gap: 6px; font-size: 12px; color: #8e8a82; }
+.auth-pane input {
+  width: 100%; box-sizing: border-box; padding: 10px 12px;
+  border: 1px solid #ffffff1f; background: #06070c; color: #e8ecf4;
+  font: inherit; font-size: 14px; outline: none;
+}
+.auth-pane input:focus { border-color: #ffd27a66; }
+.auth-status { min-height: 20px; margin: 16px 0 0; font-size: 12px; line-height: 1.7; color: #9a9388; }
+.auth-status.error { color: #ff8f8f; }
+.auth-status.ok { color: #8ee9c4; }
+body.auth-locked { overflow: hidden; }
+
+.auth-temp {
+  width: 100%; margin: 0 0 14px; padding: 9px 12px;
+  border: 1px dashed #ffffff2a; background: transparent;
+  color: #b9b0a0; font: inherit; font-size: 12px; letter-spacing: .06em;
+  cursor: pointer;
+}
+.auth-temp:hover { border-color: #ffd27a55; color: #ffd27a; }
+.auth-temp:disabled { opacity: .45; cursor: wait; }
+
+/* 登录门：液态玻璃 */
+.auth-gate {
+  background:
+    radial-gradient(70% 70% at 20% 10%, #16233a 0%, transparent 60%),
+    radial-gradient(60% 60% at 85% 90%, #2a1a18 0%, transparent 62%),
+    #03040a;
+  isolation: isolate;
+}
+.auth-gate::before,
+.auth-gate::after {
+  content: ""; position: fixed; z-index: -1; pointer-events: none;
+  width: 68vmax; height: 68vmax; border-radius: 50%;
+  filter: blur(90px); opacity: .42;
+  animation: auth-drift 22s ease-in-out infinite alternate;
+}
+.auth-gate::before {
+  top: -32%; left: -24%;
+  background: radial-gradient(circle, #3f6fa8 0%, #1c2f4a 38%, transparent 68%);
+}
+.auth-gate::after {
+  right: -26%; bottom: -34%;
+  background: radial-gradient(circle, #8a5a3a 0%, #3a211b 40%, transparent 68%);
+  animation-delay: -9s;
+  opacity: .32;
+}
+@keyframes auth-drift {
+  0% { transform: translate3d(-2%, -1%, 0) scale(1); }
+  50% { transform: translate3d(3%, 2%, 0) scale(1.08); }
+  100% { transform: translate3d(-1%, 3%, 0) scale(.96); }
+}
+.auth-panel {
+  position: relative; width: min(460px, 92vw); padding: 34px 32px 26px;
+  border-radius: 30px;
+  background:
+    linear-gradient(145deg, rgba(255,255,255,.16), rgba(8,10,18,.66) 42%, rgba(255,255,255,.05));
+  border: 1px solid rgba(255,255,255,.22);
+  box-shadow:
+    0 44px 130px rgba(0,0,0,.72),
+    inset 0 1px 0 rgba(255,255,255,.42),
+    inset 0 -1px 0 rgba(255,255,255,.06),
+    0 0 0 1px rgba(255,255,255,.04);
+  backdrop-filter: blur(28px) saturate(165%);
+  -webkit-backdrop-filter: blur(28px) saturate(165%);
+  overflow: hidden;
+}
+.auth-panel::before { display: none; }
+.auth-panel::after {
+  content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  border-radius: inherit;
+  box-shadow: inset 0 0 60px rgba(255,255,255,.05);
+}
+.auth-panel > * { position: relative; z-index: 1; }
+@keyframes auth-sheen {
+  to { transform: rotate(360deg); }
+}
+.auth-title {
+  font-size: 30px; letter-spacing: .08em;
+  text-shadow: 0 0 40px rgba(255,210,122,.18);
+}
+.auth-sub { color: #a9a49a; }
+.auth-tabs {
+  padding: 4px; gap: 4px; margin-bottom: 16px;
+  border-radius: 999px; background: rgba(255,255,255,.055);
+  border: 1px solid rgba(255,255,255,.1);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.14);
+}
+.auth-tab {
+  border: 0; border-radius: 999px; background: transparent;
+  transition: background .2s ease, color .2s ease, box-shadow .2s ease;
+}
+.auth-tab.on {
+  border: 0; color: #ffe6b8;
+  background: linear-gradient(180deg, rgba(255,255,255,.18), rgba(255,210,122,.14));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 2px 10px rgba(0,0,0,.22);
+}
+.auth-pane input {
+  border-radius: 14px; background: rgba(255,255,255,.06);
+  border: 1px solid rgba(255,255,255,.14);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.16), inset 0 -6px 16px rgba(0,0,0,.18);
+  backdrop-filter: blur(8px);
+  transition: border-color .2s ease, background .2s ease;
+}
+.auth-pane input:focus {
+  border-color: rgba(255,210,122,.55);
+  background: rgba(255,255,255,.09);
+}
+.auth-qr-box {
+  border-radius: 20px; border: 1px solid rgba(255,255,255,.14);
+  background: rgba(255,255,255,.045);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.18);
+  backdrop-filter: blur(10px);
+}
+.auth-primary {
+  border-radius: 16px; border: 1px solid rgba(255,210,122,.34);
+  background: linear-gradient(180deg, rgba(255,227,170,.22), rgba(255,180,90,.1));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.36), 0 10px 30px rgba(0,0,0,.28);
+  transition: transform .16s ease, background .2s ease, border-color .2s ease;
+}
+.auth-primary:hover {
+  background: linear-gradient(180deg, rgba(255,227,170,.3), rgba(255,180,90,.16));
+  border-color: rgba(255,210,122,.6);
+}
+.auth-primary:active { transform: scale(.985); }
+
+.auth-brand {
+  margin: 0 0 2px; font-family: "Noto Serif SC", "Songti SC", serif;
+  font-size: clamp(38px, 5vw, 48px); font-weight: 400;
+  letter-spacing: .16em; color: #ffe6b8;
+  text-shadow: 0 0 44px rgba(255,210,122,.28);
+}
+.auth-brand-en {
+  margin: 0 0 18px; font: 10px/1.6 "IBM Plex Mono", monospace;
+  letter-spacing: .34em; color: #8e8a82;
+}
+.auth-kicker { display: none; }
+
+/* 首屏介绍动画 */
+.intro-film {
+  position: fixed; inset: 0; z-index: 240; display: grid; place-items: center;
+  overflow: hidden; background:
+    radial-gradient(60% 60% at 50% 42%, #122036 0%, #05070d 62%, #020308 100%);
+  color: #e8ecf4; opacity: 0; transition: opacity .7s ease;
+}
+.intro-film.on { opacity: 1; }
+.intro-film[hidden] { display: none; }
+.intro-film::before {
+  content: ""; position: absolute; inset: -20%;
+  background-image:
+    radial-gradient(1.2px 1.2px at 12% 18%, #fff8 50%, transparent 51%),
+    radial-gradient(1px 1px at 28% 72%, #fff6 50%, transparent 51%),
+    radial-gradient(1.4px 1.4px at 74% 26%, #ffe6b8aa 50%, transparent 51%),
+    radial-gradient(1px 1px at 84% 68%, #fff5 50%, transparent 51%),
+    radial-gradient(1px 1px at 52% 12%, #fff5 50%, transparent 51%),
+    radial-gradient(1.6px 1.6px at 42% 84%, #fff7 50%, transparent 51%);
+  animation: intro-drift 26s linear infinite alternate;
+  opacity: .8;
+}
+@keyframes intro-drift { to { transform: translate3d(-2%, 1.5%, 0) scale(1.04); } }
+.intro-stage { position: relative; z-index: 1; width: min(1080px, 88vw); text-align: center; }
+.intro-kicker {
+  margin: 0 0 18px; font: 12px/1 "IBM Plex Mono", monospace;
+  letter-spacing: .42em; color: #8e8a82; opacity: 0;
+  animation: intro-up .8s .2s ease both;
+}
+.intro-title {
+  margin: 0 0 34px; font-family: "Noto Serif SC", "Songti SC", serif;
+  font-size: clamp(44px, 6.2vw, 86px); line-height: 1.3; font-weight: 400;
+  letter-spacing: .06em; color: #ffe6b8;
+  text-shadow: 0 0 70px rgba(255,210,122,.22);
+  opacity: 0; animation: intro-up 1s .5s cubic-bezier(.22,1,.36,1) both;
+}
+.intro-steps {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px;
+  margin: 0 auto 34px; max-width: 900px;
+}
+.intro-step {
+  padding: 18px 16px; border: 1px solid rgba(255,255,255,.14);
+  border-radius: 18px; background: rgba(255,255,255,.045);
+  backdrop-filter: blur(14px); opacity: 0;
+  animation: intro-up .9s ease both;
+}
+.intro-step:nth-child(1) { animation-delay: 4.0s; }
+.intro-step:nth-child(2) { animation-delay: 4.4s; }
+.intro-step:nth-child(3) { animation-delay: 4.8s; }
+.intro-step b { display: block; margin-bottom: 8px; font: 11px/1 "IBM Plex Mono", monospace; letter-spacing: .3em; color: #8e8a82; }
+.intro-step span { display: block; font-size: 26px; letter-spacing: .06em; color: #ffe6b8; }
+.intro-step em { display: block; margin-top: 6px; font-style: normal; font-size: 14px; color: #a9a090; }
+.intro-foot {
+  margin: 0; font-size: 18px; letter-spacing: .16em; color: #ffd27a;
+  opacity: 0; animation: intro-up .9s 8.4s ease both;
+}
+@keyframes intro-up {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: none; }
+}
+.intro-skip {
+  position: absolute; right: clamp(18px, 4vw, 42px); bottom: clamp(18px, 4vh, 34px);
+  padding: 10px 18px; border: 1px solid rgba(255,255,255,.2);
+  border-radius: 999px; background: rgba(7,8,15,.5); color: #b9b0a0;
+  font: inherit; font-size: 13px; cursor: pointer;
+}
+.intro-skip:hover { border-color: rgba(255,210,122,.5); color: #ffd27a; }
+@media (max-width: 720px) {
+  .intro-steps { grid-template-columns: 1fr; gap: 10px; }
+  .intro-step { padding: 12px 14px; }
+  .intro-step span { font-size: 20px; }
+  .intro-title { font-size: clamp(34px, 9vw, 52px); }
+}
+
+/* 星史·幕转场模板 */
+.story-prelude.act {
+  background:
+    radial-gradient(50% 50% at 50% 50%, #17233a 0%, #05070d 66%, #020308 100%);
+}
+.story-prelude.act::before {
+  content: ""; position: absolute; left: 50%; top: 50%;
+  width: min(72vmin, 760px); height: min(72vmin, 760px);
+  margin: calc(min(72vmin, 760px) / -2); border-radius: 50%;
+  border: 1px solid rgba(255,210,122,.24);
+  box-shadow: 0 0 80px rgba(255,210,122,.08), inset 0 0 80px rgba(255,210,122,.05);
+  animation: act-ring 18s linear infinite;
+}
+.story-prelude.act::after {
+  content: ""; position: absolute; left: 50%; top: 50%;
+  width: min(52vmin, 560px); height: min(52vmin, 560px);
+  margin: calc(min(52vmin, 560px) / -2); border-radius: 50%;
+  border: 1px dashed rgba(142,233,196,.2);
+  animation: act-ring 26s linear infinite reverse;
+}
+@keyframes act-ring { to { transform: rotate(360deg); } }
+.story-prelude.act h2 {
+  font-size: clamp(52px, 8vw, 104px); letter-spacing: .16em;
+  text-shadow: 0 0 60px rgba(255,210,122,.28);
+}
+.story-prelude.act .story-prelude-kicker {
+  font-size: 14px; letter-spacing: .42em; color: #ffd27a;
+}
+.story-prelude.act p { font-size: 16px; color: #b9b0a0; }
+
+/* 开屏 v2：星图运镜 + 超大品牌字 */
+.intro-canvas {
+  position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0;
+  pointer-events: none;
+}
+.intro-stage { width: min(1220px, 92vw); }
+.intro-brand {
+  margin: 0 0 18px; font-family: "Noto Serif SC", "Songti SC", serif;
+  font-size: clamp(76px, 12vw, 160px); line-height: 1.02; font-weight: 400;
+  letter-spacing: .14em; color: #ffe6b8;
+  background: linear-gradient(105deg, #b98b4a 0%, #fff3d2 28%, #ffd27a 48%, #fff6df 68%, #b98b4a 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 0 46px rgba(255,210,122,.22));
+  animation: intro-brand-in 2.2s .75s cubic-bezier(.22,1,.36,1) both,
+             intro-shimmer 7s 2.6s linear infinite;
+}
+@keyframes intro-brand-in {
+  from { opacity: 0; transform: scale(1.16) translateY(16px); letter-spacing: .34em; }
+  to { opacity: 1; transform: none; letter-spacing: .14em; }
+}
+@keyframes intro-shimmer { to { background-position: -220% 0; } }
+.intro-tagline {
+  margin: 0 auto 36px; font-size: clamp(22px, 2.4vw, 34px);
+  letter-spacing: .12em; color: #cbbd9f;
+  opacity: 0; animation: intro-up 1s 2.8s ease both;
+}
+.intro-kicker { font-size: 11px; letter-spacing: .5em; }
+.intro-step { padding: 22px 18px; }
+.intro-step b { font-size: 12px; letter-spacing: .34em; }
+.intro-step span { font-size: 30px; }
+.intro-step em { font-size: 15px; }
+.intro-foot { font-size: 20px; letter-spacing: .2em; }
+@media (max-width: 720px) {
+  .intro-brand { font-size: clamp(52px, 15vw, 86px); letter-spacing: .08em; }
+  .intro-tagline { font-size: 17px; margin-bottom: 22px; }
+  .intro-step span { font-size: 21px; }
+  .intro-step em { font-size: 13px; }
+  .intro-foot { font-size: 15px; }
+}
+
+/* 登录 v2：左品牌 + 右玻璃面板 */
+.auth-gate {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 440px);
+  align-items: center; gap: clamp(32px, 6vw, 90px);
+  padding: clamp(24px, 5vw, 72px);
+  background:
+    linear-gradient(100deg, rgba(3,4,10,.94) 0%, rgba(3,4,10,.62) 48%, rgba(3,4,10,.88) 100%),
+    radial-gradient(70% 60% at 18% 20%, rgba(44,72,110,.35), transparent 62%);
+  backdrop-filter: blur(4px);
+}
+.auth-hero { max-width: 720px; align-self: center; }
+.auth-hero-kicker {
+  margin: 0 0 12px; font: 11px/1 "IBM Plex Mono", monospace;
+  letter-spacing: .42em; color: #8e8a82;
+}
+.auth-hero-brand {
+  margin: 0 0 16px; font-family: "Noto Serif SC", "Songti SC", serif;
+  font-size: clamp(62px, 8.4vw, 116px); line-height: 1.02; font-weight: 400;
+  letter-spacing: .12em; color: #ffe6b8;
+  background: linear-gradient(105deg, #b98b4a, #fff3d2 35%, #ffd27a 58%, #b98b4a);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 0 44px rgba(255,210,122,.18));
+}
+.auth-hero-tagline {
+  margin: 0 0 26px; font-size: clamp(20px, 2.2vw, 30px);
+  line-height: 1.55; letter-spacing: .06em; color: #cbbd9f;
+}
+.auth-hero-points { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; color: #9a9388; font-size: 14px; }
+.auth-hero-points li::before { content: "✦"; margin-right: 10px; color: #ffd27a; }
+.auth-panel-kicker {
+  margin: 0 0 8px; font: 10px/1 "IBM Plex Mono", monospace;
+  letter-spacing: .3em; color: #8e8a82;
+}
+.auth-panel { width: 100%; max-width: 440px; justify-self: end; }
+.auth-title { font-size: 23px; }
+@media (max-width: 900px) {
+  .auth-gate { grid-template-columns: 1fr; padding: 20px; gap: 22px; align-content: center; }
+  .auth-hero { text-align: center; }
+  .auth-hero-brand { font-size: clamp(48px, 14vw, 76px); }
+  .auth-hero-tagline { font-size: 17px; margin-bottom: 10px; }
+  .auth-hero-points { display: none; }
+  .auth-panel { justify-self: center; }
+}
+
+/* 开屏 v3：命中帧 + 5.6s 节奏 */
+.intro-film::after {
+  content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none;
+  background: #fff; opacity: 0;
+  animation: intro-impact .3s 1.0s ease-out both;
+}
+@keyframes intro-impact {
+  0% { opacity: 0; }
+  14% { opacity: .2; }
+  100% { opacity: 0; }
+}
+.intro-brand {
+  font-size: clamp(96px, 12.6vw, 168px);
+  font-weight: 600; letter-spacing: .1em;
+  animation: intro-brand-in 1.35s .18s cubic-bezier(.16,1,.3,1) both,
+             intro-shimmer 1.1s 1.25s linear 1;
+}
+@keyframes intro-brand-in {
+  from { opacity: 0; transform: scale(1.1) translateY(12px); letter-spacing: .32em; filter: blur(8px); }
+  to { opacity: 1; transform: none; letter-spacing: .1em; filter: none; }
+}
+.intro-tagline {
+  font-size: clamp(24px, 2.6vw, 38px);
+  animation: intro-up .7s 1.55s ease both;
+  margin-bottom: 26px;
+}
+.intro-step {
+  opacity: 0; animation: intro-up .6s ease both;
+}
+.intro-step:nth-child(1) { animation-delay: 2.2s; }
+.intro-step:nth-child(2) { animation-delay: 2.38s; }
+.intro-step:nth-child(3) { animation-delay: 2.56s; }
+.intro-step span { font-size: 28px; font-weight: 500; }
+.intro-step em { font-size: 14px; }
+.intro-foot { animation: intro-up .6s 3.5s ease both; font-size: 18px; }
+.intro-skip { opacity: .75; font-size: 12px; }
+
+/* 登录 v3：更大品牌 + 单层玻璃 + 32 圆角 */
+.auth-hero-brand { font-size: clamp(72px, 8.8vw, 122px); font-weight: 600; letter-spacing: .1em; }
+.auth-hero-tagline { font-size: clamp(22px, 2.4vw, 34px); }
+.auth-panel {
+  border-radius: 32px;
+  background: linear-gradient(180deg, rgba(255,255,255,.13) 0%, rgba(255,255,255,.045) 46%, rgba(255,255,255,.07) 100%);
+  border: 1px solid rgba(255,255,255,.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.4),
+    inset 0 -1px 0 rgba(0,0,0,.34),
+    0 44px 130px -22px rgba(0,0,0,.78),
+    0 12px 32px rgba(0,0,0,.4);
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+}
+.auth-pane input, .auth-qr-box { backdrop-filter: none; -webkit-backdrop-filter: none; }
+.auth-pane input { border-radius: 14px; }
+.auth-title { font-size: 24px; }
+@media (max-width: 720px) {
+  .intro-brand { font-size: clamp(58px, 16vw, 96px); font-weight: 600; letter-spacing: .06em; }
+  .intro-tagline { font-size: 18px; }
+  .intro-step span { font-size: 20px; }
+  .auth-hero-brand { font-size: clamp(54px, 15vw, 86px); }
+}
+
+/* 开屏：实拍星景 + 运镜，不再纯黑点阵 */
+.intro-film {
+  background: #020308;
+}
+.intro-bg {
+  position: absolute; inset: -8%; z-index: 0;
+  background: url("./assets/milky-way.webp") center 42% / cover no-repeat;
+  filter: brightness(.5) saturate(.92) contrast(1.05);
+  animation: intro-kenburns 12s cubic-bezier(.16,1,.3,1) both;
+}
+@keyframes intro-kenburns {
+  from { transform: scale(1.14) translate3d(-1.2%, 1.4%, 0); }
+  to { transform: scale(1.0) translate3d(0, 0, 0); }
+}
+.intro-planet {
+  position: absolute; z-index: 0; right: -6%; bottom: -18%;
+  width: min(64vw, 880px); aspect-ratio: 1;
+  background: url("./assets/black-hole.webp") center / contain no-repeat;
+  opacity: .5; filter: brightness(.75) saturate(.9); mix-blend-mode: screen;
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 52%, transparent 74%);
+  mask-image: radial-gradient(circle at 50% 50%, #000 52%, transparent 74%);
+  animation: intro-planet-drift 16s ease-in-out infinite alternate;
+}
+@keyframes intro-planet-drift {
+  from { transform: translate3d(0, 0, 0) scale(1.0); }
+  to { transform: translate3d(-1.4%, -1.2%, 0) scale(1.04); }
+}
+.intro-film::before {
+  content: ""; position: absolute; inset: 0; z-index: 0;
+  background:
+    radial-gradient(70% 80% at 50% 42%, rgba(2,3,8,.08) 0%, rgba(2,3,8,.52) 62%, rgba(2,3,8,.92) 100%),
+    linear-gradient(180deg, rgba(2,3,8,.78), transparent 30%, rgba(2,3,8,.55) 78%, rgba(2,3,8,.95));
+  animation: none;
+}
+.intro-canvas { z-index: 1; }
+.intro-stage { z-index: 2; }
+.intro-film::after { z-index: 3; }
+.intro-skip { z-index: 4; }
+
+/* 登录：不再透出封面文字 */
+body.auth-locked > header,
+body.auth-locked > main,
+body.auth-locked > section:not(#authGate):not(#introFilm) {
+  visibility: hidden !important;
+}
+.auth-gate {
+  background:
+    linear-gradient(100deg, rgba(2,3,8,.92) 0%, rgba(2,3,8,.55) 46%, rgba(2,3,8,.86) 100%),
+    radial-gradient(60% 70% at 25% 45%, rgba(40,72,112,.32), transparent 62%),
+    url("./assets/milky-way.webp") center 46% / cover no-repeat #020308;
+  backdrop-filter: none;
+}
+.auth-gate::after {
+  content: ""; position: fixed; z-index: -1; pointer-events: none;
+  right: -8%; top: 50%; bottom: auto; width: min(56vw, 760px); height: auto; aspect-ratio: 1;
+  transform: translateY(-50%);
+  background: url("./assets/black-hole.webp") center / contain no-repeat;
+  opacity: .45; filter: brightness(.7) saturate(.9); mix-blend-mode: screen;
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 52%, transparent 74%);
+  mask-image: radial-gradient(circle at 50% 50%, #000 52%, transparent 74%);
+  animation: auth-planet 18s ease-in-out infinite alternate;
+}
+@keyframes auth-planet {
+  from { transform: translateY(-50%) translate3d(0, 0, 0) scale(1); }
+  to { transform: translateY(-50%) translate3d(-1%, 1%, 0) scale(1.03); }
+}
+.auth-gate::before {
+  content: ""; position: fixed; z-index: -2; pointer-events: none;
+  inset: 0; border-radius: 0; width: auto; height: auto;
+  background: radial-gradient(60% 80% at 25% 45%, rgba(255,210,122,.05), transparent 65%);
+  filter: none; opacity: 1; animation: none;
+}
+
+/* 开屏 v4：电影画幅 + 三层次 + 底部功能条 */
+.intro-bars { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.intro-bars::before, .intro-bars::after {
+  content: ""; position: absolute; left: 0; right: 0; height: 7.5vh; background: #010207;
+}
+.intro-bars::before { top: 0; }
+.intro-bars::after { bottom: 0; }
+.intro-stage {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-height: 100vh; width: min(1180px, 90vw); padding: 12vh 0 9vh;
+}
+.intro-kicker { margin-bottom: 14px; }
+.intro-brand {
+  font-size: clamp(100px, 13.2vw, 176px);
+  letter-spacing: .07em; line-height: .96;
+  -webkit-text-stroke: .8px rgba(255,235,190,.2);
+  text-shadow: 0 0 90px rgba(255,190,100,.16);
+  animation: intro-brand-in 1.45s .12s cubic-bezier(.16,1,.3,1) both;
+}
+@keyframes intro-brand-in {
+  0% { opacity: 0; transform: scale(1.14); letter-spacing: .26em; filter: blur(10px); }
+  62% { opacity: 1; filter: blur(0); }
+  100% { opacity: 1; transform: scale(1); letter-spacing: .07em; filter: none; }
+}
+.intro-tagline {
+  margin: 22px 0 0; font-size: clamp(24px, 2.6vw, 36px);
+  color: #d8cbb2; letter-spacing: .14em;
+  animation: intro-up .8s 1.55s ease both;
+}
+.intro-stage::before {
+  content: ""; width: min(720px, 72vw); height: 1px; margin-top: 30px;
+  background: linear-gradient(90deg, transparent, rgba(255,210,122,.55), transparent);
+  opacity: 0; animation: intro-line 1s 1.35s ease both;
+}
+@keyframes intro-line { from { opacity: 0; transform: scaleX(.3); } to { opacity: 1; transform: scaleX(1); } }
+.intro-steps {
+  display: flex; width: min(980px, 88vw); margin: auto 0 0; gap: 0;
+  border-top: 1px solid rgba(255,255,255,.14);
+  box-shadow: 0 -1px 0 rgba(255,210,122,.08);
+}
+.intro-step {
+  position: relative; flex: 1; padding: 20px 22px 0;
+  border: 0; border-left: 1px solid rgba(255,255,255,.12);
+  border-radius: 0; background: none; backdrop-filter: none;
+  text-align: left; opacity: 0;
+  animation: intro-up .7s ease both;
+}
+.intro-step:first-child { border-left: 0; padding-left: 0; }
+.intro-step:nth-child(1) { animation-delay: 2.25s; }
+.intro-step:nth-child(2) { animation-delay: 2.34s; }
+.intro-step:nth-child(3) { animation-delay: 2.43s; }
+.intro-step b { display: block; margin: 0 0 8px; font: 11px/1 "IBM Plex Mono", monospace; letter-spacing: .3em; color: #9a8a68; }
+.intro-step span { display: block; font-size: clamp(22px, 2.2vw, 30px); font-weight: 500; color: #ffe6b8; letter-spacing: .04em; }
+.intro-step em { display: block; margin-top: 7px; font-style: normal; font-size: 14px; color: #9a9388; }
+.intro-foot {
+  margin: 26px 0 0; font-size: 15px; color: #9a9388; letter-spacing: .18em;
+  animation: intro-up .6s 3.35s ease both;
+}
+.intro-planet {
+  width: min(58vw, 820px); right: -8%; bottom: -16%;
+  opacity: .55; filter: brightness(.72) saturate(.86);
+  animation: intro-planet-drift 9s cubic-bezier(.16,1,.3,1) both;
+}
+@keyframes intro-planet-drift {
+  from { transform: translate3d(4%, 4%, 0) scale(1.08); opacity: .35; }
+  to { transform: translate3d(0, 0, 0) scale(1); opacity: .55; }
+}
+.intro-bg { animation: intro-kenburns 6.2s cubic-bezier(.16,1,.3,1) both; }
+@keyframes intro-kenburns {
+  from { transform: scale(1.17) translate3d(-1.5%, 1.6%, 0); filter: brightness(.38) saturate(.85) contrast(1.06); }
+  to { transform: scale(1.0) translate3d(0, 0, 0); filter: brightness(.52) saturate(.92) contrast(1.04); }
+}
+.intro-film::after { animation: intro-impact .34s 1.0s ease-out both; }
+@keyframes intro-impact { 0% { opacity: 0; } 12% { opacity: .16; } 100% { opacity: 0; } }
+
+/* 登录：让黑洞真正出现在玻璃后面 */
+.auth-gate { position: relative; }
+.auth-gate::after { z-index: 0; opacity: .42; }
+.auth-hero, .auth-panel { position: relative; z-index: 2; }
+.auth-hero-brand { -webkit-text-stroke: .6px rgba(255,235,190,.16); }
+
+/* 登录时彻底移除封面/页面其它层，避免透出白色区块 */
+body.auth-locked > *:not(#authGate):not(#introFilm) {
+  display: none !important;
+}
+
+/* 修复：v4 为伪元素层级加了 relative，导致登录门只覆盖内容高度 */
+.auth-gate {
+  position: fixed;
+  inset: 0;
+  overflow: auto;
+  z-index: 220;
+}

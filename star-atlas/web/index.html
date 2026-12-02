@@ -16,11 +16,63 @@
   } catch (e) {}
 </script>
 <link rel="stylesheet" href="./src/theme.css?v=14">
-<link rel="stylesheet" href="./src/cover.css?v=38">
+<link rel="stylesheet" href="./src/cover.css?v=66">
 <link rel="stylesheet" href="./src/atlas.css?v=15">
 <link rel="stylesheet" href="./src/companion.css?v=1">
 </head>
 <body class="page-cover" data-view="cover">
+<section class="intro-film" id="introFilm" hidden aria-label="可知星域介绍">
+  <div class="intro-bg" aria-hidden="true"></div>
+  <div class="intro-planet" aria-hidden="true"></div>
+  <div class="intro-bars" aria-hidden="true"></div>
+  <canvas class="intro-canvas" id="introCanvas" aria-hidden="true"></canvas>
+  <div class="intro-stage">
+    <p class="intro-kicker">NOOSPHERE · KNOWLEDGE ATLAS</p>
+    <h1 class="intro-brand">可知星域</h1>
+    <p class="intro-tagline">你读过的一切，正在形成一片星域</p>
+    <div class="intro-steps">
+      <div class="intro-step"><b>01</b><span>连接知乎</span><em>自动同步你的阅读记录</em></div>
+      <div class="intro-step"><b>02</b><span>生成画像</span><em>AI 看见你的知识偏好</em></div>
+      <div class="intro-step"><b>03</b><span>点亮星图</span><em>每篇文章，一颗星</em></div>
+    </div>
+    <p class="intro-foot">登录，开始你的星域</p>
+  </div>
+  <button class="intro-skip" id="introSkip" type="button">跳过开屏 →</button>
+</section>
+
+<section class="auth-gate" id="authGate" hidden>
+  <div class="auth-hero">
+    <p class="auth-hero-kicker">NOOSPHERE · 观测航站</p>
+    <h1 class="auth-hero-brand">可知星域</h1>
+    <p class="auth-hero-tagline">把读过的内容<br>变成一张会生长的星图</p>
+    <ul class="auth-hero-points">
+      <li>自动同步知乎阅读记录</li>
+      <li>AI 生成你的知识画像</li>
+      <li>每篇文章，变成一颗星</li>
+    </ul>
+  </div>
+  <div class="auth-panel">
+    <p class="auth-panel-kicker">观测航站 · 登录</p>
+    <h2 class="auth-title">先登录，再进入你的星域</h2>
+    <p class="auth-sub">登录后自动同步浏览记录，生成画像与专属星图。</p>
+    <div class="auth-tabs" role="tablist">
+      <button class="auth-tab on" id="authTabQr" type="button">扫码登录</button>
+      <button class="auth-tab" id="authTabPassword" type="button">账号密码</button>
+    </div>
+    <button class="auth-temp" id="authDemo" type="button">临时体验（演示数据，不用登录）</button>
+    <div class="auth-pane" id="authPaneQr">
+      <div class="auth-qr-box" id="authQrBox"><span>点击下方按钮获取知乎二维码</span></div>
+      <button class="auth-primary" id="authQrStart" type="button">获取二维码</button>
+    </div>
+    <form class="auth-pane" id="authPanePassword" hidden>
+      <label>知乎账号<input id="authAccount" autocomplete="username" placeholder="手机号 / 邮箱"></label>
+      <label>密码<input id="authPassword" type="password" autocomplete="current-password" placeholder="知乎密码"></label>
+      <button class="auth-primary" type="submit">登录</button>
+    </form>
+    <p class="auth-status" id="authStatus"></p>
+  </div>
+</section>
+
 
 <header class="topbar">
   <div class="topbar-left">
@@ -31,8 +83,7 @@
   </div>
 
   <div class="topbar-right">
-    <button class="topbar-workbench-btn" id="topWorkbenchBtn" type="button">数据工作台</button>
-
+    <button class="topbar-workbench-btn" id="topLogoutBtn" type="button" hidden>退出登录</button>
     <button class="theme-toggle info-btn" id="aboutBtn" type="button"
             aria-label="说明" aria-expanded="false" aria-controls="about">
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -55,7 +106,7 @@
 
     <div class="about" id="about" role="dialog" aria-label="说明" hidden>
       <p class="about-title">说明</p>
-      <p>在「数据工作台」登录知乎并同步浏览记录后，画像 Agent 会同步生成知识偏好画像，数据转换 Agent 会过滤网文与日常噪音并提炼知识点写入星球数据库。</p>
+      <p>登录后系统会自动同步你的浏览记录，画像 Agent 生成知识偏好画像，数据转换 Agent 过滤噪音并提炼知识点写入星球数据库。</p>
       <p>星图写入 Agent 实时监听星球数据库变动，自动按语义归并领域星系、按分支配色并按权重映射星球大小与亮度。点击封面星球即可进入三维星图。</p>
     </div>
   </div>
@@ -97,6 +148,9 @@
   <!-- 「开拓」探索模式黑暗迷雾覆盖层（独立叠加，不改动原版 galaxy.js） -->
   <canvas class="fog-canvas" id="fogCanvas" aria-hidden="true" hidden></canvas>
 
+  <!-- 星史：叙事层与点击捕获层（位于 HUD 之下，HUD 按钮仍可点） -->
+  <svg class="story-fx" id="storyFx" aria-hidden="true"></svg>
+
   <div class="galaxy-hud">
     <div class="galaxy-title-row">
       <h2 class="galaxy-eyebrow" id="galaxyEyebrow">可知星域</h2>
@@ -108,6 +162,7 @@
       <button class="galaxy-reset" id="galaxyReset" type="button">↺ 复位星图</button>
       <button class="galaxy-reset" id="galaxySwitchMapBtn" type="button">✦ 切换星图</button>
       <button class="galaxy-reset primary-pill" id="galaxyFrontierBtn" type="button">✦ 开拓新域</button>
+      <button class="galaxy-reset" id="galaxyStoryBtn" type="button" title="用一段科幻叙事回看你的浏览星图">✦ 星史</button>
     </div>
     <!-- 同大领域已点亮星域侦测到可「星域折叠」时，显示于切换星图正下方 -->
     <div class="galaxy-fold-row" id="galaxyFoldRow" hidden>
@@ -131,8 +186,7 @@
 
   <div class="galaxy-empty-overlay" id="galaxyEmpty" hidden>
     <p class="galaxy-empty-title" id="galaxyEmptyTitle">当前星图为空</p>
-    <p class="galaxy-empty-desc">前往数据工作台登录知乎并同步一次阅读数据后，星图写入 Agent 将自动为你构建星球与连线。</p>
-    <a class="galaxy-reset" id="galaxyConnectWorkbench" href="/workbench">前往数据工作台</a>
+    <p class="galaxy-empty-desc">登录并同步一次阅读数据后，星图写入 Agent 会自动为你构建星球与连线。</p>
     <button class="galaxy-reset" id="galaxyEmptyBack" type="button">← 返回</button>
   </div>
 
@@ -161,6 +215,25 @@
   </aside>
 
   <button class="galaxy-back" id="galaxyBack" type="button">← 返回</button>
+
+  <!-- 星史：播放前的情境卡 -->
+  <div class="story-prelude" id="storyPrelude" hidden>
+    <span class="story-prelude-kicker" id="storyPreludeKicker"></span>
+    <h2 id="storyPreludeTitle"></h2>
+    <p id="storyPreludeSub"></p>
+    <div class="story-prelude-lines" id="storyPreludeLines"></div>
+  </div>
+
+  <!-- 星史：星图下方的科幻叙事层 -->
+  <div class="story-bar top" aria-hidden="true"></div>
+  <div class="story-bar bottom" aria-hidden="true"></div>
+  <section class="story-dock" id="storyDock" hidden aria-live="polite">
+    <div class="story-meta"><span id="storyStep">01 / 10</span><span class="story-tools"><button class="story-pause" id="storyPause" type="button" aria-label="暂停">⏸</button><button class="story-close" id="storyClose" type="button" aria-label="结束星史">×</button></span></div>
+    <div class="story-progress"><i id="storyProgress"></i></div>
+    <div class="story-stage"><span class="story-act" id="storyAct"></span><span class="story-speaker" id="storySpeaker"></span></div>
+    <div class="story-text" id="storyText"></div>
+    <div class="story-foot"><span id="storyHint">自动播放 · 点击暂停</span><span class="story-mark">✦</span></div>
+  </section>
 
   <!-- 星图切换入口：展示全部子星图缩略图与所含细分领域星系，点击即可切换 -->
   <div class="explore-backdrop" id="subMapBackdrop" hidden></div>
@@ -432,6 +505,6 @@
   <div class="beam-popover" id="readerSelectionPopover" hidden></div>
 </section>
 
-<script type="module" src="./src/app-ui.js?v=41"></script>
+<script type="module" src="./src/app-ui.js?v=80"></script>
 </body>
 </html>

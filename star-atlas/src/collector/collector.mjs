@@ -135,6 +135,37 @@ export function createBrowserGateway(profileDirectory, channel = 'auto') {
         return null;
       }
     },
+    async getPageMeta() {
+      if (!context || !page || page.isClosed()) return { url: '', title: '' };
+      return { url: page.url(), title: await page.title().catch(() => '') };
+    },
+    async loginWithPassword({ account, password }) {
+      if (!context || !page || page.isClosed()) {
+        throw new HistoryError('浏览器会话未打开。', 409);
+      }
+      await page.goto('https://www.zhihu.com/signin', { waitUntil: 'domcontentloaded', timeout: 25_000 });
+      await page.waitForTimeout(1200);
+      // 切到「密码登录」标签
+      await page.evaluate(() => {
+        const nodes = [...document.querySelectorAll('div, button, span, a')];
+        const tab = nodes.find((el) => el.childElementCount === 0 && /密码登录/.test((el.textContent || '').trim()));
+        if (tab) tab.click();
+      }).catch(() => {});
+      await page.waitForTimeout(800);
+      const accountInput = page.locator('input[name="username"], input[autocomplete="username"], input[type="text"]').first();
+      const passwordInput = page.locator('input[type="password"]').first();
+      await accountInput.waitFor({ state: 'visible', timeout: 10_000 });
+      await passwordInput.waitFor({ state: 'visible', timeout: 10_000 });
+      await accountInput.fill(String(account || ''));
+      await passwordInput.fill(String(password || ''));
+      await page.evaluate(() => {
+        const buttons = [...document.querySelectorAll('button')];
+        const login = buttons.find((btn) => /登\s*录/.test(btn.textContent || ''));
+        if (login) login.click();
+      }).catch(() => {});
+      await page.waitForTimeout(6500);
+      return true;
+    },
     async request(requestPath, { optional = false, timeoutMs = 8000 } = {}) {
       if (!context || !page || page.isClosed()) {
         throw new HistoryError('请先打开专用浏览器并登录知乎。', 409);
@@ -847,6 +878,40 @@ export function createCollectorService({
     cachedDatasets = { history: [], likes: [], collections: [] };
   }
 
+  async function startPasswordLogin({ account, password } = {}) {
+    if (activeJob) throw new HistoryError('正在同步中，请稍后再发起登录。', 409);
+    if (!account || !password) throw new HistoryError('请填写知乎账号和密码。', 400);
+    openingLogin = true;
+    lastError = null;
+    try {
+      await gateway.open({ headless: true });
+      try {
+        const already = await fetchAccount(gateway);
+        boundAccount = already;
+        stopLoginPoller();
+        await notifyAccountResolved(already, 'zhihu');
+        onLoginState?.({ state: 'logged_in', account: already });
+        return { loggedIn: true, account: already };
+      } catch {
+        // 未登录，继续走账号密码
+      }
+      await gateway.loginWithPassword({ account, password });
+      try {
+        const accountInfo = await fetchAccount(gateway);
+        boundAccount = accountInfo;
+        stopLoginPoller();
+        await notifyAccountResolved(accountInfo, 'zhihu');
+        onLoginState?.({ state: 'logged_in', account: accountInfo });
+        return { loggedIn: true, account: accountInfo };
+      } catch {
+        lastError = '账号密码登录未完成：知乎可能要求验证码或短信验证，请改用扫码登录。';
+        return { loggedIn: false, waitingLogin: false, error: lastError };
+      }
+    } finally {
+      openingLogin = false;
+    }
+  }
+
   async function startQrLogin() {
     if (activeJob) throw new HistoryError('正在同步中，请稍后再发起扫码登录。', 409);
     openingLogin = true;
@@ -866,6 +931,14 @@ export function createCollectorService({
       }
       await gateway.gotoSignin();
       const qrDataUrl = await gateway.captureLoginQr();
+      if (!qrDataUrl) {
+        const meta = await gateway.getPageMeta?.().catch(() => null);
+        const blocked = /unhuman|安全验证|anticrawl/i.test(`${meta?.url || ''} ${meta?.title || ''}`);
+        lastError = blocked
+          ? '知乎触发了安全验证（当前网络/IP 被风控），扫码页无法加载。可以在服务器本机打开登录窗口完成验证，或使用账号密码。'
+          : '知乎登录页没有返回二维码，请稍后重试，或使用账号密码登录。';
+        return { loggedIn: false, waitingLogin: false, qrDataUrl: null, error: lastError };
+      }
       startLoginPoller();
       return { loggedIn: false, waitingLogin: true, qrDataUrl };
     } catch (error) {
@@ -968,6 +1041,7 @@ export function createCollectorService({
   return {
     openLoginWindow,
     startQrLogin,
+    startPasswordLogin,
     getQrSnapshot,
     logout,
     syncFromOAuthRecords,

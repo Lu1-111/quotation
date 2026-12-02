@@ -2331,7 +2331,7 @@ export function createGalaxy({
     ctx.save();
     ctx.translate(item.x, item.y);
     const alpha = (focus && !focus.isMainStar && !n.isMainStar && !highlight && !neighbors.get(focus.id)?.has(n.id) ? .65 : 1)
-      * item.returnVisibility * (1 - item.absorbProgress);
+      * item.returnVisibility * (1 - item.absorbProgress) * (n.dimmed ? .08 : 1);
     if (n.isMainStar) {
       stellarRenderer ||= createStellarRenderer(() => { lastOverlay = null; });
       ctx.globalAlpha = alpha;
@@ -3124,6 +3124,81 @@ export function createGalaxy({
     return false;
   }
 
+  function setNodeDimmed(id, dimmed = true) {
+    const node = nodeById.get(id);
+    if (node) node.dimmed = Boolean(dimmed);
+  }
+
+  // 围绕当前主视角星球做一个小角度转头，看向关联星球，但主星不离开画面。
+  function orbitTowardNodeById(id, maxAngle = 0.5) {
+    const target = nodeById.get(id);
+    const anchor = selected;
+    if (!target || !anchor) return false;
+    const pivot = anchor.orbitPos || skyOrigin;
+    const tp = target.orbitPos || target.pos;
+    const toAngle = Math.atan2(tp.x - pivot.x, tp.z - pivot.z);
+    const camAngle = Math.atan2(camera.x - pivot.x, camera.z - pivot.z);
+    let delta = Math.atan2(Math.sin(toAngle - camAngle), Math.cos(toAngle - camAngle));
+    delta = Math.max(-maxAngle, Math.min(maxAngle, delta));
+    if (Math.abs(delta) < 0.01) return false;
+    const oldYaw = camera.yaw;
+    const oldPitch = camera.pitch;
+    camera.yaw += delta;
+    const px = camera.x - pivot.x, py = camera.y - pivot.y, pz = camera.z - pivot.z;
+    const x = px * Math.cos(oldYaw) - pz * Math.sin(oldYaw);
+    const z = px * Math.sin(oldYaw) + pz * Math.cos(oldYaw);
+    const y = py * Math.cos(oldPitch) + z * Math.sin(oldPitch);
+    const depth = z * Math.cos(oldPitch) - py * Math.sin(oldPitch);
+    const rotated = y * Math.sin(camera.pitch) + depth * Math.cos(camera.pitch);
+    const to = {
+      ...camera,
+      x: pivot.x + x * Math.cos(camera.yaw) + rotated * Math.sin(camera.yaw),
+      y: pivot.y + y * Math.cos(camera.pitch) - depth * Math.sin(camera.pitch),
+      z: pivot.z - x * Math.sin(camera.yaw) + rotated * Math.cos(camera.yaw),
+    };
+    cameraReturn = { start: performance.now(), duration: reduceMotion.matches ? 1 : 1200, from: { ...camera }, to, tracking: null };
+    return true;
+  }
+
+  // 让镜头绕主星缓慢自转（星史用），主星始终在画面中心。
+  function orbitBy(deltaYaw) {
+    if (!deltaYaw) return;
+    const pivot = skyOrigin;
+    const oldYaw = camera.yaw;
+    const oldPitch = camera.pitch;
+    camera.yaw += deltaYaw;
+    const px = camera.x - pivot.x, py = camera.y - pivot.y, pz = camera.z - pivot.z;
+    const x = px * Math.cos(oldYaw) - pz * Math.sin(oldYaw);
+    const z = px * Math.sin(oldYaw) + pz * Math.cos(oldYaw);
+    const y = py * Math.cos(oldPitch) + z * Math.sin(oldPitch);
+    const depth = z * Math.cos(oldPitch) - py * Math.sin(oldPitch);
+    const rotated = y * Math.sin(camera.pitch) + depth * Math.cos(camera.pitch);
+    camera.x = pivot.x + x * Math.cos(camera.yaw) + rotated * Math.sin(camera.yaw);
+    camera.y = pivot.y + y * Math.cos(camera.pitch) - depth * Math.sin(camera.pitch);
+    camera.z = pivot.z - x * Math.sin(camera.yaw) + rotated * Math.cos(camera.yaw);
+  }
+
+  function setCameraPose(pose) {
+    if (!pose) return;
+    Object.assign(camera, pose);
+    cameraReturn = null;
+  }
+
+  function getCameraPose() {
+    return { ...camera };
+  }
+
+  function flyToPose(pose, duration = 900) {
+    if (!pose) return;
+    cameraReturn = { start: performance.now(), duration: reduceMotion.matches ? 1 : duration, from: { ...camera }, to: { ...pose }, tracking: null };
+  }
+
+  function clearSelection() {
+    selected = null;
+    hovered = null;
+    if (card) card.hidden = true;
+  }
+
   function setGraphData(liveNodes, options = {}) {
     rebuildGraphState(liveNodes, { live: true, publicMode: false, ...options });
   }
@@ -3244,6 +3319,13 @@ export function createGalaxy({
     setPublicGraphData,
     setKnowledgeMap,
     selectNodeById,
+    orbitTowardNodeById,
+    orbitBy,
+    setCameraPose,
+    getCameraPose,
+    flyToPose,
+    setNodeDimmed,
+    clearSelection,
     inspectNodeById: (id, band = 'white') => {
       const node = nodeById.get(id);
       if (!node) return;

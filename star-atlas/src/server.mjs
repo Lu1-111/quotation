@@ -1,7 +1,8 @@
 // Star Atlas 服务入口（主服务默认监听 http://127.0.0.1:3300，自动按需挂载 3000 端口知乎 OAuth 回调桥接）
 import { createStarAtlasApp } from './app.mjs';
 
-const HOST = process.env.STAR_ATLAS_HOST || '127.0.0.1';
+const HOST = process.env.STAR_ATLAS_HOST || '0.0.0.0';
+const DISPLAY_HOST = HOST === '0.0.0.0' ? '127.0.0.1' : HOST;
 // 注意：父目录 .env 中的 PORT=3000 专用于知乎官方 OAuth 回调，主服务固定使用 STAR_ATLAS_PORT（默认 3300）
 const PORT = Number(process.env.STAR_ATLAS_PORT || 3300);
 
@@ -11,9 +12,10 @@ const app = await createStarAtlasApp({
 });
 
 app.server.listen(PORT, HOST, async () => {
-  const origin = `http://${HOST}:${PORT}`;
+  const origin = `http://${DISPLAY_HOST}:${PORT}`;
   const bridgeOrigin = await app.startOAuthBridge(origin);
   console.log(`[Star Atlas] 工作台入口：${origin}/workbench`);
+  if (HOST === '0.0.0.0') console.log(`[Star Atlas] 局域网访问： http://<本机局域网IP>:${PORT}/`);
   console.log(`[Star Atlas] 星图首页：  ${origin}/`);
   if (app.zhihuOAuth.configured) {
     console.log(

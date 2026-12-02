@@ -1,0 +1,23 @@
+[
+  {
+    "file": "synthwave-4k.mp3",
+    "title": "Synthwave 4K",
+    "bpm": 88,
+    "gain": 0.13,
+    "credit": "OpenGameArt (Synthwave 4K)"
+  },
+  {
+    "file": "beyond-the-stars.mp3",
+    "title": "Beyond the Stars (Ambient)",
+    "bpm": 64,
+    "gain": 0.15,
+    "credit": "OpenGameArt (Beyond the Stars Ambient)"
+  },
+  {
+    "file": "through-space.mp3",
+    "title": "Through Space",
+    "bpm": 60,
+    "gain": 0.16,
+    "credit": "OpenGameArt (Through Space)"
+  }
+]

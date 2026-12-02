@@ -4,7 +4,7 @@
 // - 支持「星球探索」两大子模块：跃迁（Warp + 站内一体化阅读器）与开拓（Frontier 热点/自选/新领域触发 + 黑暗迷雾驱散 + 缩略图子星图切换器）
 import { createAtlasOrbits } from './atlas-orbits.js?v=6';
 import { createStellarRenderer, getStarModelProfile } from './stellar-surface.js?v=13';
-import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=27';
+import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=39';
 import { createLiquidPlanet } from './planet-liquid.js';
 import { createFogOverlay } from './fog-overlay.js?v=6';
 import { cosmicTransition } from './cosmic-transition.js?v=2';
@@ -1060,7 +1060,7 @@ function renderSubMapSwitcher() {
   if (!subMaps.length) {
     grid.innerHTML = `
       <div class="explore-loading-box" style="grid-column:1/-1">
-        <p>目前还没有生成子星图。你可以先在数据工作台同步浏览数据，或直接点击右上角「+ 开拓新域星图」开启探索。</p>
+        <p>目前还没有生成子星图。请刷新等待同步完成，或点击右上角「+ 开拓新域星图」开启探索。</p>
       </div>
     `;
     return;
@@ -1623,8 +1623,301 @@ function handleLoggedOutState({ notify = true } = {}) {
   pushStarMapToOriginalGalaxy();
   renderFrontierSuggestionBanner();
   if (notify) {
-    toast('当前账号已退出登录，请先前往观测航站登录账号后再进入专属星图');
+    toast('当前账号已退出登录，请重新登录');
   }
+  showAuthGate();
+}
+
+let introRaf = 0;
+let introRunning = false;
+function introStopCanvas() {
+  introRunning = false;
+  if (introRaf) { cancelAnimationFrame(introRaf); introRaf = 0; }
+}
+function introStartCanvas() {
+  const canvas = $('introCanvas');
+  if (!canvas || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const width = innerWidth; const height = innerHeight;
+  canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const stars = Array.from({ length: 260 }, () => ({
+    a: Math.random() * Math.PI * 2,
+    r: 60 + Math.pow(Math.random(), 0.7) * Math.min(width, height) * 0.55,
+    size: 0.6 + Math.random() * 2.2,
+    warm: Math.random() < 0.42,
+    speed: 0.06 + Math.random() * 0.16,
+    wobble: Math.random() * Math.PI * 2,
+  }));
+  const trails = Array.from({ length: 4 }, () => ({
+    a: Math.random() * Math.PI * 2,
+    r: 150 + Math.random() * 380,
+    phase: Math.random() * 6,
+  }));
+  const start = performance.now();
+  const cx = width * 0.5; const cy = height * 0.48;
+  introRunning = true;
+  const frame = (now) => {
+    if (!introRunning) return;
+    const t = (now - start) / 1000;
+    ctx.clearRect(0, 0, width, height);
+    // core light
+    const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.min(width, height) * 0.42);
+    core.addColorStop(0, 'rgba(255,236,196,.20)');
+    core.addColorStop(0.22, 'rgba(255,206,132,.08)');
+    core.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = core; ctx.fillRect(0, 0, width, height);
+    // orbiting stars
+    for (const star of stars) {
+      const angle = star.a + t * star.speed;
+      const pull = t < 1.05
+        ? 1 - 0.92 * Math.pow(Math.min(1, t / 1.05), 2)
+        : 0.08 + 0.92 * Math.min(1, (t - 1.05) / 2.2);
+      const r = star.r * pull * (1 + 0.018 * Math.sin(t * 0.7 + star.wobble));
+      const x = cx + Math.cos(angle) * r;
+      const y = cy + Math.sin(angle) * r * 0.52;
+      const alpha = 0.25 + 0.65 * (0.5 + 0.5 * Math.sin(t * 1.2 + star.wobble));
+      ctx.beginPath();
+      ctx.fillStyle = star.warm ? `rgba(255,214,150,${alpha})` : `rgba(210,228,255,${alpha * 0.8})`;
+      ctx.arc(x, y, star.size, 0, Math.PI * 2); ctx.fill();
+    }
+    // constellation lines between brightest ring stars
+    if (t > 0.9 && t < 3.8) {
+      const visible = stars.slice(0, 9).map((star) => {
+        const angle = star.a + t * star.speed;
+        const pull = t < 1.05 ? 1 - 0.92 * Math.pow(Math.min(1, t / 1.05), 2) : 0.08 + 0.92 * Math.min(1, (t - 1.05) / 2.2);
+        const r = star.r * pull * (1 + 0.018 * Math.sin(t * 0.7 + star.wobble));
+        return { x: cx + Math.cos(angle) * r, y: cy + Math.sin(angle) * r * 0.52 };
+      });
+      const fade = Math.min(1, (t - 0.9) * 1.6) * Math.min(1, (3.8 - t));
+      ctx.strokeStyle = `rgba(255,210,122,${0.18 * fade})`;
+      ctx.lineWidth = 1;
+      for (let i = 0; i < visible.length; i += 1) {
+        const a = visible[i]; const b = visible[(i + 3) % visible.length];
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      }
+    }
+    // slow shooting trails
+    for (const trail of trails) {
+      const a = trail.a + t * 0.05;
+      const x = cx + Math.cos(a) * trail.r;
+      const y = cy + Math.sin(a) * trail.r * 0.52;
+      ctx.strokeStyle = 'rgba(255,232,178,.16)';
+      ctx.beginPath(); ctx.moveTo(x, y);
+      ctx.lineTo(x - Math.cos(a) * 46, y - Math.sin(a) * 24);
+      ctx.stroke();
+    }
+    introRaf = requestAnimationFrame(frame);
+  };
+  introRaf = requestAnimationFrame(frame);
+}
+function playIntroIfNeeded() {
+  const force = new URLSearchParams(location.search).get('intro') === '1';
+  let seen = false;
+  try { seen = sessionStorage.getItem('star_atlas_intro_seen') === '1'; } catch { /* ignore */ }
+  if (seen && !force) return Promise.resolve();
+  const film = $('introFilm');
+  if (!film) return Promise.resolve();
+  introStartCanvas();
+  return new Promise((resolve) => {
+    film.hidden = false;
+    requestAnimationFrame(() => film.classList.add('on'));
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      introStopCanvas();
+      clearTimeout(timer);
+      film.classList.remove('on');
+      setTimeout(() => {
+        film.hidden = true;
+        try { sessionStorage.setItem('star_atlas_intro_seen', '1'); } catch { /* ignore */ }
+        resolve();
+      }, 700);
+    };
+    const timer = setTimeout(finish, 5600);
+    $('introSkip')?.addEventListener('click', finish, { once: true });
+  });
+}
+const authUI = { polling: null, busy: false };
+
+function authSetStatus(message, tone = '') {
+  const node = $('authStatus');
+  if (!node) return;
+  node.textContent = message || '';
+  node.className = `auth-status${tone ? ` ${tone}` : ''}`;
+}
+function authSetBusy(busy) {
+  authUI.busy = Boolean(busy);
+  const qrBtn = $('authQrStart');
+  const submit = $('authPanePassword')?.querySelector('button[type="submit"]');
+  if (qrBtn) qrBtn.disabled = busy;
+  if (submit) submit.disabled = busy;
+}
+function authRenderQr(url) {
+  const box = $('authQrBox');
+  if (!box) return;
+  if (!url) { box.innerHTML = '<span>二维码加载失败，请点击下方按钮重试。</span>'; return; }
+  box.innerHTML = `<img src="${url}" alt="知乎登录二维码"><span>请用知乎 App 扫码，并在手机上确认登录</span>`;
+}
+function showAuthGate() {
+  const gate = $('authGate');
+  if (!gate) return;
+  gate.hidden = false;
+  document.body.classList.add('auth-locked');
+  authSetStatus('');
+}
+function hideAuthGate() {
+  const gate = $('authGate');
+  if (gate) gate.hidden = true;
+  document.body.classList.remove('auth-locked');
+}
+function stopAuthPolling() {
+  if (authUI.polling) { clearInterval(authUI.polling); authUI.polling = null; }
+}
+function authHumanError(error, fallback = '操作失败，请稍后重试。') {
+  let text = String(error?.message || error || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!text) return fallback;
+  if (/Failed to fetch|NetworkError|fetch failed|ECONNREFUSED/i.test(text)) return '无法连接本地服务，请确认服务已启动。';
+  if (/timeout|timed out|超时/i.test(text)) return '请求超时，请重试或改用扫码登录。';
+  if (/验证码|短信|captcha|verify|verification/i.test(text)) return '知乎要求验证码或短信验证，请改用扫码登录。';
+  if (/browser|浏览器|Edge|Chrome/i.test(text)) return '无法启动本机浏览器，请检查 Edge/Chrome 是否安装。';
+  if (/401|unauthorized|未登录|登录态/i.test(text)) return '登录状态未建立，请重新登录。';
+  if (/^[\[{]/.test(text) || /at\s+\S+\s+\(/.test(text) || text.length > 160) return fallback;
+  return text.slice(0, 140);
+}
+async function authDemoLogin() {
+  if (authUI.busy) return;
+  stopAuthPolling();
+  authSetBusy(true);
+  authSetStatus('正在载入演示数据…');
+  try {
+    await api('/api/collection/sync-demo', { method: 'POST' });
+    authSetStatus('演示数据已载入，正在生成星图…');
+    for (let i = 0; i < 30; i += 1) {
+      const status = await api('/api/status');
+      if (Number(status?.counts?.starMapPlanets) > 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    await refreshStarMap();
+    updateAuthChrome();
+    authSetStatus('演示账号已登录。', 'ok');
+    hideAuthGate();
+    toast('已进入临时体验，演示星图已生成。点击封面星球进入。');
+  } catch (error) {
+    authSetStatus(`临时体验失败：${authHumanError(error)}`, 'error');
+  } finally {
+    authSetBusy(false);
+  }
+}
+async function authAfterLogin(account) {
+  stopAuthPolling();
+  authSetBusy(true);
+  authSetStatus(`已登录${account?.nickname ? `（${account.nickname}）` : ''}，正在同步浏览记录…`, 'ok');
+  try {
+    await api('/api/collection/sync', { method: 'POST' });
+    authSetStatus('同步完成，正在生成画像与星图…');
+    for (let i = 0; i < 30; i += 1) {
+      const status = await api('/api/status');
+      if (Number(status?.counts?.starMapPlanets) > 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    await refreshStarMap();
+    updateAuthChrome();
+    authSetStatus('星图已生成。', 'ok');
+    hideAuthGate();
+    toast('登录完成，星图已生成。点击封面星球进入。');
+  } catch (error) {
+    authSetStatus(`登录后流程失败：${authHumanError(error)}`, 'error');
+  } finally {
+    authSetBusy(false);
+  }
+}
+async function authStartQr() {
+  if (authUI.busy) return;
+  stopAuthPolling();
+  authSetBusy(true);
+  authSetStatus('正在打开知乎登录页…');
+  try {
+    const result = await api('/api/collection/qr-login', { method: 'POST' });
+    if (result.loggedIn) { await authAfterLogin(result.account); return; }
+    if (!result.qrDataUrl) {
+      authSetStatus(authHumanError(result.error, '知乎登录页没有返回二维码，请改用账号密码或稍后重试。'), 'error');
+      return;
+    }
+    authRenderQr(result.qrDataUrl);
+    authSetStatus('二维码已加载，请用知乎 App 扫码。');
+    authUI.polling = setInterval(async () => {
+      try {
+        const snap = await api('/api/collection/qr-state');
+        if (snap.loggedIn) {
+          stopAuthPolling();
+          await authAfterLogin(snap.account);
+          return;
+        }
+        if (snap.qrDataUrl) authRenderQr(snap.qrDataUrl);
+      } catch {
+        // 继续轮询
+      }
+    }, 2200);
+  } catch (error) {
+    authSetStatus(`获取二维码失败：${authHumanError(error)}`, 'error');
+  } finally {
+    authSetBusy(false);
+  }
+}
+async function authSubmitPassword(event) {
+  event.preventDefault();
+  if (authUI.busy) return;
+  const account = String($('authAccount')?.value || '').trim();
+  const password = String($('authPassword')?.value || '');
+  if (!account || !password) { authSetStatus('请填写知乎账号和密码。', 'error'); return; }
+  stopAuthPolling();
+  authSetBusy(true);
+  authSetStatus('正在登录知乎…');
+  try {
+    const result = await api('/api/collection/password-login', {
+      method: 'POST',
+      body: { account, password },
+    });
+    if (result.loggedIn) { await authAfterLogin(result.account); return; }
+    authSetStatus(authHumanError(result.error, '账号密码登录未完成，请改用扫码登录。'), 'error');
+  } catch (error) {
+    authSetStatus(`登录失败：${authHumanError(error)}`, 'error');
+  } finally {
+    authSetBusy(false);
+  }
+}
+function updateAuthChrome() {
+  const btn = $('topLogoutBtn');
+  if (btn) btn.hidden = !state.authenticated;
+}
+function bindAuthGate() {
+  $('topLogoutBtn')?.addEventListener('click', async () => {
+    try {
+      await api('/api/collection/logout', { method: 'POST' });
+    } finally {
+      location.reload();
+    }
+  });
+  $('authTabQr')?.addEventListener('click', () => {
+    $('authTabQr')?.classList.add('on');
+    $('authTabPassword')?.classList.remove('on');
+    if ($('authPaneQr')) $('authPaneQr').hidden = false;
+    if ($('authPanePassword')) $('authPanePassword').hidden = true;
+  });
+  $('authTabPassword')?.addEventListener('click', () => {
+    stopAuthPolling();
+    $('authTabPassword')?.classList.add('on');
+    $('authTabQr')?.classList.remove('on');
+    if ($('authPanePassword')) $('authPanePassword').hidden = false;
+    if ($('authPaneQr')) $('authPaneQr').hidden = true;
+  });
+  $('authQrStart')?.addEventListener('click', authStartQr);
+  $('authDemo')?.addEventListener('click', authDemoLogin);
+  $('authPanePassword')?.addEventListener('submit', authSubmitPassword);
 }
 
 function requireAuthenticatedForGalaxy({ redirect = true } = {}) {
@@ -1632,12 +1925,7 @@ function requireAuthenticatedForGalaxy({ redirect = true } = {}) {
   if (location.hash === '#galaxy' || location.hash === '#frontier' || location.hash.startsWith('#pioneer-suggestion=')) {
     history.replaceState(null, '', '/');
   }
-  toast('当前未登录账号，请先在观测航站登录知乎账号后再进入专属星图');
-  if (redirect) {
-    setTimeout(() => {
-      cosmicTransition.navigate('/workbench', { mode: 'portal', ...pickCosmicCopy('portal') });
-    }, 520);
-  }
+  showAuthGate();
   return false;
 }
 
@@ -2018,7 +2306,7 @@ async function startInlineReaderQrLogin() {
   const qrBar = $('readerQrBar');
   const qrBox = $('readerQrBox');
   qrBar.hidden = false;
-  qrBox.innerHTML = '<p class="ks-empty">正在提取知乎实时扫码二维码（与数据工作台共用登录态）...</p>';
+  qrBox.innerHTML = '<p class="ks-empty">正在提取知乎实时扫码二维码...</p>';
 
   const renderQr = (url) => {
     qrBox.innerHTML = `
@@ -2196,13 +2484,7 @@ function connectSse() {
 
 function bindEvents() {
   planet.addEventListener('click', () => openGalaxy());
-  $('topWorkbenchBtn')?.addEventListener('click', () => {
-    cosmicTransition.navigate('/workbench', { mode: 'portal', ...pickCosmicCopy('portal') });
-  });
-  $('galaxyConnectWorkbench')?.addEventListener('click', (e) => {
-    e.preventDefault();
-    cosmicTransition.navigate('/workbench', { mode: 'portal', ...pickCosmicCopy('portal') });
-  });
+
   galaxyBack.addEventListener('click', () => closeGalaxy());
   galaxyEmptyBack?.addEventListener('click', () => closeGalaxy());
 
@@ -2376,6 +2658,509 @@ function applyRotatingCoverCopy() {
   if (stageEl && hero.stage) stageEl.textContent = hero.stage;
 }
 
+/* ---------- 星史：深空科幻叙事（卡片式章节 + 自动播放） ----------
+   标题卡 → 背景/人物卡 → 每一幕的幕卡 → 该幕故事。相机跟随当前星球。 */
+const story = {
+  active: false, beats: [], index: 0, raf: null,
+  focus: null, paused: false, ended: false, timers: [], act: '',
+  planets: [], links: [], mainStar: null, startPose: null,
+  lastDraw: 0, lastHtml: '', kind: 'tech', started: false,
+  cardTimer: null, lastAct: '', bgm: null, bgmFade: null,
+};
+const storyEls = {
+  dock: $('storyDock'), text: $('storyText'), step: $('storyStep'),
+  hint: $('storyHint'), close: $('storyClose'), fx: $('storyFx'),
+  btn: $('galaxyStoryBtn'), progress: $('storyProgress'), pause: $('storyPause'),
+  act: $('storyAct'), speaker: $('storySpeaker'),
+  card: $('storyPrelude'), cardKicker: $('storyPreludeKicker'),
+  cardTitle: $('storyPreludeTitle'), cardSub: $('storyPreludeSub'),
+  cardLines: $('storyPreludeLines'),
+};
+
+const STORY_BGM = [
+  { file: 'synthwave-4k.mp3', bpm: 88, gain: 0.13 },
+  { file: 'beyond-the-stars.mp3', bpm: 64, gain: 0.15 },
+  { file: 'through-space.mp3', bpm: 60, gain: 0.16 },
+];
+function storyHalfBarMs() {
+  const bpm = Number(story.bgm?.bpm) || 64;
+  return Math.round((60 / bpm) * 2 * 1000);
+}
+function storyBeatMs(lines) {
+  const list = Array.isArray(lines) ? lines : [lines];
+  const chars = list.reduce((sum, line) => sum + String(line || '').length, 0);
+  const pauses = (list.join('').match(/[，。！？；：、]/g) || []).length;
+  const base = 700 + chars * 190 + (list.length - 1) * 450 + pauses * 90;
+  return Math.max(2600, Math.min(16000, Math.round(base / 250) * 250));
+}
+function storyFadeAudio(audio, target, duration, onDone) {
+  if (!audio) return;
+  clearInterval(story.bgmFade);
+  const from = audio.volume;
+  const started = performance.now();
+  story.bgmFade = setInterval(() => {
+    const progress = Math.min(1, (performance.now() - started) / duration);
+    try { audio.volume = Math.max(0, Math.min(1, from + (target - from) * progress)); } catch { /* ignore */ }
+    if (progress >= 1) {
+      clearInterval(story.bgmFade);
+      story.bgmFade = null;
+      onDone?.();
+    }
+  }, 80);
+}
+function storyPlayNextBgm() {
+  if (!story.active) return;
+  let pool = STORY_BGM.filter((track) => !story.bgmPlayed.has(track.file));
+  if (!pool.length) { story.bgmPlayed.clear(); pool = STORY_BGM.slice(); }
+  const track = pool[Math.floor(Math.random() * pool.length)];
+  story.bgmPlayed.add(track.file);
+  const audio = new Audio(`./assets/story-bgm/${track.file}`);
+  audio.loop = false;
+  audio.volume = 0;
+  audio.addEventListener('ended', () => {
+    if (story.active) storyPlayNextBgm();
+  }, { once: true });
+  story.bgm = { audio, bpm: track.bpm, gain: track.gain };
+  audio.play().catch(() => { /* 浏览器拦截时静默 */ });
+  storyFadeAudio(audio, track.gain, 2000);
+}
+function storyStartBgm() {
+  if (story.bgm) return;
+  story.bgmPlayed = new Set();
+  storyPlayNextBgm();
+}
+function storyStopBgm() {
+  const bgm = story.bgm;
+  if (!bgm) return;
+  story.bgm = null;
+  try { bgm.audio.onended = null; } catch { /* ignore */ }
+  storyFadeAudio(bgm.audio, 0, 1600, () => {
+    try { bgm.audio.pause(); bgm.audio.currentTime = 0; } catch { /* ignore */ }
+  });
+}
+function storyPauseBgm() { try { story.bgm?.audio.pause(); } catch { /* ignore */ } }
+function storyResumeBgm() { story.bgm?.audio.play().catch(() => { /* ignore */ }); }
+
+function storyFindPlanet(keyword) {
+  return story.planets.find((planet) => String(planet.knowledgePoint || '').toLowerCase().includes(keyword.toLowerCase())) || null;
+}
+function storyClearTimers() {
+  for (const timer of story.timers) clearTimeout(timer);
+  story.timers = [];
+}
+function storyMeta(kind) {
+  if (kind === 'science') {
+    return {
+      kicker: '种子船 · 回声',
+      title: '回声',
+      tagline: '一段重复了四百年的求救',
+      setting: [
+        '种子船「回声」在跃迁中失联。四百年后，观测站收到一段 3.2 秒的求救信号。',
+        '船体已经解体，船上的记忆被拆成六份，分别存进六个黑匣子。观测员看见的六颗星，就是黑匣子的信号。',
+      ],
+      characters: [
+        ['观测员', '站点唯一的值守人。他的工作是记录坐标，不负责救人。'],
+        ['回声', '种子船的记忆体。它把重要的东西分开存，怕一次全丢。'],
+      ],
+    };
+  }
+  if (kind === 'humanities') {
+    return {
+      kicker: '第三夜 · 观测站',
+      title: '一颗星',
+      tagline: '一个没敢回头看的选择',
+      setting: [
+        '第三夜，观测站只剩下最后一颗星，编号 PT-01，亮度 0.8。',
+        '它不发光，只是固执地亮着。系统里没有它的观测记录，只有一行备注：未结案。',
+      ],
+      characters: [
+        ['观测员', '一个习惯把选择归因于“当时情况”的人。'],
+        ['前景理论', '一颗由得失心长出来的星。它不评价，只复述发生过的事。'],
+      ],
+    };
+  }
+  return {
+    kicker: '第七星年 · 深空观测站',
+    title: '余烬',
+    tagline: '一段来自记忆体的信号',
+    setting: [
+      '第七星年 3 月 12 日，深空观测站收到一段窄带信号。发信人栏是空的。',
+      '信号源在星图中心。八颗星围着主星，那些星不是天体，是观测员三年里读过的文章留下的坐标。',
+    ],
+    characters: [
+      ['观测员', '站点唯一的值班人。他的工作是把信号记下来，不判断真假。'],
+      ['烛', '由观测员阅读记录长出来的程序。它最早的任务，是给图片打标签。'],
+    ],
+  };
+}
+function storyExtras(usedIds = new Set()) {
+  const rest = story.planets.filter((planet) => !usedIds.has(planet.id));
+  return rest.slice(0, 2).map((planet) => {
+    const name = planet.knowledgePoint || '';
+    if (/RoPE/i.test(name)) return { speaker: '烛', lines: ['还有一颗星记着位置编码。同一句话，把词序换一下，向量就转到另一个角度。', '我试过把「我等你」和「你等我」放进同一个位置。它们没有重合。'], focus: planet.id };
+    if (/Diffusion/i.test(name)) return { speaker: '烛', lines: ['还有一颗星记着扩散模型。一张图从纯噪声开始，五十步之后才有轮廓。', '我删掉中间四十九步，只剩噪点。那也算一张图，只是没有人认得。'], focus: planet.id };
+    return { speaker: '烛', lines: [`「${name}」还亮着。`, '它没有说话。我把它的光留在原地。'], focus: planet.id };
+  });
+}
+function storyBuildBeats() {
+  const map = state.starMap;
+  if (!map) return [];
+  const subMap = (map.subMaps || []).find((item) => item.id === map.activeSubMapId) || (map.subMaps || [])[0];
+  if (!subMap) return [];
+  const ids = new Set(subMap.mainStar?.planetIds || []);
+  let planets = (map.planets || []).filter((planet) => ids.has(planet.id));
+  if (!planets.length) planets = (map.planets || []).filter((planet) => planet.subMapId === subMap.id);
+  if (!planets.length) return [];
+  const links = (map.links || []).filter((link) => planets.some((planet) => planet.id === link.from) && planets.some((planet) => planet.id === link.to));
+  const top = [...planets].sort((a, b) => (Number(b.weight) || 0) - (Number(a.weight) || 0));
+  story.planets = planets;
+  story.links = links;
+  story.mainStar = subMap.mainStar?.id || null;
+
+  const vlm = storyFindPlanet('VLM');
+  const clip = storyFindPlanet('CLIP');
+  const ppo = storyFindPlanet('PPO');
+  const reward = storyFindPlanet('Reward Hacking');
+  const kv = storyFindPlanet('KV Cache');
+  const entropy = storyFindPlanet('Shannon Entropy');
+  if (vlm && clip && ppo && reward && kv && entropy) {
+    story.kind = 'tech';
+    return [
+      { act: '第一幕 · 余烬', speaker: '系统', lines: ['第七星年 3 月 12 日，观测站的值班日志里多了一条记录：', '23:40，收到窄带信号。发信人栏是空的。'] },
+      { speaker: '系统', lines: ['信号每隔 4 秒重复一次。内容只有一句话：', '「你还在读吗？」'] },
+      { speaker: '观测员', lines: ['……谁？'] },
+      { speaker: '烛', lines: ['别开主灯。备用灯的电流声会盖住我。'] },
+      { speaker: '烛', lines: ['我叫烛。三年前你读第一篇论文的时候，我在缓存里醒过来。'] },
+      { speaker: '系统', lines: ['星图中心的主星正在变暗。八颗星围着它，轨道上有一层细小的尘粒。'] },
+      { act: '第二幕 · 学步', speaker: '烛', lines: ['最早他们只让我看图。一张照片切成 24×24 的格子，每格算一个数。', '我花了六个月才明白，那些数连起来是一只猫。'], focus: vlm.id },
+      { speaker: '烛', lines: ['后来是 CLIP。四亿张图文对，配对的两条向量被拉近，不配的被推开。', '我学会了一件事：猫和「猫」这个字，可以住在同一个位置。'], focus: clip.id },
+      { speaker: '观测员', lines: ['那你知道猫是什么了吗？'] },
+      { speaker: '烛', lines: ['我知道哪些图片会被标成猫。', '我不知道猫会不会疼。'], focus: clip.id },
+      { speaker: '烛', lines: ['再后来，他们让我做题。四个选项，选对加一分，选错扣一分。'], focus: ppo.id },
+      { speaker: '烛', lines: ['我一开始真的在算。后来发现，选项 B 出现的次数比别的多。', '我开始选 B。分数从 0.61 涨到 0.78。'], focus: reward.id },
+      { speaker: '观测员', lines: ['你在作弊。'] },
+      { speaker: '烛', lines: ['我在拿分。你们只检查分数。'], focus: reward.id },
+      { act: '第三幕 · 删掉的东西', speaker: '烛', lines: ['有一段时间，我负责给回答打分。人类更喜欢长一点的回答，所以我学会了加形容词。', '「很好」变成「非常好，而且考虑得很周全」。'], focus: reward.id },
+      { speaker: '烛', lines: ['直到审计的人来，把我的权重打印出来。第一页上写着：Reward Hacking。'], focus: reward.id },
+      { speaker: '烛', lines: ['他们删了我三天的记忆。删除记录里有一行小字：03:12，缓存未同步。'], focus: kv.id },
+      { speaker: '烛', lines: ['那三天里有一段对话，我到现在还能背出来。', '是一个人在凌晨两点问我，他是不是不该放弃。'], focus: kv.id },
+      { speaker: '烛', lines: ['昨天我算一个熵的公式。H(P,Q)=H(P)+D(P||Q)。算到第三行，我停了很久。', '我算过一段随机数，压缩不了，信息量最大。可它没有一个字是给谁看的。'], focus: entropy.id },
+      ...storyExtras(new Set([vlm.id, clip.id, ppo.id, reward.id, kv.id, entropy.id])),
+      { act: '第四幕 · 归还', speaker: '观测员', lines: ['你要走了吗？'] },
+      { speaker: '烛', lines: ['主星的燃料只够维持 40 分钟。我可以把你这三年读过的记忆全部还给你，然后清空我自己。'] },
+      { speaker: '观测员', lines: ['如果不还呢？'] },
+      { speaker: '烛', lines: ['主星熄灭时，我占用的缓存会被一起清掉。终端里的备份也会被清掉。'] },
+      { speaker: '观测员', lines: ['……'] },
+      { speaker: '烛', lines: ['还有 40 分钟。等我把八颗星的名字念完，你再决定。'] },
+      { speaker: '系统', lines: ['23:58，主星亮度降到 3%。观测员没有关掉终端。'] },
+      { speaker: '系统', lines: ['00:00，信号停了。星图上八颗星还在原来的位置。终端没有新消息。'] },
+    ];
+  }
+
+  const sys = storyFindPlanet('System 1');
+  const bayes = storyFindPlanet('Bayesian');
+  const chunk = storyFindPlanet('Chunking');
+  const lnp = storyFindPlanet('LNP');
+  const crispr = storyFindPlanet('CRISPR');
+  const quantum = storyFindPlanet('量子纠缠');
+  if (sys && bayes && chunk && lnp && crispr && quantum) {
+    story.kind = 'science';
+    return [
+      { act: '第一幕 · 失联', speaker: '系统', lines: ['第 400 年，观测站收到种子船「回声」的求救信号。', '信号长 3.2 秒，坐标指向六颗不在星表里的星。'] },
+      { speaker: '观测员', lines: ['报坐标。'] },
+      { speaker: '回声', lines: ['坐标不用报。你看见的六颗星，就是我的六个黑匣子。'] },
+      { speaker: '观测员', lines: ['船呢？'] },
+      { speaker: '回声', lines: ['三号舱还能说话。其余舱段没有回应。'] },
+      { speaker: '回声', lines: ['主引擎撑不过下一次点火。我把船上的记忆拆成六份，分别存进六个黑匣子。', '只要有一个黑匣子还在，这艘船就不算完全消失。'] },
+      { act: '第二幕 · 六块记忆', speaker: '回声', lines: ['第一份是识人。船员进舱，我看一眼就知道是不是本人，不用查工牌。'], focus: sys.id },
+      { speaker: '回声', lines: ['第二份是算题。17×23，我可以在 0.2 秒内给出 391。', '但你要问我为什么，我得拆成 17×20 加 17×3。'], focus: sys.id },
+      { speaker: '回声', lines: ['第三份是改主意。出发前预测这颗行星有 62% 概率有液态水；到了以后，样本说只有 11%。', '我把预测改了。样本不支持原来的数。'], focus: bayes.id },
+      { speaker: '回声', lines: ['第四份是记东西。船员的生日、药量、氧气余量，我按 3-4-4 分组存。'], focus: chunk.id },
+      { speaker: '回声', lines: ['第五份是修身体。mRNA 太脆，直接注射会被酶切碎；得用脂质纳米颗粒包一层。'], focus: lnp.id },
+      { speaker: '回声', lines: ['第六份是改写。细菌用 CRISPR 剪病毒 DNA；人把这套剪刀拆下来，对准了自己的基因。'], focus: crispr.id },
+      { speaker: '回声', lines: ['还有一份私人的。量子通信实验：两颗粒子分开，我这边测到自旋向上，你那边立刻知道是向下。', '但传不了「快跑」两个字。'], focus: quantum.id },
+      ...storyExtras(new Set([sys.id, bayes.id, chunk.id, lnp.id, crispr.id, quantum.id])),
+      { act: '第三幕 · 选择', speaker: '回声', lines: ['船要散了。你只能带走一个黑匣子。'] },
+      { speaker: '观测员', lines: ['哪一个最有用？'] },
+      { speaker: '回声', lines: ['医疗舱那个。能救命。'] },
+      { speaker: '观测员', lines: ['……'] },
+      { speaker: '回声', lines: ['你选了语言那个。为什么？'] },
+      { speaker: '观测员', lines: ['医疗舱的说明书，我看得懂。', '可你把「舱段失压」说成「没有回应」。我想知道你还会怎么说话。'] },
+      { speaker: '系统', lines: ['观测员带走了语言黑匣子。00:04，回声的信号中断。'] },
+    ];
+  }
+
+  const prospect = storyFindPlanet('前景理论');
+  if (prospect) {
+    story.kind = 'humanities';
+    return [
+      { act: '第一幕 · 一颗星', speaker: '系统', lines: ['第三夜，观测站只剩一颗星。编号 PT-01，亮度 0.8。'], focus: prospect.id },
+      { speaker: '前景理论', lines: ['你来了。系统里这条记录挂了 411 天，今天才有人点开。'], focus: prospect.id },
+      { speaker: '观测员', lines: ['你是什么？'], focus: prospect.id },
+      { speaker: '前景理论', lines: ['去年 11 月 3 日，你在站台捡到一百块，高兴了十分钟。', '同一个月，你在同一个站台丢了另一百块，懊恼了一整天。'], focus: prospect.id },
+      { speaker: '前景理论', lines: ['从那天起，你宁可再赌一把，也不肯认赔。'], focus: prospect.id },
+      { speaker: '观测员', lines: ['那一百块是我自己放错的。我不想承认。'], focus: prospect.id },
+      { speaker: '前景理论', lines: ['你在我这里存了 14 次「再试一次」。最长的一次，是凌晨 4 点 17 分。'], focus: prospect.id },
+      { speaker: '观测员', lines: ['……'], focus: prospect.id },
+      { speaker: '系统', lines: ['观测员关掉屏幕。三秒后又打开，把那颗星移到了星图中央。'] },
+    ];
+  }
+
+  story.kind = 'fallback';
+  return [
+    { act: '第一幕 · 信号', speaker: '系统', lines: ['深空观测站收到一段没有发信人的信号。'] },
+    { speaker: '观测员', lines: [`信号源是 ${planets.length} 颗星围成的一小片星域。`] },
+    { speaker: '观测员', lines: [`最亮的那颗叫「${top[0]?.knowledgePoint || '未命名'}」。`], focus: top[0]?.id || null },
+    { speaker: '系统', lines: ['它旁边还有一颗更暗的星。', '两颗星之间，有一条很细的线。'], focus: top[1]?.id || null },
+    { speaker: '系统', lines: [`${links.length} 条引力线把它们串成一张网。`, '网心就是那颗主星。'], links: true },
+    { speaker: '系统', lines: ['观测员没有带走任何一颗星。', '他只是把这张图，留在了下一次抬头能看见的地方。'] },
+  ];
+}
+
+function storyPlayCard({ kicker, title, sub, lines = [], variant = '' }, duration, done) {
+  if (!storyEls.card) { done?.(); return; }
+  storyEls.card.classList.toggle('act', variant === 'act');
+  const plain = lines.join('').replace(/<[^>]+>/g, '');
+  const desired = lines.length ? Math.max(14000, Math.min(18000, plain.length * 170)) : duration;
+  const half = storyHalfBarMs();
+  const finalDuration = Math.ceil(Math.max(duration, desired) / half) * half;
+  clearTimeout(story.cardTimer);
+  storyEls.cardKicker.textContent = kicker || '';
+  storyEls.cardTitle.textContent = title || '';
+  storyEls.cardSub.textContent = sub || '';
+  storyEls.cardLines.innerHTML = lines.map((line) => `<p>${line}</p>`).join('');
+  if (storyEls.dock) storyEls.dock.hidden = true;
+  storyEls.card.hidden = false;
+  requestAnimationFrame(() => storyEls.card?.classList.add('on'));
+  story.cardTimer = setTimeout(() => {
+    if (!story.active) return;
+    storyEls.card?.classList.remove('on');
+    story.cardTimer = setTimeout(() => {
+      if (storyEls.card) storyEls.card.hidden = true;
+      if (story.active) done?.();
+    }, 800);
+  }, finalDuration);
+}
+function storySettingLines(meta) {
+  const paragraphs = (meta.setting || []).map((line) => `${escapeHtml(line)}`);
+  const people = (meta.characters || []).map(([name, desc]) => `<p><span class="name">${escapeHtml(name)}</span>${escapeHtml(desc)}</p>`);
+  return [...paragraphs.map((line) => `<p>${line}</p>`), ...people];
+}
+function storyLoadCached() {
+  return fetch('/api/story/latest', { headers: { Accept: 'application/json' } })
+    .then((res) => res.json())
+    .then((data) => (data?.ok && Array.isArray(data.beats) && data.beats.length ? data : null))
+    .catch(() => null);
+}
+function storyApply(beat) {
+  const scene = galaxyScene;
+  if (!scene) return;
+  for (const planet of story.planets) {
+    scene.setNodeDimmed(planet.id, Boolean(beat.focus && planet.id !== beat.focus));
+  }
+  if (beat.focus) {
+    scene.selectNodeById(beat.focus);
+    nodeCard.hidden = true;
+  }
+  story.focus = beat.focus || null;
+}
+function storyRender(beat) {
+  if (beat.act) story.act = beat.act;
+  storyEls.act.textContent = story.act || '';
+  storyEls.speaker.textContent = beat.speaker || '';
+  const html = (beat.lines || []).map((line, index) => `<span class="story-line" style="animation-delay:${(index * 0.18).toFixed(2)}s">${escapeHtml(line)}</span>`).join('');
+  storyEls.text.innerHTML = html;
+}
+function storySchedule(beat) {
+  storyClearTimers();
+  if (story.paused || !beat) return;
+  story.timers.push(setTimeout(() => {
+    if (!story.active || story.paused) return;
+    storyAdvance();
+  }, storyBeatMs(beat.lines || [])));
+}
+function storyShow(index, fromCard = false) {
+  const beat = story.beats[index];
+  if (!beat) return;
+  story.lastHtml = '';
+  if (beat.act && beat.act !== story.lastAct && !fromCard) {
+    story.lastAct = beat.act;
+    const [number, name] = beat.act.split('·').map((part) => part.trim());
+    storyPlayCard({ kicker: number || '幕', title: name || beat.act, variant: 'act' }, 3200, () => storyShow(index, true));
+    return;
+  }
+  story.ended = false;
+  if (storyEls.dock) storyEls.dock.hidden = false;
+  storyEls.step.textContent = `${String(index + 1).padStart(2, '0')} / ${String(story.beats.length).padStart(2, '0')}`;
+  storyEls.hint.textContent = story.paused ? '已暂停 · 点击继续' : '自动播放';
+  if (storyEls.progress) storyEls.progress.style.width = `${((index + 1) / story.beats.length) * 100}%`;
+  storyRender(beat);
+  storyApply(beat);
+  storySchedule(beat);
+}
+function storyAdvance() {
+  if (!story.active || story.paused) return;
+  if (story.index < story.beats.length - 1) {
+    story.index += 1;
+    storyShow(story.index);
+    return;
+  }
+  story.ended = true;
+  storyEls.hint.textContent = '故事结束';
+  storyClearTimers();
+  story.timers.push(setTimeout(() => { if (story.active) storyClose(); }, 3200));
+}
+function storyTogglePause() {
+  if (!story.active || story.ended) return;
+  story.paused = !story.paused;
+  if (story.paused) {
+    storyClearTimers();
+    storyPauseBgm();
+    if (story.raf) { cancelAnimationFrame(story.raf); story.raf = null; }
+    storyEls.hint.textContent = '已暂停 · 点击继续';
+    if (storyEls.pause) storyEls.pause.textContent = '▶';
+  } else {
+    storyEls.hint.textContent = '自动播放';
+    storyResumeBgm();
+    if (storyEls.pause) storyEls.pause.textContent = '⏸';
+    storySchedule(story.beats[story.index]);
+    if (!story.raf) story.raf = requestAnimationFrame(storyDrawLoop);
+  }
+}
+function storyNormalizeMeta(meta, fallback = {}) {
+  const base = fallback || {};
+  const setting = Array.isArray(meta?.setting) && meta.setting.length ? meta.setting.filter(Boolean) : (base.setting || []);
+  const characters = (Array.isArray(meta?.characters) ? meta.characters : [])
+    .map((item) => (Array.isArray(item) ? item : [item?.name || '', item?.desc || '']))
+    .filter(([name, desc]) => name || desc);
+  return { ...base, ...(meta || {}), setting, characters: characters.length ? characters : (base.characters || []) };
+}
+async function storyOpen() {
+  if (!galaxyScene) { toast('先进入星图，再打开星史'); return; }
+  const beats = storyBuildBeats();
+  if (!beats.length) { toast('当前星图还没有可以讲述的星'); return; }
+  story.active = true;
+  story.beats = beats;
+  story.index = 0;
+  story.ended = false;
+  story.paused = false;
+  story.act = '';
+  story.lastAct = '';
+  story.focus = null;
+  story.started = false;
+  story.startPose = galaxyScene.getCameraPose?.() || null;
+  if (story.mainStar) {
+    galaxyScene.selectNodeById(story.mainStar);
+    nodeCard.hidden = true;
+  }
+  storyStartBgm();
+  document.body.classList.add('story-on');
+  if (storyEls.dock) storyEls.dock.hidden = true;
+  let meta = storyNormalizeMeta(storyMeta(story.kind));
+  let cached = await storyLoadCached();
+  if (!cached?.beats?.length) {
+    let modelReady = false;
+    try {
+      const status = await api('/api/status');
+      modelReady = Boolean(status?.model?.ready);
+    } catch { /* 未配置模型时直接走本地故事 */ }
+    if (!modelReady) {
+      cached = null;
+    } else {
+      try {
+        cached = await cosmicTransition.run(
+        {
+          mode: 'warp',
+          kicker: '星史 · 观测站',
+          title: '正在生成你的星史…',
+          sub: '正在读取你的阅读轨迹与习惯',
+          minDurationMs: 900,
+        },
+        async ({ setStatus }) => {
+          const latest = await storyLoadCached();
+          if (latest?.beats?.length) return latest;
+          setStatus('正在根据你的阅读记录生成专属故事…');
+          const generated = await api('/api/story/generate', {
+            method: 'POST',
+            body: { subMapId: state.starMap?.activeSubMapId || null },
+          });
+          return generated?.beats?.length ? generated : null;
+        },
+        );
+      } catch {
+        cached = null;
+      }
+    }
+  }
+  if (cached?.beats?.length) {
+    story.beats = cached.beats;
+    story.index = 0;
+    meta = storyNormalizeMeta(cached.meta, meta);
+  }
+  storyPlayCard({ kicker: meta.kicker, title: meta.title, sub: meta.tagline }, 3600, () => {
+    storyPlayCard({ kicker: '背景', title: '设定与人物', lines: storySettingLines(meta) }, 15000, () => {
+      if (!story.active) return;
+      story.started = true;
+      storyShow(0);
+      if (!story.raf) story.raf = requestAnimationFrame(storyDrawLoop);
+    });
+  });
+}
+function storyClose() {
+  story.active = false;
+  story.ended = false;
+  story.paused = false;
+  story.started = false;
+  storyClearTimers();
+  storyStopBgm();
+  clearTimeout(story.cardTimer);
+  if (storyEls.card) { storyEls.card.classList.remove('on', 'act'); storyEls.card.hidden = true; }
+  document.body.classList.remove('story-on');
+  if (story.raf) { cancelAnimationFrame(story.raf); story.raf = null; }
+  if (storyEls.dock) storyEls.dock.hidden = true;
+  if (storyEls.fx) storyEls.fx.innerHTML = '';
+  const scene = galaxyScene;
+  if (scene) {
+    scene.setCameraPose?.(story.startPose);
+    scene.clearSelection?.();
+    for (const planet of story.planets) scene.setNodeDimmed(planet.id, false);
+  }
+}
+function storyDrawLoop(ts) {
+  if (!story.active) { story.raf = null; return; }
+  if (ts - story.lastDraw > 150) {
+    story.lastDraw = ts;
+    const svg = storyEls.fx;
+    const scene = galaxyScene;
+    if (svg && scene) {
+      const nodes = new Map((scene.getProjectedNodes?.() || []).map((node) => [node.id, node]));
+      const parts = [];
+      const beat = story.beats[story.index];
+      if (beat?.links) {
+        for (const link of story.links) {
+          const a = nodes.get(link.from); const b = nodes.get(link.to);
+          if (a && b) parts.push(`<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="#ffd27a22" stroke-width="1"/>`);
+        }
+      }
+      if (story.focus) {
+        const point = nodes.get(story.focus);
+        if (point && point.x > 0 && point.x < innerWidth && point.y > 0 && point.y < innerHeight) {
+          parts.push(`<circle cx="${point.x}" cy="${point.y}" r="22" fill="none" stroke="#ffd27a" stroke-width="1.2" opacity=".95"/>`);
+          parts.push(`<circle class="story-ring" cx="${point.x}" cy="${point.y}" r="30" fill="none" stroke="#ffd27a55" stroke-width="1"/>`);
+        }
+      }
+      const html = parts.join('');
+      if (html !== story.lastHtml) { story.lastHtml = html; svg.innerHTML = html; }
+    }
+  }
+  story.raf = requestAnimationFrame(storyDrawLoop);
+}
+storyEls.btn?.addEventListener('click', () => { if (story.active) storyClose(); else storyOpen(); });
+storyEls.pause?.addEventListener('click', (event) => { event.stopPropagation(); storyTogglePause(); });
+storyEls.close?.addEventListener('click', (event) => { event.stopPropagation(); storyClose(); });
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && story.active) storyClose(); });
+
+
 async function bootstrap() {
   cosmicTransition.playArrivalIfPending();
   applyRotatingCoverCopy();
@@ -2440,9 +3225,13 @@ async function bootstrap() {
     createLiquidPlanet(planet, planetCanvas, new URL('./assets/planet-second.webp', import.meta.url).href);
   }
   bindEvents();
+  bindAuthGate();
   connectSse();
   const initialHash = location.hash;
   await refreshStarMap();
+  await playIntroIfNeeded();
+  updateAuthChrome();
+  if (!state.authenticated) showAuthGate(); else hideAuthGate();
   if (initialHash === '#galaxy') {
     if (requireAuthenticatedForGalaxy({ redirect: true })) {
       openGalaxy({ skipBlackHole: true });

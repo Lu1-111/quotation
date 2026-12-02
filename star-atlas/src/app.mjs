@@ -1,19 +1,21 @@
 // 统一应用内核与 HTTP/SSE 服务端：
 // 将 数据采集 -> 用户数据库 -> [画像 Agent + 数据转换 Agent] -> 星球数据库（实时监听）-> 星图写入 Agent -> 3D 星图前端 完整串联。
 import { createServer } from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createConverterAgent } from './agents/converter-agent.mjs';
 import {
   createLlmConfigStore,
   createModelClient,
+  extractJsonObject,
   formatSafeLlmErrorMessage,
   generateChatText,
   normalizeBaseURL,
 } from './agents/llm.mjs';
 import { createProfileAgent } from './agents/profile-agent.mjs';
 import { createStarWriterAgent } from './agents/star-writer-agent.mjs';
+import { lintStory } from './agents/story-style.mjs';
 import { createZhihuOAuthService } from './auth/zhihu-oauth.mjs';
 import { createCollectorService } from './collector/collector.mjs';
 import { createPlanetExplorationModule } from './exploration/index.mjs';
@@ -80,6 +82,53 @@ export async function createStarAtlasApp({
   const { userDb, planetsDb, starMapStore, profileStore } = accountManager;
   const llmConfigStore = createLlmConfigStore(secretsDir);
   await llmConfigStore.initialize();
+  const storyCacheDir = path.join(dataDir, 'story-cache');
+  const storyCacheKey = () => accountManager.getActiveAccount()?.key || 'guest';
+  const storyCachePath = () => path.join(storyCacheDir, `${storyCacheKey()}.json`);
+  async function readStoryCache() {
+    try {
+      return JSON.parse(await readFile(storyCachePath(), 'utf8'));
+    } catch {
+      return null;
+    }
+  }
+  async function saveStoryCache(payload) {
+    await mkdir(storyCacheDir, { recursive: true });
+    await writeFile(storyCachePath(), JSON.stringify({ ...payload, cachedAt: new Date().toISOString() }, null, 2), 'utf8');
+  }
+  function buildStoryBehaviorBrief(userData, profile) {
+    const records = Array.isArray(userData?.records) ? userData.records : [];
+    const times = records
+      .map((record) => record.readAt || record.observedAt || record.sourceReadTime)
+      .map((value) => new Date(value))
+      .filter((date) => !Number.isNaN(date.getTime()));
+    const hours = new Array(24).fill(0);
+    const days = new Set();
+    for (const date of times) {
+      hours[date.getHours()] += 1;
+      days.add(date.toISOString().slice(0, 10));
+    }
+    const total = times.length || 1;
+    const share = (indices) => Math.round(indices.reduce((sum, hour) => sum + hours[hour], 0) / total * 100);
+    const topHours = hours.map((count, hour) => [hour, count]).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([hour]) => `${hour}:00`);
+    const domains = (profile?.domains || []).slice(0, 4).map((item) => item.name).filter(Boolean);
+    const topics = (profile?.topics || []).slice(0, 6);
+    const shifts = (profile?.shifts || []).map((item) => item.summary || item.title || '').filter(Boolean).slice(0, 2);
+    const parts = [];
+    if (records.length) parts.push(`共 ${records.length} 条阅读记录，分布在 ${days.size} 天`);
+    if (times.length) {
+      parts.push(`夜间22-2点占 ${share([22, 23, 0, 1])}%，傍晚18-22点占 ${share([18, 19, 20, 21])}%，上午6-12点占 ${share([6, 7, 8, 9, 10, 11])}%`);
+      parts.push(`最常出现的小时：${topHours.join('、')}`);
+      parts.push(`平均每个活跃日 ${(records.length / Math.max(1, days.size)).toFixed(1)} 条`);
+    }
+    if (domains.length) parts.push(`常看的领域：${domains.join('、')}`);
+    if (topics.length) parts.push(`高频主题：${topics.join('、')}`);
+    if (profile?.summary) parts.push(`已有画像摘要：${String(profile.summary).slice(0, 260)}`);
+    if (shifts.length) parts.push(`兴趣变化：${shifts.join('；')}`);
+    if (parts.length < 2) parts.push('记录较少，不要编造具体作息，用通用但克制的细节');
+    return parts.join('；');
+  }
+
   const zhihuOAuth = createZhihuOAuthService();
 
   function ensureAuthenticatedAccount() {
@@ -393,6 +442,18 @@ export async function createStarAtlasApp({
     );
 
     broadcast('pipeline.state', pipelineState);
+    // 数据同步完成后，在后台为该账号自动生成一版星史（需要已配置 AI API）
+    llmConfigStore.getConfig()
+      .then((cfg) => {
+        if (!cfg.ready) return;
+        const port = process.env.PORT || 3300;
+        fetch(`http://127.0.0.1:${port}/api/story/generate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ auto: true }),
+        }).catch(() => {});
+      })
+      .catch(() => {});
     return finalStats;
   }
 
@@ -591,7 +652,7 @@ export async function createStarAtlasApp({
   }
 
   async function serveStatic(reqPath, res) {
-    const cleanPath = reqPath === '/' ? '/index.html' : reqPath === '/workbench' ? '/workbench.html' : reqPath;
+    const cleanPath = reqPath === '/' ? '/index.html' : reqPath;
     const normalized = path.normalize(cleanPath).replace(/^(\.\.[/\\])+/, '');
     const fullPath = path.resolve(webDir, `.${path.sep}${normalized}`);
     if (!fullPath.startsWith(path.resolve(webDir))) {
@@ -631,6 +692,12 @@ export async function createStarAtlasApp({
         });
       }
 
+      if (pathname === '/workbench' || pathname === '/workbench.html') {
+        res.writeHead(302, { Location: '/' });
+        res.end();
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/favicon.ico') {
         res.writeHead(204);
         res.end();
@@ -651,7 +718,7 @@ export async function createStarAtlasApp({
       }
 
       if (pathname === '/auth/zhihu/start' && ['GET', 'POST'].includes(req.method)) {
-        const returnPath = url.searchParams.get('returnTo') === '/' ? '/' : '/workbench';
+        const returnPath = '/';
         return zhihuOAuth.handleStart(req, res, origin, returnPath);
       }
 
@@ -747,6 +814,125 @@ export async function createStarAtlasApp({
             elapsedMs: Date.now() - started,
             error: formatSafeLlmErrorMessage(err),
           });
+        }
+      }
+
+      if (req.method === 'GET' && pathname === '/api/story/latest') {
+        const cached = await readStoryCache();
+        if (!cached?.beats?.length) return sendJson(res, 404, { ok: false, error: '还没有为当前账号生成星史。' });
+        return sendJson(res, 200, { ok: true, ...cached });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/story/generate') {
+        const cfg = await llmConfigStore.getConfig();
+        if (!cfg.ready) {
+          return sendJson(res, 400, {
+            ok: false,
+            error: '尚未配置 AI API。请在服务端 .env 配置 AGENT_BASE_URL / AGENT_MODEL / AGENT_API_KEY。',
+            ready: false,
+          });
+        }
+        const map = await starMapStore.read();
+        const subMap = (map.subMaps || []).find((item) => item.id === map.activeSubMapId) || (map.subMaps || [])[0];
+        if (!subMap) return sendJson(res, 400, { ok: false, error: '当前还没有星图数据。' });
+        const ids = new Set(subMap.mainStar?.planetIds || []);
+        let planets = (map.planets || []).filter((planet) => ids.has(planet.id));
+        if (!planets.length) planets = (map.planets || []).filter((planet) => planet.subMapId === subMap.id);
+        if (!planets.length) return sendJson(res, 400, { ok: false, error: '当前星域还没有星球。' });
+        const galaxies = (map.galaxies || []).filter((galaxy) => galaxy.subMapId === subMap.id);
+        const links = (map.links || []).filter((link) => planets.some((planet) => planet.id === link.from) && planets.some((planet) => planet.id === link.to));
+        const [userDataForStory, profileForStory] = await Promise.all([userDb.read(), profileStore.read()]);
+        const behaviorBrief = buildStoryBehaviorBrief(userDataForStory, profileForStory);
+        const planetBrief = planets.map((planet) => ({
+          name: planet.knowledgePoint,
+          domain: planet.domain || planet.branchName || '',
+          note: String(planet.summary || '').replace(/^核心要点[:：]\s*/, '').slice(0, 90),
+        }));
+        const prompt = [
+          `星域名：${subMap.name || '未知星域'}；主星：${subMap.mainStar?.name || subMap.name || '主星'}。`,
+          `星系：${galaxies.map((galaxy) => galaxy.name).join('、') || '未分组'}；星球：${JSON.stringify(planetBrief, null, 0)}；引力线数量：${links.length}。`,
+          '请写一个中文科幻短篇，基于这张星图，但不要写成阅读总结，不要出现任何统计数字。',
+          '设定：主角是“观测员”；另一个存在是“烛”——由观测员的阅读记忆长出来的意识（如果星域偏自然/生命，可改用种子船“回声”；偏人文，可改写成一个关于选择的故事）。',
+          '要求：段数不设上限，按星图规模展开——星球越多就写越多场景，每颗星至少有一场戏；每段 1-3 行，每行不超过 30 个汉字；有角色、有冲突、有转折、有克制的结尾；用给定星球名作为记忆锚点自然融入，不要解释技术概念。',
+          `用户行为线索（只用于塑造角色习惯，不要直接报数字、不要贴标签、不要心理诊断）：${behaviorBrief}`,
+          '请据此推断他的作息、注意力与性格倾向，用具体行为表现，不要写“你是一个XX的人”；把这些习惯融进故事的环境、动作和对话。',
+          '每段尽量带一个 evidence 字段：从该星球笔记里摘一个具体事实（10-20 字），用于校验故事确实基于这个用户的数据。',
+          '反例（禁止写出这种句子）：「他们让我做选择。选对了给一个分数，选错了重来。」「你说话的方式，我想留下来。」「你说得对，我记下了。」「信息不是意义，而是宇宙的默认设置。」这些句子在每句前加「女人」都能直接变成短剧台词，说明它们只有关系姿态，没有信息。',
+          '写作要求：不要“鱼八股”。禁止用对称排比、禁止“不是…而是…”式金句、禁止每段都总结哲理；多写具体动作、对话和细节，让读者自己得出感受；参考特德·姜、海明威、刘慈欣的克制写法，而不是网络语录。',
+          '只输出严格 JSON，不要 markdown 代码块：',
+          '{"prelude":{"kicker":"第七星年 · 深空观测站","title":"余烬","sub":"一段来自记忆体的信号","setting":["背景句1","背景句2"],"characters":[{"name":"观测员","desc":"人物描写"},{"name":"烛","desc":"人物描写"}]},"beats":[{"act":"第一幕 · 余烬","speaker":"系统","lines":["...","..."],"focus":"星球名","evidence":"从星球笔记摘的具体事实"}]}',
+          'act 只在每一幕的第一段出现；speaker 可为 系统/观测员/烛/回声，或省略；focus 必须是给定星球名之一，可省略。',
+        ].join('\n');
+        try {
+          const model = createModelClient({ baseURL: cfg.baseURL, modelName: cfg.modelName, apiKey: cfg.apiKey });
+          const result = await generateChatText({
+            model,
+            instructions: '你是一个克制的科幻短篇编剧，擅长把知识记忆写成有角色的故事。只输出 JSON。',
+            prompt,
+            temperature: 0.9,
+            maxOutputTokens: 3200,
+            timeoutMs: 90_000,
+            providerConfig: { baseURL: cfg.baseURL, modelName: cfg.modelName },
+          });
+          const parsed = extractJsonObject(result?.text || '');
+          const rawBeats = Array.isArray(parsed?.beats) ? parsed.beats : [];
+          const nameToId = new Map(planets.map((planet) => [planet.knowledgePoint, planet.id]));
+          const findPlanetId = (name) => {
+            const key = String(name || '').trim();
+            if (!key) return null;
+            if (nameToId.has(key)) return nameToId.get(key);
+            const hit = planets.find((planet) => planet.knowledgePoint.includes(key) || key.includes(planet.knowledgePoint));
+            return hit?.id || null;
+          };
+          const mapBeats = (items) => items.slice(0, 80).map((beat) => ({
+            act: typeof beat?.act === 'string' ? beat.act.slice(0, 24) : '',
+            speaker: typeof beat?.speaker === 'string' ? beat.speaker.slice(0, 12) : '',
+            lines: (Array.isArray(beat?.lines) ? beat.lines : []).map((line) => String(line).slice(0, 80)).filter(Boolean).slice(0, 4),
+            focus: findPlanetId(beat?.focus),
+            evidence: typeof beat?.evidence === 'string' ? beat.evidence.slice(0, 40) : '',
+          })).filter((beat) => beat.lines.length);
+          let beats = mapBeats(rawBeats);
+          if (!beats.length) return sendJson(res, 502, { ok: false, error: '模型没有返回可用的故事段落。' });
+          let style = lintStory(beats, planets);
+          if (!style.ok) {
+            const fixPrompt = [
+              '下面这版故事没有通过文风检查。问题不是某些词，而是句子只有关系姿态/抽象评价，没有动作、数字、时间、具体物件。',
+              `检查问题：${JSON.stringify(style.issues.slice(0, 12))}`,
+              `原故事：${JSON.stringify(rawBeats.slice(0, 80))}`,
+              '只改问题句和问题段落，保留幕结构、角色、focus、evidence；每句补具体动作/数字/时间/物件，不要新增金句，不要用「不是…而是…」「越…越…」「我记下了」这类话。',
+              '返回同样的 JSON：{"prelude":{...},"beats":[{act,speaker,lines,focus,evidence}]}。只输出 JSON。',
+            ].join('\n');
+            const fixResult = await generateChatText({
+              model,
+              instructions: '你是严格的文学编辑，专门删掉 AI 短剧腔和关系姿态句，只保留有具体信息的叙事。只输出 JSON。',
+              prompt: fixPrompt,
+              temperature: 0.6,
+              maxOutputTokens: 3200,
+              timeoutMs: 90_000,
+              providerConfig: { baseURL: cfg.baseURL, modelName: cfg.modelName },
+            });
+            const fixed = extractJsonObject(fixResult?.text || '');
+            const fixedBeats = mapBeats(Array.isArray(fixed?.beats) ? fixed.beats : []);
+            if (fixedBeats.length) {
+              const fixedStyle = lintStory(fixedBeats, planets);
+              if (fixedStyle.ok) { beats = fixedBeats; style = fixedStyle; }
+            }
+          }
+          if (!style.ok) {
+            return sendJson(res, 502, { ok: false, error: '生成的故事未通过文风校验（鱼八股/无具体信息）。', issues: style.issues.slice(0, 5) });
+          }
+          const payload = {
+            ok: true,
+            model: cfg.modelName,
+            meta: parsed?.prelude && typeof parsed.prelude === 'object' ? parsed.prelude : null,
+            beats,
+            style: { score: style.score, lineCount: style.lineCount },
+            generatedAt: new Date().toISOString(),
+          };
+          await saveStoryCache(payload).catch(() => {});
+          return sendJson(res, 200, payload);
+        } catch (error) {
+          return sendJson(res, 502, { ok: false, error: formatSafeLlmErrorMessage(error) });
         }
       }
 
@@ -908,6 +1094,18 @@ export async function createStarAtlasApp({
       if (req.method === 'POST' && pathname === '/api/collection/qr-login') {
         const result = await collector.startQrLogin();
         pushLog('数据采集', result.loggedIn ? `已检测到登录态（${result.account?.nickname || '知乎'}）` : '已在工作台页面内加载知乎扫码二维码');
+        return sendJson(res, 200, result);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/collection/password-login') {
+        const body = await readJsonBody(req);
+        const result = await collector.startPasswordLogin({
+          account: String(body?.account || '').trim(),
+          password: String(body?.password || ''),
+        });
+        if (result.loggedIn) {
+          pushLog('数据采集', `账号密码登录成功（${result.account?.nickname || '知乎'}）`);
+        }
         return sendJson(res, 200, result);
       }
 

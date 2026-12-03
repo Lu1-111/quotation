@@ -4,7 +4,7 @@
 // - 支持「星球探索」两大子模块：跃迁（Warp + 站内一体化阅读器）与开拓（Frontier 热点/自选/新领域触发 + 黑暗迷雾驱散 + 缩略图子星图切换器）
 import { createAtlasOrbits } from './atlas-orbits.js?v=6';
 import { createStellarRenderer, getStarModelProfile } from './stellar-surface.js?v=13';
-import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=40';
+import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=41';
 import { createLiquidPlanet } from './planet-liquid.js?v=7';
 import { applyLiquidGlass } from './liquid-glass.js?v=2';
 import { createNodeCardFx } from './node-card-fx.js?v=35';
@@ -3240,15 +3240,16 @@ function storyTriggerBeaconDismiss(clickX, clickY) {
 function storyApply(beat) {
   const scene = galaxyScene;
   if (!scene) return;
+  const prevFocus = story.lastFocusId;
   const nextFocus = beat.focus || null;
-  if (nextFocus !== story.lastFocusId) {
+  if (nextFocus !== prevFocus) {
     story.lastFocusId = nextFocus;
     story.dismissedFocusId = null;
   }
   for (const planet of story.planets) {
     scene.setNodeDimmed(planet.id, Boolean(nextFocus && planet.id !== nextFocus));
   }
-  if (nextFocus) {
+  if (nextFocus && nextFocus !== prevFocus) {
     scene.selectNodeById(nextFocus);
     nodeCard.hidden = true;
   }
@@ -3539,9 +3540,13 @@ function handleStoryBeaconHit(event) {
   const now = performance.now();
   if (now - (story.lastBeaconHitAt || 0) < 260) return;
   story.lastBeaconHitAt = now;
-  // 先在点击瞬间原地扩圈消散，再立即推进到下一节拍，且绝不穿透打开星球详情卡
+  const focusId = story.focus;
+  // 1. 原地扩圈反馈并立即消散（不再跟随星球卡顿移动）
   storyTriggerBeaconDismiss(story.beaconPos?.x ?? event.clientX, story.beaconPos?.y ?? event.clientY);
-  storyStepNext();
+  // 2. 单次点击直接打开该聚焦星球的详情卡片并保持镜头检视，不打断星史后续自动镜头移动
+  if (focusId && galaxyScene) {
+    galaxyScene.selectNodeById(focusId);
+  }
 }
 storyEls.fx?.addEventListener('pointerdown', handleStoryBeaconHit);
 storyEls.fx?.addEventListener('click', handleStoryBeaconHit);

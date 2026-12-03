@@ -3014,10 +3014,6 @@ body.story-on .galaxy-hint {
   animation: none !important;
   opacity: 0 !important; pointer-events: none; transition: opacity .5s ease;
 }
-body.story-on .node-card {
-  display: none !important;
-  pointer-events: none !important;
-}
 .story-dock {
   width: min(840px, 88vw);
   bottom: calc(clamp(46px, 8vh, 86px) + 38px);

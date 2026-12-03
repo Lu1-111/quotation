@@ -4,7 +4,7 @@
 // - 支持「星球探索」两大子模块：跃迁（Warp + 站内一体化阅读器）与开拓（Frontier 热点/自选/新领域触发 + 黑暗迷雾驱散 + 缩略图子星图切换器）
 import { createAtlasOrbits } from './atlas-orbits.js?v=6';
 import { createStellarRenderer, getStarModelProfile } from './stellar-surface.js?v=13';
-import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=39';
+import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=40';
 import { createLiquidPlanet } from './planet-liquid.js?v=7';
 import { applyLiquidGlass } from './liquid-glass.js?v=2';
 import { createNodeCardFx } from './node-card-fx.js?v=35';
@@ -3300,6 +3300,17 @@ function storyAdvance() {
   storyClearTimers();
   story.timers.push(setTimeout(() => { if (story.active) storyClose(); }, 3200));
 }
+function storyStepNext() {
+  if (!story.active || !story.started || story.ended) return;
+  storyClearTimers();
+  if (story.paused) {
+    story.paused = false;
+    storyResumeBgm();
+    if (storyEls.pause) storyEls.pause.textContent = '⏸';
+    if (!story.raf) story.raf = requestAnimationFrame(storyDrawLoop);
+  }
+  storyAdvance();
+}
 function storyTogglePause() {
   if (!story.active || story.ended) return;
   story.paused = !story.paused;
@@ -3525,7 +3536,12 @@ function handleStoryBeaconHit(event) {
   if (!beacon) return;
   event.preventDefault();
   event.stopPropagation();
+  const now = performance.now();
+  if (now - (story.lastBeaconHitAt || 0) < 260) return;
+  story.lastBeaconHitAt = now;
+  // 先在点击瞬间原地扩圈消散，再立即推进到下一节拍，且绝不穿透打开星球详情卡
   storyTriggerBeaconDismiss(story.beaconPos?.x ?? event.clientX, story.beaconPos?.y ?? event.clientY);
+  storyStepNext();
 }
 storyEls.fx?.addEventListener('pointerdown', handleStoryBeaconHit);
 storyEls.fx?.addEventListener('click', handleStoryBeaconHit);

@@ -80,6 +80,7 @@ export async function createStarAtlasApp({
   wikiFetchImpl = fetch,
   enableWikiFallback = true,
   autoWatch = true,
+  autoPrewarmStories = autoWatch,
 } = {}) {
   const accountManager = createAccountDatabaseManager({ dataDir });
   await accountManager.initialize();
@@ -123,9 +124,49 @@ export async function createStarAtlasApp({
   let appClosed = false;
   const inFlightStoryJobs = new Map();
   const pendingStoryTimers = new Map();
+  const failedStoryCooldown = new Map();
   const bgStoryQueue = [];
   let activeBgStoryWorkers = 0;
   const MAX_BG_STORY_CONCURRENCY = 2;
+  const BG_STORY_FAILURE_COOLDOWN_MS = 3 * 60 * 1000;
+
+  function clearStoryFailureCooldown(acctKey = null, subMapId = null) {
+    if (!acctKey && !subMapId) {
+      failedStoryCooldown.clear();
+      return;
+    }
+    for (const key of failedStoryCooldown.keys()) {
+      const [kAcct, kSub] = key.split('::');
+      if ((!acctKey || kAcct === acctKey) && (!subMapId || kSub === subMapId)) {
+        failedStoryCooldown.delete(key);
+      }
+    }
+  }
+
+  function isInStoryFailureCooldown(acctKey, subMapId, fingerprint) {
+    const key = `${acctKey}::${subMapId}::${fingerprint}`;
+    const until = failedStoryCooldown.get(key);
+    if (!until) return false;
+    if (Date.now() >= until) {
+      failedStoryCooldown.delete(key);
+      return false;
+    }
+    return true;
+  }
+
+  function cancelPendingBackgroundStoryTasks(targetAcctKey = null) {
+    for (const [timerKey, timer] of pendingStoryTimers.entries()) {
+      if (!targetAcctKey || timerKey.startsWith(`${targetAcctKey}::`)) {
+        clearTimeout(timer);
+        pendingStoryTimers.delete(timerKey);
+      }
+    }
+    for (let i = bgStoryQueue.length - 1; i >= 0; i -= 1) {
+      if (!targetAcctKey || bgStoryQueue[i].acctKey === targetAcctKey) {
+        bgStoryQueue.splice(i, 1);
+      }
+    }
+  }
 
   async function generateAndCacheStoryForSubMap(targetSubMapId = null, { force = false, background = false } = {}) {
     if (appClosed) return null;
@@ -161,6 +202,9 @@ export async function createStarAtlasApp({
       const cached = await readStoryCache(subMapId, acctKey);
       if (cached?.beats?.length && cached.subMapFingerprint === fingerprint) {
         return { ok: true, ...cached, fromCache: true };
+      }
+      if (background && isInStoryFailureCooldown(acctKey, subMapId, fingerprint)) {
+        return null;
       }
     }
 
@@ -222,6 +266,7 @@ export async function createStarAtlasApp({
         generatedAt: new Date().toISOString(),
       };
       if (!appClosed && storyCacheKey() === acctKey) {
+        clearStoryFailureCooldown(acctKey, subMapId);
         await saveStoryCache(subMapId, payload, acctKey).catch(() => {});
         broadcast('story.updated', {
           subMapId,
@@ -237,6 +282,11 @@ export async function createStarAtlasApp({
     inFlightStoryJobs.set(jobKey, entry);
     try {
       return await runPromise;
+    } catch (err) {
+      if (background) {
+        failedStoryCooldown.set(`${acctKey}::${subMapId}::${fingerprint}`, Date.now() + BG_STORY_FAILURE_COOLDOWN_MS);
+      }
+      throw err;
     } finally {
       if (inFlightStoryJobs.get(jobKey) === entry) {
         inFlightStoryJobs.delete(jobKey);
@@ -247,10 +297,11 @@ export async function createStarAtlasApp({
   function pumpBgStoryQueue() {
     while (!appClosed && activeBgStoryWorkers < MAX_BG_STORY_CONCURRENCY && bgStoryQueue.length > 0) {
       const task = bgStoryQueue.shift();
+      if (task.acctKey && task.acctKey !== storyCacheKey()) continue;
       activeBgStoryWorkers += 1;
       generateAndCacheStoryForSubMap(task.subMapId, { force: task.force, background: true })
         .then((res) => {
-          if (res?.ok && !res.fromCache) {
+          if (res?.ok && !res.fromCache && !task.silent) {
             pushLog('星史团队', `已在后台更新「${res.subMapName || task.subMapId}」专属星史（${task.reason || '星图变动'}）`);
           }
         })
@@ -262,7 +313,10 @@ export async function createStarAtlasApp({
     }
   }
 
-  function scheduleBackgroundStoryRegen(subMapIds, { force = false, reason = 'starmap_updated', delayMs = 350 } = {}) {
+  function scheduleBackgroundStoryRegen(
+    subMapIds,
+    { force = false, reason = 'starmap_updated', delayMs = 350, priority = 'normal', silent = false } = {},
+  ) {
     if (appClosed || !accountManager.isAuthenticated()) return;
     const acctKey = storyCacheKey();
     const uniqueIds = [...new Set((Array.isArray(subMapIds) ? subMapIds : [subMapIds]).filter(Boolean).map(String))];
@@ -273,17 +327,95 @@ export async function createStarAtlasApp({
       const timer = setTimeout(() => {
         pendingStoryTimers.delete(timerKey);
         if (appClosed || storyCacheKey() !== acctKey) return;
-        const alreadyQueued = bgStoryQueue.find((q) => q.acctKey === acctKey && q.subMapId === subMapId);
-        if (alreadyQueued) {
-          alreadyQueued.force = alreadyQueued.force || force;
+        const queuedIdx = bgStoryQueue.findIndex((q) => q.acctKey === acctKey && q.subMapId === subMapId);
+        if (queuedIdx >= 0) {
+          const existingTask = bgStoryQueue[queuedIdx];
+          existingTask.force = existingTask.force || force;
+          if (priority === 'high' && queuedIdx > 0) {
+            bgStoryQueue.splice(queuedIdx, 1);
+            bgStoryQueue.unshift(existingTask);
+          }
+          pumpBgStoryQueue();
           return;
         }
-        bgStoryQueue.push({ acctKey, subMapId, force, reason });
+        const task = { acctKey, subMapId, force, reason, silent };
+        if (priority === 'high') {
+          bgStoryQueue.unshift(task);
+        } else {
+          bgStoryQueue.push(task);
+        }
         pumpBgStoryQueue();
       }, Math.max(0, delayMs));
       timer.unref?.();
       pendingStoryTimers.set(timerKey, timer);
     }
+  }
+
+  let prewarmInFlight = null;
+  async function prewarmMissingStories({ prioritySubMapId = null, reason = 'silent_prewarm', includeAll = true } = {}) {
+    if (appClosed || !autoPrewarmStories || !accountManager.isAuthenticated()) return { scheduled: [] };
+    if (prewarmInFlight && includeAll && !prioritySubMapId) return prewarmInFlight;
+
+    const run = (async () => {
+      const acctKey = storyCacheKey();
+      const map = await starMapStore.read();
+      const subMaps = Array.isArray(map?.subMaps) ? map.subMaps : [];
+      if (!subMaps.length) return { scheduled: [] };
+
+      const targetPriorityId = prioritySubMapId || map.activeSubMapId || subMaps[0]?.id || null;
+      const candidates = includeAll
+        ? subMaps
+        : subMaps.filter((s) => s.id === targetPriorityId);
+
+      const missing = [];
+      for (const subMap of candidates) {
+        const slice = resolveSubMapSlice(map, subMap.id);
+        if (!slice.subMap || slice.planets.length < MIN_STORY_PLANETS) continue;
+        const fp = computeSubMapStoryFingerprint(map, subMap.id);
+        const jobKey = `${acctKey}::${subMap.id}`;
+        if (inFlightStoryJobs.has(jobKey)) continue;
+        if (isInStoryFailureCooldown(acctKey, subMap.id, fp)) continue;
+        const cached = await readStoryCache(subMap.id, acctKey);
+        if (cached?.beats?.length && cached.subMapFingerprint === fp) continue;
+        missing.push({
+          subMapId: subMap.id,
+          planetCount: slice.planets.length,
+          isPriority: subMap.id === targetPriorityId,
+        });
+      }
+
+      if (!missing.length) return { scheduled: [] };
+
+      // 只有在确实存在缺失或过期星史的子星图时，才检测模型配置并排入隐身后台队列
+      const { model } = await getModel();
+      if (!model) return { scheduled: [] };
+
+      missing.sort((a, b) => {
+        if (a.isPriority !== b.isPriority) return a.isPriority ? -1 : 1;
+        return b.planetCount - a.planetCount;
+      });
+
+      const scheduled = [];
+      for (const item of missing) {
+        scheduleBackgroundStoryRegen([item.subMapId], {
+          force: false,
+          reason,
+          delayMs: item.isPriority ? 30 : 750,
+          priority: item.isPriority ? 'high' : 'normal',
+          silent: true,
+        });
+        scheduled.push(item.subMapId);
+      }
+      return { scheduled };
+    })();
+
+    if (includeAll && !prioritySubMapId) {
+      prewarmInFlight = run;
+      run.finally(() => {
+        if (prewarmInFlight === run) prewarmInFlight = null;
+      });
+    }
+    return run;
   }
   const zhihuOAuth = createZhihuOAuthService();
 
@@ -667,12 +799,17 @@ export async function createStarAtlasApp({
         starMap: { ...latestMap, authenticated: true, activeAccount: res.account },
       });
       broadcast('profile.updated', await profileStore.read());
+      cancelPendingBackgroundStoryTasks(res.previousKey || null);
+      if (autoPrewarmStories) {
+        prewarmMissingStories({ prioritySubMapId: latestMap?.activeSubMapId || null, reason: 'account_activated' }).catch(() => {});
+      }
     }
     return res;
   }
 
   async function deactivateAccount(reason = 'logout') {
     const prev = await accountManager.clearActiveAccount();
+    cancelPendingBackgroundStoryTasks(prev?.key || null);
     abortActiveChatStreams();
     exploration.resetSessionState?.();
     pipelineState.collection.lastStats = null;
@@ -768,6 +905,12 @@ export async function createStarAtlasApp({
 
   if (autoWatch) {
     starWriterAgent.startWatching();
+  }
+  if (autoPrewarmStories && accountManager.isAuthenticated()) {
+    const startupPrewarmTimer = setTimeout(() => {
+      prewarmMissingStories({ reason: 'startup_prewarm' }).catch(() => {});
+    }, 120);
+    startupPrewarmTimer.unref?.();
   }
 
   async function buildStatusPayload(req = null) {
@@ -930,6 +1073,10 @@ export async function createStarAtlasApp({
       if (req.method === 'POST' && pathname === '/api/settings') {
         const body = await readJsonBody(req);
         const saved = await llmConfigStore.saveConfig(body);
+        clearStoryFailureCooldown();
+        if (saved?.ready && autoPrewarmStories) {
+          prewarmMissingStories({ reason: 'settings_updated' }).catch(() => {});
+        }
         pushLog('系统设置', `已统一更新全站 API 与模型配置（${saved.modelName || '未指定模型'}）`);
         return sendJson(res, 200, saved);
       }
@@ -1000,14 +1147,29 @@ export async function createStarAtlasApp({
         const currentFingerprint = computeSubMapStoryFingerprint(map, subMapId);
         const cached = await readStoryCache(subMapId);
         if (!cached?.beats?.length || cached.subMapFingerprint !== currentFingerprint) {
+          const jobKey = `${storyCacheKey()}::${subMapId}`;
+          let generating = inFlightStoryJobs.has(jobKey);
+          if (!generating && autoPrewarmStories && accountManager.isAuthenticated()) {
+            const { model } = await getModel();
+            if (model) {
+              scheduleBackgroundStoryRegen([subMapId], {
+                force: false,
+                reason: 'latest_cache_miss',
+                delayMs: 20,
+                priority: 'high',
+                silent: true,
+              });
+              generating = true;
+            }
+          }
           return sendJson(res, 404, {
             ok: false,
             code: cached ? 'STORY_STALE' : 'STORY_NOT_FOUND',
             stale: Boolean(cached),
-            generating: inFlightStoryJobs.has(`${storyCacheKey()}::${subMapId}`),
+            generating,
             subMapId,
             planetCount,
-            error: cached ? '星图已更新，正在重新生成专属星史。' : '还没有为当前子星图生成专属星史。',
+            error: cached ? '星图已更新，正在后台重新生成专属星史。' : '正在后台为当前子星图静默生成专属星史。',
           });
         }
         return sendJson(res, 200, { ok: true, ...cached });
@@ -1040,9 +1202,13 @@ export async function createStarAtlasApp({
 
       if (req.method === 'GET' && pathname === '/api/starmap') {
         const map = await starMapStore.read();
+        const authenticated = accountManager.isAuthenticated();
+        if (authenticated && autoPrewarmStories) {
+          prewarmMissingStories({ prioritySubMapId: map?.activeSubMapId || null, reason: 'starmap_loaded' }).catch(() => {});
+        }
         return sendJson(res, 200, {
           ...map,
-          authenticated: accountManager.isAuthenticated(),
+          authenticated,
           activeAccount: accountManager.getActiveAccount(),
         });
       }
@@ -1051,6 +1217,13 @@ export async function createStarAtlasApp({
         ensureAuthenticatedAccount();
         const body = await readJsonBody(req);
         const updated = await starMapStore.setActiveSubMap(body.subMapId);
+        if (autoPrewarmStories) {
+          prewarmMissingStories({
+            prioritySubMapId: updated?.activeSubMapId || body.subMapId,
+            includeAll: false,
+            reason: 'submap_switched',
+          }).catch(() => {});
+        }
         broadcast('starmap.updated', {
           stats: null,
           newlyPlacedIds: [],
@@ -1693,6 +1866,7 @@ export async function createStarAtlasApp({
     profileAgent,
     converterAgent,
     starWriterAgent,
+    prewarmMissingStories,
     close,
   };
 }

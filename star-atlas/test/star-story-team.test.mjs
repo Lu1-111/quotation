@@ -385,3 +385,92 @@ test('端到端 HTTP：子星图独立缓存、少星拦截、星图变动自动
     }
   });
 });
+
+test('端到端 HTTP：缺失最新星史时在后台静默预生成，用户点击星史时直接命中缓存免等待', async () => {
+  await withTempDir(async (dir) => {
+    let llmCallCount = 0;
+    const mockModel = new MockLanguageModelV4({
+      doGenerate: async (options) => {
+        llmCallCount += 1;
+        const promptText = JSON.stringify(options?.prompt || '');
+        const text = makeDynamicStoryJsonFromPrompt(promptText, llmCallCount);
+        return {
+          content: [{ type: 'text', text }],
+          finishReason: { unified: 'stop', raw: undefined },
+          usage: v4Usage(),
+          warnings: [],
+        };
+      },
+    });
+
+    const dataDir = path.join(dir, 'data');
+    const app = await createStarAtlasApp({
+      dataDir,
+      secretsDir: path.join(dir, '.data'),
+      getModelOverride: async () => ({ model: mockModel, modelName: 'mock-story-v4', config: null }),
+    });
+
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${app.server.address().port}`;
+
+    try {
+      // 1. 演示同步登录并创建一个 5 颗星的子星图
+      const syncRes = await fetch(`${base}/api/collection/sync-demo`, { method: 'POST' });
+      assert.equal(syncRes.status, 200);
+      const { subMap: targetSub } = await app.starMapStore.createExplorationSubMap({
+        name: '后台静默预热域',
+        topic: '静默预热',
+        domain: '人工智能',
+      });
+      for (let i = 1; i <= 5; i += 1) {
+        await fetch(`${base}/api/planets`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            domain: '人工智能',
+            knowledgePoint: `静默预热知识点 ${i}`,
+            summary: `用于在后台提前编织最新星史的测试要点 ${i}`,
+            weight: 72 + i * 3,
+            targetSubMapId: targetSub.id,
+          }),
+        });
+      }
+
+      // 2. 等待首轮变动重建完成或直接删除该子星图缓存文件，模拟“尚无最新星史”
+      const acctKey = app.accountManager.getActiveAccount()?.key;
+      const cachePath = path.join(dataDir, 'story-cache', acctKey, `${targetSub.id}.json`);
+      await waitForCondition(async () => {
+        const res = await fetch(`${base}/api/story/latest?subMapId=${encodeURIComponent(targetSub.id)}`);
+        return res.ok ? true : null;
+      }, { timeoutMs: 5000 });
+      await rm(cachePath, { force: true });
+      await assert.rejects(() => stat(cachePath), '模拟缺失缓存：缓存文件应已移除');
+
+      // 3. 用户仅切入/查看星图（不手动调用 /api/story/generate），应自动在后台隐身预生成
+      const switchRes = await fetch(`${base}/api/starmap/switch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subMapId: targetSub.id }),
+      });
+      assert.equal(switchRes.status, 200);
+
+      const prewarmed = await waitForCondition(async () => {
+        const res = await fetch(`${base}/api/story/latest?subMapId=${encodeURIComponent(targetSub.id)}`);
+        if (!res.ok) return null;
+        return res.json();
+      }, { timeoutMs: 7000 });
+
+      assert.ok(prewarmed?.ok, '后台隐身预生成完成后，直接读 /api/story/latest 应立即命中 200 缓存');
+      assert.equal(prewarmed.subMapId, targetSub.id);
+      assert.ok(Array.isArray(prewarmed.beats) && prewarmed.beats.length >= 4);
+
+      // 4. 验证再次点击星史（读 latest）零额外模型调用
+      const callsAfterPrewarm = llmCallCount;
+      const secondHit = await (await fetch(`${base}/api/story/latest?subMapId=${encodeURIComponent(targetSub.id)}`)).json();
+      assert.equal(secondHit.ok, true);
+      assert.equal(llmCallCount, callsAfterPrewarm, '命中缓存后不应重复触发模型调用');
+    } finally {
+      await app.close();
+    }
+  });
+});

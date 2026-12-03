@@ -2884,9 +2884,12 @@ export function createGalaxy({
     }
 
     if (e.type !== "pointercancel" && wasDragging && moved < 6 && performance.now() - downAt < 500) {
-      const n = downNode && nodeById.get(downNode.id);
-      if (n) selectNode(n);
-      else clearSelection();
+      // 星史演出期间禁止通过画布点击误触打开星球详情卡或清空聚焦
+      if (!document.body.classList.contains('story-on')) {
+        const n = downNode && nodeById.get(downNode.id);
+        if (n) selectNode(n);
+        else clearSelection();
+      }
     }
     canvas.style.cursor = hovered ? "pointer" : "grab";
   }

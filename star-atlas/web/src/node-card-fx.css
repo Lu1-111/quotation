@@ -1,0 +1,197 @@
+/* 星图节点卡：去掉背板，文字由星尘凝聚而成；只有可点击的按钮是液体玻璃 */
+
+/* 1. 卡片本体：透明，只留一层很淡的径向压暗保证可读，不做面板 */
+.galaxy .node-card {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+.galaxy .node-card::before {
+  content: "";
+  position: absolute;
+  inset: -16px -20px -20px;
+  z-index: 0;
+  border-radius: 46%;
+  background: radial-gradient(
+    closest-side,
+    rgba(3, 7, 15, .56) 0%,
+    rgba(3, 7, 15, .26) 54%,
+    rgba(3, 7, 15, 0) 78%
+  );
+  pointer-events: none;
+}
+.galaxy .node-card .node-card-content {
+  position: relative;
+  z-index: 1;
+}
+.galaxy .node-card .node-card-particles {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  pointer-events: none;
+}
+.galaxy .node-card .node-card-close {
+  z-index: 3;
+}
+
+/* 2. 凝聚过程：文字先隐藏，粒子落定后淡入 */
+.node-card.is-materializing .node-card-content > * {
+  opacity: 0;
+}
+.node-card.is-revealing .node-card-content > * {
+  opacity: 1;
+  transition: opacity .52s ease-out;
+  transition-delay: var(--nc-d, 0ms);
+}
+
+/* 卡片里所有可点的行都去掉自带底色/边框：它们盖在玻璃上面，会让折射看不见 */
+.node-card .mainstar-jump-btn,
+.node-card .mainstar-jump-btn:hover,
+.node-card .ks-filter-rule,
+.node-card .ks-box {
+  background: none !important;
+  border: 0 !important;
+}
+.node-card .mainstar-jump-btn {
+  padding: 8px 20px;
+}
+.node-card .ks-filter-rule {
+  padding: 2px 20px;
+}
+.node-card .ks-box {
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, .12) !important;
+}
+
+/* 2.5 卡片本身不能用 transform：会成为 backdrop root，玻璃就取不到星图背景 */
+@media (min-width: 761px) {
+  .galaxy .node-card {
+    transform: none;
+    animation: none;
+    top: calc(50% - var(--nc-h, 280px) / 2);
+  }
+}
+
+/* 3. 底部操作：一条玻璃跟着指针在按钮间滑动（复刻星图工具栏） */
+.node-card .node-card-collapse,
+.node-card .node-card-collapse:hover,
+.node-card .node-card-collapse:active,
+.node-card .node-card-collapse:focus-visible,
+.node-card .node-card-close,
+.node-card .node-card-close:hover {
+  position: relative;
+  z-index: 1;
+  background: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+.node-card .node-card-collapse:focus-visible,
+.node-card .node-card-close:focus-visible {
+  outline: 1px solid rgba(255, 210, 122, .7);
+  outline-offset: -3px;
+}
+
+.node-card .nc-glide {
+  position: absolute;
+  left: 0;
+  top: 0;
+  /* 放在文字之上，边缘折射才会带到字上；它 pointer-events: none，不挡点击 */
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  border-radius: 8px;
+  transition:
+    transform .42s cubic-bezier(.32, .72, 0, 1),
+    width .42s cubic-bezier(.32, .72, 0, 1),
+    height .3s ease,
+    opacity .2s ease;
+}
+.node-card .nc-glide.is-on { opacity: 1; }
+
+.nc-glide-y {
+  position: absolute;
+  inset: 0;
+  display: block;
+  transform-origin: 50% 50%;
+  border-radius: inherit;
+}
+.nc-glide-glass {
+  position: absolute;
+  inset: 0;
+  display: block;
+  border-radius: inherit; /* 从 .nc-glide-y 继承，后者又从 .nc-glide 继承 */
+  transform-origin: 50% 50%;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, .10) 0%,
+    rgba(255, 255, 255, .02) 52%,
+    rgba(255, 255, 255, .06) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, .24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .36),
+    inset 0 -1px 0 rgba(0, 0, 0, .36),
+    0 8px 20px rgba(0, 0, 0, .38);
+}
+
+/* 纵向先铺，再横向展开：折射带先在上下缘成形，横向扫过时更明显 */
+.nc-glide-glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, .62) 0%,
+    rgba(255, 255, 255, .10) 38%,
+    rgba(255, 255, 255, .04) 62%,
+    rgba(255, 255, 255, .30) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+
+
+
+
+.node-card.is-materializing .ks-box > *,
+.node-card.is-materializing .mainstar-planet-list > li {
+  opacity: 0;
+}
+.node-card.is-revealing .ks-box > *,
+.node-card.is-revealing .mainstar-planet-list > li {
+  opacity: 1;
+  transition: opacity .45s ease-out;
+  transition-delay: var(--nc-d, 0ms);
+}
+
+/* 4. 减少动画：不飞粒子，不做生长 */
+@media (prefers-reduced-motion: reduce) {
+  .node-card.is-materializing .node-card-content > *,
+  .node-card.is-revealing .node-card-content > * {
+    opacity: 1;
+    transition: none;
+  }
+  .nc-glide,
+  .nc-glide-y,
+  .nc-glide-glass {
+    animation: none !important;
+    transform: none;
+  }
+  .galaxy .node-card .node-card-particles { display: none; }
+}

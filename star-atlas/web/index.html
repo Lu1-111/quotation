@@ -19,8 +19,22 @@
 <link rel="stylesheet" href="./src/cover.css?v=66">
 <link rel="stylesheet" href="./src/atlas.css?v=15">
 <link rel="stylesheet" href="./src/companion.css?v=1">
+<link rel="stylesheet" href="./src/glass.css?v=26">
+<link rel="stylesheet" href="./src/node-card-fx.css?v=16">
 </head>
 <body class="page-cover" data-view="cover">
+<svg class="lg-defs" aria-hidden="true" focusable="false">
+  <filter id="lg-refract" x="-30%" y="-30%" width="160%" height="160%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency="0.012 0.02" numOctaves="2" seed="7" result="noise"/>
+    <feGaussianBlur in="noise" stdDeviation="2.2" result="soft"/>
+    <feDisplacementMap in="SourceGraphic" in2="soft" scale="14" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+  <filter id="lg-refract-strong" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency="0.006 0.012" numOctaves="2" seed="11" result="noise"/>
+    <feGaussianBlur in="noise" stdDeviation="3" result="soft"/>
+    <feDisplacementMap in="SourceGraphic" in2="soft" scale="18" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+</svg>
 <section class="intro-film" id="introFilm" hidden aria-label="可知星域介绍">
   <div class="intro-bg" aria-hidden="true"></div>
   <div class="intro-planet" aria-hidden="true"></div>
@@ -83,8 +97,8 @@
   </div>
 
   <div class="topbar-right">
-    <button class="topbar-workbench-btn" id="topLogoutBtn" type="button" hidden>退出登录</button>
-    <button class="theme-toggle info-btn" id="aboutBtn" type="button"
+    <button class="topbar-workbench-btn lg" id="topLogoutBtn" type="button" hidden>退出登录</button>
+    <button class="theme-toggle info-btn lg" id="aboutBtn" type="button"
             aria-label="说明" aria-expanded="false" aria-controls="about">
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
         <circle cx="12" cy="12" r="8.4"/>
@@ -93,7 +107,7 @@
       </svg>
     </button>
 
-    <button class="theme-toggle" id="themeToggle" type="button"
+    <button class="theme-toggle lg" id="themeToggle" type="button"
             aria-label="切换到夜间模式" aria-pressed="false">
       <svg class="icon icon-sun" viewBox="0 0 24 24" aria-hidden="true">
         <circle cx="12" cy="12" r="4.2"/>
@@ -104,7 +118,7 @@
       </svg>
     </button>
 
-    <div class="about" id="about" role="dialog" aria-label="说明" hidden>
+    <div class="about lg lg--panel" id="about" role="dialog" aria-label="说明" hidden>
       <p class="about-title">说明</p>
       <p>登录后系统会自动同步你的浏览记录，画像 Agent 生成知识偏好画像，数据转换 Agent 过滤噪音并提炼知识点写入星球数据库。</p>
       <p>星图写入 Agent 实时监听星球数据库变动，自动按语义归并领域星系、按分支配色并按权重映射星球大小与亮度。点击封面星球即可进入三维星图。</p>
@@ -505,6 +519,6 @@
   <div class="beam-popover" id="readerSelectionPopover" hidden></div>
 </section>
 
-<script type="module" src="./src/app-ui.js?v=80"></script>
+<script type="module" src="./src/app-ui.js?v=138"></script>
 </body>
 </html>

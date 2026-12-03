@@ -2,6 +2,7 @@
    - 轨迹沿鼠标实际路径生成柔软的液态缎带，边缘随时间起伏
    - 速度越快，头部拉长、缎带收细，慢速时更饱满
    - 第二层带轻微视差与放大，像球壳下面的世界
+   - 第二层随主题切换：白天是亚洲地表，夜间是东亚城市灯光，切换时原地交叉淡入
    - 边缘按画布尺寸做模糊，并描一圈液面高光
    - 未加载第二层图片时使用程序生成的电影感地球兜底
    - 尊重 prefers-reduced-motion：不播放 */
@@ -11,7 +12,7 @@ const MIN_STEP = 2; // 采样最小间隔（px）
 const LAYER_ZOOM = 1.04; // 第二层放大倍数，给视差留余量
 const PARALLAX = 0.035; // 视差强度
 
-export function createLiquidPlanet(planet, canvas, imageUrl) {
+export function createLiquidPlanet(planet, canvas, dayUrl, nightUrl) {
   if (!planet || !canvas) return null;
 
   const ctx = canvas.getContext("2d");
@@ -20,15 +21,26 @@ export function createLiquidPlanet(planet, canvas, imageUrl) {
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   const canFilter = "filter" in ctx;
 
-  const image = new Image();
-  let imageReady = false;
-  image.onload = () => {
-    imageReady = true;
-  };
-  image.onerror = () => {
-    imageReady = false;
-  };
-  image.src = imageUrl;
+  /* 第二层随主题切换：0 = 白天地球，1 = 夜间灯光地球 */
+  function makeLayer(src) {
+    const img = new Image();
+    img.decoding = "async";
+    img.ready = false;
+    img.onload = () => {
+      img.ready = true;
+    };
+    img.onerror = () => {
+      img.ready = false;
+    };
+    if (src) img.src = src;
+    return img;
+  }
+
+  const isDark = () => document.documentElement.dataset.theme === "dark";
+  const layers = [makeLayer(dayUrl), makeLayer(nightUrl)];
+  let activeLayer = isDark() ? 1 : 0;
+  let prevLayer = -1;
+  let blend = 1; // 0 → 1：上一张淡出、当前主题淡入
 
   let W = 0;
   let H = 0;
@@ -111,6 +123,26 @@ export function createLiquidPlanet(planet, canvas, imageUrl) {
   planet.addEventListener("pointercancel", onLeave);
   planet.addEventListener("pointerup", onUp);
 
+  /* 主题切换时，窗口里的地球在同一处交叉淡入 */
+  const themeObserver = new MutationObserver(() => {
+    const next = isDark() ? 1 : 0;
+    if (next === activeLayer) return;
+    if (!running) {
+      activeLayer = next;
+      prevLayer = -1;
+      blend = 1;
+      return;
+    }
+    prevLayer = activeLayer;
+    activeLayer = next;
+    blend = 0;
+    ensure();
+  });
+  themeObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme"],
+  });
+
   /* 电影感地球兜底纹理 */
   function drawFallback() {
     const ocean = ctx.createLinearGradient(0, 0, 0, H);
@@ -181,12 +213,23 @@ export function createLiquidPlanet(planet, canvas, imageUrl) {
     ctx.scale(LAYER_ZOOM, LAYER_ZOOM);
     ctx.translate(-W / 2, -H / 2);
 
-    if (imageReady) {
-      const scale = Math.max(W / image.width, H / image.height);
-      const dw = image.width * scale;
-      const dh = image.height * scale;
-      ctx.drawImage(image, (W - dw) / 2, (H - dh) / 2, dw, dh);
-    } else {
+    const paint = (layer, alpha) => {
+      if (!layer || !layer.ready || alpha <= 0) return false;
+      const scale = Math.max(W / layer.width, H / layer.height);
+      const dw = layer.width * scale;
+      const dh = layer.height * scale;
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(layer, (W - dw) / 2, (H - dh) / 2, dw, dh);
+      ctx.globalAlpha = 1;
+      return true;
+    };
+
+    const cur = layers[activeLayer];
+    const prev = prevLayer >= 0 ? layers[prevLayer] : null;
+    if (blend < 1 && prev && prev.ready) {
+      paint(prev, 1);
+      paint(cur, blend);
+    } else if (!paint(cur, 1)) {
       drawFallback();
     }
     ctx.restore();
@@ -331,12 +374,15 @@ export function createLiquidPlanet(planet, canvas, imageUrl) {
     mctx.fill();
 
     mctx.globalAlpha = 1;
-    return { geom, head };
+
   }
 
   /* 只在露出的第二层上叠加球体明暗，保持星球立体感 */
   function shadeReveal() {
     ctx.globalCompositeOperation = "source-atop";
+
+    /* 夜面已经在发光，压低高光与暖边，避免黑色海洋被提亮成灰雾 */
+    const night = activeLayer === 1;
 
     const shade = ctx.createRadialGradient(
       W * 0.33,
@@ -346,10 +392,10 @@ export function createLiquidPlanet(planet, canvas, imageUrl) {
       H * 0.52,
       W * 0.62
     );
-    shade.addColorStop(0, "rgba(255,255,255,.14)");
+    shade.addColorStop(0, night ? "rgba(190,205,230,.05)" : "rgba(255,255,255,.14)");
     shade.addColorStop(0.45, "rgba(0,0,0,0)");
-    shade.addColorStop(0.82, "rgba(15,24,38,.26)");
-    shade.addColorStop(1, "rgba(8,14,24,.52)");
+    shade.addColorStop(0.82, night ? "rgba(4,8,16,.42)" : "rgba(15,24,38,.26)");
+    shade.addColorStop(1, night ? "rgba(2,4,10,.66)" : "rgba(8,14,24,.52)");
     ctx.fillStyle = shade;
     ctx.fillRect(0, 0, W, H);
 
@@ -362,42 +408,11 @@ export function createLiquidPlanet(planet, canvas, imageUrl) {
       W * 0.52
     );
     rim.addColorStop(0, "rgba(255,210,122,0)");
-    rim.addColorStop(1, "rgba(255,210,122,.24)");
+    rim.addColorStop(1, night ? "rgba(255,210,122,.12)" : "rgba(255,210,122,.24)");
     ctx.fillStyle = rim;
     ctx.fillRect(0, 0, W, H);
 
     ctx.globalCompositeOperation = "source-over";
-  }
-
-  /* 沿窗口边缘描一圈液面高光，只落在已经露出的范围里 */
-  function drawEdge(geom, head, alpha) {
-    if (alpha <= 0.01 || (!geom && !head)) return;
-    ctx.save();
-    ctx.globalCompositeOperation = "source-atop";
-    ctx.lineJoin = "round";
-    ctx.lineCap = "round";
-
-    const build = () => {
-      ctx.beginPath();
-      if (geom) {
-        trace(ctx, geom.left, true);
-        trace(ctx, geom.right.slice().reverse(), false);
-        ctx.closePath();
-      }
-      addHeadPath(ctx, head);
-    };
-
-    ctx.strokeStyle = `rgba(255, 198, 126, ${(0.1 * alpha).toFixed(3)})`;
-    ctx.lineWidth = 5;
-    build();
-    ctx.stroke();
-
-    ctx.strokeStyle = `rgba(255, 228, 180, ${(0.3 * alpha).toFixed(3)})`;
-    ctx.lineWidth = 1.3;
-    build();
-    ctx.stroke();
-
-    ctx.restore();
   }
 
   function frame(now) {
@@ -418,6 +433,11 @@ export function createLiquidPlanet(planet, canvas, imageUrl) {
     parX += (parTargetX - parX) * kp;
     parY += (parTargetY - parY) * kp;
 
+    if (blend < 1) {
+      blend = Math.min(1, blend + dt / 0.35);
+      if (blend >= 1) prevLayer = -1;
+    }
+
     const cutoff = now - TRAIL_LIFE * 1000;
     points = points.filter((p) => p.t >= cutoff);
 
@@ -430,7 +450,7 @@ export function createLiquidPlanet(planet, canvas, imageUrl) {
 
     ctx.clearRect(0, 0, W, H);
     drawSecondLayer();
-    const { geom, head } = buildMask(headAlpha, now);
+    buildMask(headAlpha, now);
 
     /* 用与画布尺寸匹配的模糊把遮罩边缘化成液体，再裁出第二层 */
     const blurPx = Math.max(2, Math.min(10, Math.min(W, H) * 0.022));
@@ -441,7 +461,6 @@ export function createLiquidPlanet(planet, canvas, imageUrl) {
     ctx.restore();
 
     shadeReveal();
-    drawEdge(geom, head, active ? 1 : Math.max(0, headAlpha));
 
     raf = requestAnimationFrame(frame);
   }
@@ -451,6 +470,7 @@ export function createLiquidPlanet(planet, canvas, imageUrl) {
       running = false;
       cancelAnimationFrame(raf);
       observer.disconnect();
+      themeObserver.disconnect();
       planet.removeEventListener("pointerenter", onMove);
       planet.removeEventListener("pointermove", onMove);
       planet.removeEventListener("pointerleave", onLeave);

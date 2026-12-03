@@ -5,7 +5,9 @@
 import { createAtlasOrbits } from './atlas-orbits.js?v=6';
 import { createStellarRenderer, getStarModelProfile } from './stellar-surface.js?v=13';
 import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=39';
-import { createLiquidPlanet } from './planet-liquid.js';
+import { createLiquidPlanet } from './planet-liquid.js?v=7';
+import { applyLiquidGlass } from './liquid-glass.js?v=2';
+import { createNodeCardFx } from './node-card-fx.js?v=35';
 import { createFogOverlay } from './fog-overlay.js?v=6';
 import { cosmicTransition } from './cosmic-transition.js?v=2';
 import { pickCosmicCopy } from './cosmic-copy.js?v=3';
@@ -2482,6 +2484,122 @@ function connectSse() {
   });
 }
 
+/* 星图操作条：一块玻璃滑块在按钮间流动，平时停在当前界面所属的入口上 */
+let galaxyGlide = null;
+
+function bindGalaxyGlide() {
+  const actions = document.querySelector('.galaxy-hud-actions');
+  if (!actions || actions.dataset.glideBound === '1') return;
+  actions.dataset.glideBound = '1';
+
+  const glide = document.createElement('span');
+  glide.className = 'galaxy-glide';
+  glide.setAttribute('aria-hidden', 'true');
+  actions.prepend(glide);
+
+  let activeId = null;
+  let lastHover = null;
+
+  const buttonOf = (node) => (node instanceof Element ? node.closest('.galaxy-reset') : null);
+
+  const place = (btn) => {
+    if (!btn) return;
+    const instant = !actions.classList.contains('is-gliding');
+    const area = actions.getBoundingClientRect();
+    const rect = btn.getBoundingClientRect();
+    /* 绝对定位以容器的 padding box 为原点，要扣掉边框宽度，否则会整体偏 1px 左右 */
+    const originX = area.left + actions.clientLeft;
+    const apply = () => {
+      glide.style.transform = `translateX(${(rect.left - originX).toFixed(2)}px)`;
+      glide.style.width = `${rect.width.toFixed(2)}px`;
+    };
+    if (instant) {
+      glide.style.transition = 'none';
+      apply();
+      requestAnimationFrame(() => {
+        glide.style.transition = '';
+        actions.classList.add('is-gliding');
+      });
+      return;
+    }
+    apply();
+    actions.classList.add('is-gliding');
+    applyLiquidGlass(glide, {
+      depth: 6,
+      strength: 10,
+      chromaticAberration: 0.6,
+      blur: 0,
+      saturate: 1.35,
+      brightness: 1.06,
+    });
+  };
+
+  const current = () => (activeId ? actions.querySelector(`#${CSS.escape(activeId)}`) : null);
+
+  const setActive = (id) => {
+    activeId = id;
+    if (actions.matches(':hover')) return;
+    const parked = current() || (lastHover ? actions.querySelector(`#${CSS.escape(lastHover)}`) : null);
+    if (parked && !parked.disabled) place(parked);
+    else actions.classList.remove('is-gliding');
+  };
+
+  /* 面板/星史打开时，玻璃停在对应入口上；关闭后回到悬停跟随 */
+  const stateSources = [
+    ['galaxyStoryBtn', document.getElementById('storyDock')],
+    ['galaxySwitchMapBtn', document.getElementById('subMapModal')],
+    ['galaxyFrontierBtn', document.getElementById('frontierModal')],
+  ].filter(([, el]) => el);
+
+  const syncActive = () => {
+    const hit = stateSources.find(([, el]) => !el.hidden || el.classList.contains('on'));
+    setActive(hit ? hit[0] : null);
+  };
+
+  const observer = new MutationObserver(syncActive);
+  for (const [, el] of stateSources) {
+    observer.observe(el, { attributes: true, attributeFilter: ['hidden', 'class'] });
+  }
+
+  glide.addEventListener('transitionend', (event) => {
+    if (event.propertyName === 'width' || event.propertyName === 'transform') {
+      applyLiquidGlass(glide, {
+        depth: 6,
+        strength: 10,
+        chromaticAberration: 0.6,
+        blur: 0,
+        saturate: 1.35,
+        brightness: 1.06,
+      });
+    }
+  });
+
+  actions.addEventListener('pointerover', (event) => {
+    const btn = buttonOf(event.target);
+    if (!btn || btn.disabled) return;
+    lastHover = btn.id || null;
+    place(btn);
+  });
+  actions.addEventListener('focusin', (event) => {
+    const btn = buttonOf(event.target);
+    if (btn && !btn.disabled) place(btn);
+  });
+  actions.addEventListener('pointerleave', () => {
+    const parked = current() || (lastHover ? actions.querySelector(`#${CSS.escape(lastHover)}`) : null);
+    if (parked && !parked.disabled) place(parked);
+    else actions.classList.remove('is-gliding');
+  });
+  actions.addEventListener('focusout', (event) => {
+    if (actions.contains(event.relatedTarget)) return;
+    const btn = current();
+    if (btn && !btn.disabled) place(btn);
+    else actions.classList.remove('is-gliding');
+  });
+
+  galaxyGlide = { setActive, syncActive };
+  syncActive();
+}
+
 function bindEvents() {
   planet.addEventListener('click', () => openGalaxy());
 
@@ -3222,9 +3340,17 @@ async function bootstrap() {
     },
   });
   if (planetCanvas) {
-    createLiquidPlanet(planet, planetCanvas, new URL('./assets/planet-second.webp', import.meta.url).href);
+    /* 夜间第二层取自 NASA Black Marble 2016（公有领域），裁东亚区域后调色；白天层为本机生成 */
+    createLiquidPlanet(
+      planet,
+      planetCanvas,
+      new URL('./assets/planet-asia-day.webp', import.meta.url).href,
+      new URL('./assets/planet-asia-night.webp', import.meta.url).href
+    );
   }
   bindEvents();
+  bindGalaxyGlide();
+  createNodeCardFx(nodeCard);
   bindAuthGate();
   connectSse();
   const initialHash = location.hash;

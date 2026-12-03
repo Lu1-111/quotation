@@ -2956,14 +2956,14 @@ body[data-host-mode="public"] .shared-status-strip .meta-pill {
 /* ---------- 星史：星图下方的科幻叙事 ---------- */
 .galaxy-hud { z-index: 6; }
 .galaxy-back { z-index: 6; }
-.story-fx {
-  position: absolute; inset: 0; width: 100%; height: 100%;
-  pointer-events: none; z-index: 2;
-}
 .story-catcher {
   position: absolute; inset: 0; z-index: 3; cursor: pointer;
 }
 .story-catcher[hidden] { display: none; }
+.story-fx {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none; z-index: 4;
+}
 .story-dock {
   position: absolute; left: 50%; bottom: clamp(88px, 12vh, 122px);
   transform: translateX(-50%); width: min(780px, 84vw); z-index: 5;
@@ -3001,7 +3001,7 @@ body.story-on .galaxy-hint { opacity: 0; }
 
 /* 星史：电影字幕式呈现（覆盖基础样式） */
 .story-bar {
-  position: absolute; left: 0; right: 0; height: 0; z-index: 4;
+  position: absolute; left: 0; right: 0; height: 0; z-index: 5;
   background: #000; pointer-events: none;
   transition: height .85s cubic-bezier(.22, 1, .36, 1);
 }
@@ -3014,8 +3014,13 @@ body.story-on .galaxy-hint {
   animation: none !important;
   opacity: 0 !important; pointer-events: none; transition: opacity .5s ease;
 }
+body.story-on .node-card {
+  z-index: 7;
+}
 .story-dock {
   width: min(840px, 88vw);
+  z-index: 6;
+  cursor: pointer;
   bottom: calc(clamp(46px, 8vh, 86px) + 38px);
   padding: 0; border: 0; background: none; box-shadow: none;
   backdrop-filter: none; text-align: center;
@@ -3116,7 +3121,7 @@ body.story-on .galaxy-hint {
 .story-prelude {
   position: absolute; inset: 0; z-index: 8;
   display: grid; align-content: center; justify-items: center; gap: 10px;
-  text-align: center; pointer-events: none;
+  text-align: center; pointer-events: auto; cursor: pointer;
   background: radial-gradient(62% 62% at 50% 50%, #07080fcc, #07080ff2 78%);
   opacity: 0; transition: opacity .9s ease;
 }

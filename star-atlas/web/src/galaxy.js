@@ -2740,6 +2740,10 @@ export function createGalaxy({
   }
 
   function clearSelection() {
+    if (document.body.classList.contains('story-on')) {
+      card.hidden = true;
+      return;
+    }
     stopCameraMotion();
     if (inspectionOrigin && running) {
       cameraReturn = { start: performance.now(), duration: reduceMotion.matches ? 1 : 700,
@@ -2893,6 +2897,7 @@ export function createGalaxy({
 
   function onWheel(e) {
     if (!running || !skyId) return;
+    if (document.body.classList.contains('story-on')) return;
     e.preventDefault();
     const pixels = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? H : 1);
     queueZoom(-clamp(pixels / 500, -.5, .5));
@@ -2912,7 +2917,10 @@ export function createGalaxy({
   }
 
   function hasBlockingOverlay() {
-    return Boolean(document.querySelector('#pioneerView:not([hidden]), #readerModal:not([hidden]), .explore-modal:not([hidden]), #storyNoticeModal:not([hidden])'));
+    return Boolean(
+      document.body.classList.contains('story-on') ||
+      document.querySelector('#pioneerView:not([hidden]), #readerModal:not([hidden]), .explore-modal:not([hidden]), #storyNoticeModal:not([hidden])')
+    );
   }
 
   function onKeyDown(e) {

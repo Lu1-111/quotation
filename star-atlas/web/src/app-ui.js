@@ -4,7 +4,7 @@
 // - 支持「星球探索」两大子模块：跃迁（Warp + 站内一体化阅读器）与开拓（Frontier 热点/自选/新领域触发 + 黑暗迷雾驱散 + 缩略图子星图切换器）
 import { createAtlasOrbits } from './atlas-orbits.js?v=6';
 import { createStellarRenderer, getStarModelProfile } from './stellar-surface.js?v=13';
-import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=41';
+import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=42';
 import { createLiquidPlanet } from './planet-liquid.js?v=7';
 import { applyLiquidGlass } from './liquid-glass.js?v=2';
 import { createNodeCardFx } from './node-card-fx.js?v=35';
@@ -2793,11 +2793,14 @@ const story = {
   focus: null, lastFocusId: null, dismissedFocusId: null, beaconPos: null,
   paused: false, ended: false, timers: [], act: '',
   planets: [], links: [], mainStar: null, startPose: null,
-  subMapId: null, lastDraw: 0, lastLinksHtml: '', kind: 'tech', started: false,
-  cardTimer: null, lastAct: '', bgm: null, bgmFade: null,
+  subMapId: null, lastDraw: 0, lastFrameTs: 0, lastLinksHtml: '', kind: 'tech', started: false,
+  cardTimer: null, cardDone: null, cardSkipping: false, lastCardSkipAt: 0,
+  lastStageClickAt: 0, lastBeaconHitAt: 0, waitingAfterDetail: false, cameraGlide: null,
+  lastAct: '', bgm: null, bgmFade: null,
   linksLayer: null, beaconEl: null,
 };
 const storyEls = {
+  catcher: $('storyCatcher'),
   dock: $('storyDock'), text: $('storyText'), step: $('storyStep'),
   hint: $('storyHint'), close: $('storyClose'), fx: $('storyFx'),
   btn: $('galaxyStoryBtn'), progress: $('storyProgress'), pause: $('storyPause'),
@@ -3118,14 +3121,40 @@ function storyBuildBeats() {
   ];
 }
 
+function storyFinishCard(fadeMs = 800) {
+  if (!story.active || story.cardSkipping) return;
+  story.cardSkipping = true;
+  clearTimeout(story.cardTimer);
+  const done = story.cardDone;
+  story.cardDone = null;
+  storyEls.card?.classList.remove('on');
+  story.cardTimer = setTimeout(() => {
+    if (storyEls.card) storyEls.card.hidden = true;
+    story.cardSkipping = false;
+    if (story.active) done?.();
+  }, fadeMs);
+}
+function storySkipCard() {
+  if (!story.active || !storyEls.card || storyEls.card.hidden || story.cardSkipping) return false;
+  const now = performance.now();
+  if (now - (story.lastCardSkipAt || 0) < 220) return true;
+  story.lastCardSkipAt = now;
+  storyFinishCard(220);
+  return true;
+}
 function storyPlayCard({ kicker, title, sub, lines = [], variant = '' }, duration, done) {
   if (!storyEls.card) { done?.(); return; }
+  story.cameraGlide = null;
+  story.waitingAfterDetail = false;
+  if (nodeCard) nodeCard.hidden = true;
   storyEls.card.classList.toggle('act', variant === 'act');
   const plain = lines.join('').replace(/<[^>]+>/g, '');
   const desired = lines.length ? Math.max(14000, Math.min(18000, plain.length * 170)) : duration;
   const half = storyHalfBarMs();
   const finalDuration = Math.ceil(Math.max(duration, desired) / half) * half;
   clearTimeout(story.cardTimer);
+  story.cardSkipping = false;
+  story.cardDone = done || null;
   storyEls.cardKicker.textContent = kicker || '';
   storyEls.cardTitle.textContent = title || '';
   storyEls.cardSub.textContent = sub || '';
@@ -3134,12 +3163,7 @@ function storyPlayCard({ kicker, title, sub, lines = [], variant = '' }, duratio
   storyEls.card.hidden = false;
   requestAnimationFrame(() => storyEls.card?.classList.add('on'));
   story.cardTimer = setTimeout(() => {
-    if (!story.active) return;
-    storyEls.card?.classList.remove('on');
-    story.cardTimer = setTimeout(() => {
-      if (storyEls.card) storyEls.card.hidden = true;
-      if (story.active) done?.();
-    }, 800);
+    storyFinishCard(800);
   }, finalDuration);
 }
 function storySettingLines(meta) {
@@ -3237,7 +3261,36 @@ function storyTriggerBeaconDismiss(clickX, clickY) {
     burst.remove();
   }, 420);
 }
-function storyApply(beat) {
+function storyFinishDeparture() {
+  const glide = story.cameraGlide;
+  story.cameraGlide = null;
+  if (glide?.onExit && story.active) {
+    glide.onExit();
+  }
+}
+function storyStartDepartureGlide(planetId, { yawSpeed = 0.36, minMs = 1200, maxMs = 4200, waitForExit = true, onExit = null } = {}) {
+  const scene = galaxyScene;
+  if (!scene) {
+    if (waitForExit) onExit?.();
+    return;
+  }
+  // 解除镜头对当前星球的跟随锁定并收起详情卡，使视角平滑旋转将星球带离画面
+  scene.clearSelection?.();
+  if (nodeCard) nodeCard.hidden = true;
+  story.dismissedFocusId = planetId || story.focus;
+  if (story.beaconEl) story.beaconEl.style.display = 'none';
+  story.cameraGlide = {
+    planetId: planetId || story.focus || null,
+    yawSpeed,
+    startedAt: performance.now(),
+    minMs,
+    maxMs,
+    waitForExit: Boolean(waitForExit),
+    onExit: typeof onExit === 'function' ? onExit : null,
+  };
+  if (!story.raf) story.raf = requestAnimationFrame(storyDrawLoop);
+}
+function storyApply(beat, { preserveGlide = false } = {}) {
   const scene = galaxyScene;
   if (!scene) return;
   const prevFocus = story.lastFocusId;
@@ -3249,7 +3302,8 @@ function storyApply(beat) {
   for (const planet of story.planets) {
     scene.setNodeDimmed(planet.id, Boolean(nextFocus && planet.id !== nextFocus));
   }
-  if (nextFocus && nextFocus !== prevFocus) {
+  if (!preserveGlide && nextFocus && nextFocus !== prevFocus) {
+    story.cameraGlide = null;
     scene.selectNodeById(nextFocus);
     nodeCard.hidden = true;
   }
@@ -3264,13 +3318,13 @@ function storyRender(beat) {
 }
 function storySchedule(beat) {
   storyClearTimers();
-  if (story.paused || !beat) return;
+  if (story.paused || story.waitingAfterDetail || story.cameraGlide?.waitForExit || !beat) return;
   story.timers.push(setTimeout(() => {
-    if (!story.active || story.paused) return;
+    if (!story.active || story.paused || story.waitingAfterDetail) return;
     storyAdvance();
   }, storyBeatMs(beat.lines || [])));
 }
-function storyShow(index, fromCard = false) {
+function storyShow(index, fromCard = false, { preserveGlide = false } = {}) {
   const beat = story.beats[index];
   if (!beat) return;
   story.lastHtml = '';
@@ -3281,36 +3335,128 @@ function storyShow(index, fromCard = false) {
     return;
   }
   story.ended = false;
+  story.waitingAfterDetail = false;
+  if (!preserveGlide) story.cameraGlide = null;
   if (storyEls.dock) storyEls.dock.hidden = false;
   storyEls.step.textContent = `${String(index + 1).padStart(2, '0')} / ${String(story.beats.length).padStart(2, '0')}`;
-  storyEls.hint.textContent = story.paused ? '已暂停 · 点击继续' : '自动播放';
+  storyEls.hint.textContent = story.paused ? '已暂停 · 点击继续' : '自动播放 · 点击推进';
   if (storyEls.progress) storyEls.progress.style.width = `${((index + 1) / story.beats.length) * 100}%`;
   storyRender(beat);
-  storyApply(beat);
+  storyApply(beat, { preserveGlide });
   storySchedule(beat);
 }
-function storyAdvance() {
-  if (!story.active || story.paused) return;
+function storyAdvance({ fromUserClick = false } = {}) {
+  if (!story.active || (story.paused && !fromUserClick)) return;
   if (story.index < story.beats.length - 1) {
-    story.index += 1;
+    const nextIndex = story.index + 1;
+    const nextBeat = story.beats[nextIndex];
+    const nextIsNewAct = Boolean(nextBeat?.act && nextBeat.act !== story.lastAct);
+    if (nextIsNewAct && story.focus && !story.cameraGlide?.waitForExit) {
+      storyClearTimers();
+      storyEls.hint.textContent = '视角移动中 · 点击任意处快进';
+      storyStartDepartureGlide(story.focus, {
+        yawSpeed: fromUserClick ? 0.62 : 0.44,
+        minMs: fromUserClick ? 300 : 500,
+        maxMs: 1800,
+        waitForExit: true,
+        onExit: () => {
+          story.index = nextIndex;
+          storyShow(nextIndex);
+        },
+      });
+      return;
+    }
+    story.index = nextIndex;
     storyShow(story.index);
     return;
   }
   story.ended = true;
+  story.cameraGlide = null;
   storyEls.hint.textContent = '故事结束';
   storyClearTimers();
   story.timers.push(setTimeout(() => { if (story.active) storyClose(); }, 3200));
 }
-function storyStepNext() {
-  if (!story.active || !story.started || story.ended) return;
-  storyClearTimers();
-  if (story.paused) {
+function storyAdvanceByClick() {
+  if (!story.active || story.ended) return;
+  // 1. 开场阶段或幕间卡：点击任意处立即进入下一段，不触发星图交互
+  if (storyEls.card && !storyEls.card.hidden) {
+    storySkipCard();
+    return;
+  }
+  if (!story.started) return;
+  // 2. 若已在离屏滑行中，再次点击直接快进进入下一幕
+  if (story.cameraGlide?.waitForExit) {
+    storyFinishDeparture();
+    return;
+  }
+
+  const wasPaused = story.paused;
+  if (wasPaused) {
     story.paused = false;
     storyResumeBgm();
     if (storyEls.pause) storyEls.pause.textContent = '⏸';
     if (!story.raf) story.raf = requestAnimationFrame(storyDrawLoop);
   }
-  storyAdvance();
+
+  storyClearTimers();
+  const prevFocus = story.focus;
+  story.waitingAfterDetail = false;
+  if (nodeCard) nodeCard.hidden = true;
+
+  if (story.index >= story.beats.length - 1) {
+    storyAdvance({ fromUserClick: true });
+    return;
+  }
+
+  const nextIndex = story.index + 1;
+  const nextBeat = story.beats[nextIndex];
+  const nextIsNewAct = Boolean(nextBeat?.act && nextBeat.act !== story.lastAct);
+
+  // 3. 下一句本身就是新幕：开启视角移动将当前星球带离屏幕，星球离屏后进入下一幕
+  if (nextIsNewAct) {
+    storyEls.hint.textContent = '视角移动中 · 点击任意处快进';
+    storyStartDepartureGlide(prevFocus, {
+      yawSpeed: 0.62,
+      minMs: 300,
+      maxMs: 1600,
+      waitForExit: true,
+      onExit: () => {
+        story.index = nextIndex;
+        storyShow(nextIndex);
+      },
+    });
+    return;
+  }
+
+  // 4. 下一句仍在当前幕：立即触发下一句对话，同时开启视角移动
+  const afterBeat = story.beats[nextIndex + 1];
+  const afterIsNewAct = Boolean(afterBeat?.act && afterBeat.act !== story.lastAct);
+  const samePlanetNext = !nextBeat.focus || nextBeat.focus === prevFocus;
+
+  story.index = nextIndex;
+  if (samePlanetNext && prevFocus) {
+    // 同一星球的第二句对话：立即显示下一句并开启平滑视角移动；若再之后即下一幕，星球离开屏幕后自动进入下一幕
+    storyShow(nextIndex, false, { preserveGlide: true });
+    storyClearTimers();
+    storyEls.hint.textContent = afterIsNewAct ? '视角移动中 · 星球离屏后进入下一幕' : '视角移动中 · 点击任意处继续';
+    storyStartDepartureGlide(prevFocus, {
+      yawSpeed: afterIsNewAct ? 0.18 : 0.12,
+      minMs: afterIsNewAct ? 1800 : 0,
+      maxMs: afterIsNewAct ? 5500 : Infinity,
+      waitForExit: afterIsNewAct,
+      onExit: afterIsNewAct
+        ? () => {
+            story.index = nextIndex + 1;
+            storyShow(nextIndex + 1);
+          }
+        : null,
+    });
+    if (!afterIsNewAct) storySchedule(nextBeat);
+    return;
+  }
+
+  // 下一句聚焦不同星球：storyShow 内部会立即飞向新星球并显示下一句对话
+  storyShow(nextIndex);
 }
 function storyTogglePause() {
   if (!story.active || story.ended) return;
@@ -3374,7 +3520,12 @@ async function storyOpen() {
   story.dismissedFocusId = null;
   story.beaconPos = null;
   story.lastLinksHtml = '';
+  story.lastFrameTs = 0;
   story.started = false;
+  story.cardDone = null;
+  story.cardSkipping = false;
+  story.waitingAfterDetail = false;
+  story.cameraGlide = null;
   story.startPose = galaxyScene.getCameraPose?.() || null;
   if (story.mainStar) {
     galaxyScene.selectNodeById(story.mainStar);
@@ -3382,6 +3533,7 @@ async function storyOpen() {
   }
   storyStartBgm();
   document.body.classList.add('story-on');
+  if (storyEls.catcher) storyEls.catcher.hidden = false;
   if (storyEls.dock) storyEls.dock.hidden = true;
   let meta = storyNormalizeMeta(storyMeta(story.kind));
   let cached = await storyLoadCached(subMapId);
@@ -3473,10 +3625,16 @@ function storyClose() {
   story.linksLayer = null;
   story.beaconEl = null;
   story.lastLinksHtml = '';
+  story.lastFrameTs = 0;
+  story.cardDone = null;
+  story.cardSkipping = false;
+  story.waitingAfterDetail = false;
+  story.cameraGlide = null;
   storyClearTimers();
   storyStopBgm();
   clearTimeout(story.cardTimer);
   if (storyEls.card) { storyEls.card.classList.remove('on', 'act'); storyEls.card.hidden = true; }
+  if (storyEls.catcher) storyEls.catcher.hidden = true;
   document.body.classList.remove('story-on');
   if (story.raf) { cancelAnimationFrame(story.raf); story.raf = null; }
   if (storyEls.dock) storyEls.dock.hidden = true;
@@ -3490,14 +3648,32 @@ function storyClose() {
 }
 function storyDrawLoop(ts) {
   if (!story.active) { story.raf = null; return; }
+  const dt = story.lastFrameTs ? Math.min(0.05, Math.max(0.001, (ts - story.lastFrameTs) / 1000)) : 0.016;
+  story.lastFrameTs = ts;
   const layers = storyEnsureSvgLayers();
   const scene = galaxyScene;
   if (layers && scene) {
+    // 0. 星史视角滑行与“星球离屏后进入下一幕”监测
+    if (story.cameraGlide && !story.paused) {
+      const glide = story.cameraGlide;
+      scene.orbitBy?.(dt * glide.yawSpeed);
+      if (glide.waitForExit) {
+        const currentNodes = new Map((scene.getProjectedNodes?.() || []).map((node) => [node.id, node]));
+        const pt = glide.planetId ? currentNodes.get(glide.planetId) : null;
+        const offScreen = !pt || pt.x < -36 || pt.x > innerWidth + 36 || pt.y < -36 || pt.y > innerHeight + 36;
+        const elapsed = performance.now() - glide.startedAt;
+        if ((offScreen && elapsed >= glide.minMs) || elapsed >= glide.maxMs) {
+          storyFinishDeparture();
+        }
+      }
+    }
+
     const nodes = new Map((scene.getProjectedNodes?.() || []).map((node) => [node.id, node]));
     const beat = story.beats[story.index];
+    const cardVisible = Boolean(storyEls.card && !storyEls.card.hidden);
 
     // 1. 聚焦星标圆圈：每帧 60fps 丝滑同步 transform（不再重建 DOM），点击后立刻扩圈消散不再跟随
-    const showBeacon = Boolean(story.focus && story.dismissedFocusId !== story.focus);
+    const showBeacon = Boolean(!cardVisible && !story.cameraGlide && story.focus && story.dismissedFocusId !== story.focus);
     if (showBeacon) {
       const point = nodes.get(story.focus);
       if (point && point.x > 0 && point.x < innerWidth && point.y > 0 && point.y < innerHeight) {
@@ -3532,7 +3708,7 @@ function storyDrawLoop(ts) {
   story.raf = requestAnimationFrame(storyDrawLoop);
 }
 function handleStoryBeaconHit(event) {
-  if (!story.active) return;
+  if (!story.active || (storyEls.card && !storyEls.card.hidden)) return;
   const beacon = event.target?.closest?.('.story-beacon');
   if (!beacon) return;
   event.preventDefault();
@@ -3541,15 +3717,44 @@ function handleStoryBeaconHit(event) {
   if (now - (story.lastBeaconHitAt || 0) < 260) return;
   story.lastBeaconHitAt = now;
   const focusId = story.focus;
-  // 1. 原地扩圈反馈并立即消散（不再跟随星球卡顿移动）
+  // 第一次点击圆圈：原地扩圈反馈并消失，同时给出该星球的详情卡片，等待第二次任意处点击推进下一句与视角移动
   storyTriggerBeaconDismiss(story.beaconPos?.x ?? event.clientX, story.beaconPos?.y ?? event.clientY);
-  // 2. 单次点击直接打开该聚焦星球的详情卡片并保持镜头检视，不打断星史后续自动镜头移动
   if (focusId && galaxyScene) {
     galaxyScene.selectNodeById(focusId);
   }
+  story.waitingAfterDetail = true;
+  storyClearTimers();
+  if (storyEls.hint) storyEls.hint.textContent = '点击任意处继续';
+}
+function handleStoryStageClick(event) {
+  if (!story.active) return;
+  if (event.target?.closest?.('#storyPause, #storyClose')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const now = performance.now();
+  if (now - (story.lastBeaconHitAt || 0) < 280) return;
+  if (now - (story.lastStageClickAt || 0) < 240) return;
+  story.lastStageClickAt = now;
+  storyAdvanceByClick();
+}
+function blockStoryStagePointer(event) {
+  if (!story.active) return;
+  if (event.target?.closest?.('#storyPause, #storyClose')) return;
+  event.stopPropagation();
 }
 storyEls.fx?.addEventListener('pointerdown', handleStoryBeaconHit);
 storyEls.fx?.addEventListener('click', handleStoryBeaconHit);
+storyEls.catcher?.addEventListener('pointerdown', blockStoryStagePointer);
+storyEls.catcher?.addEventListener('click', handleStoryStageClick);
+storyEls.catcher?.addEventListener('wheel', (event) => {
+  if (!story.active) return;
+  event.preventDefault();
+  event.stopPropagation();
+}, { passive: false });
+storyEls.card?.addEventListener('pointerdown', blockStoryStagePointer);
+storyEls.card?.addEventListener('click', handleStoryStageClick);
+storyEls.dock?.addEventListener('pointerdown', blockStoryStagePointer);
+storyEls.dock?.addEventListener('click', handleStoryStageClick);
 storyEls.btn?.addEventListener('click', () => { if (story.active) storyClose(); else storyOpen(); });
 storyEls.pause?.addEventListener('click', (event) => { event.stopPropagation(); storyTogglePause(); });
 storyEls.close?.addEventListener('click', (event) => { event.stopPropagation(); storyClose(); });

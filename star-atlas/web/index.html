@@ -16,7 +16,7 @@
   } catch (e) {}
 </script>
 <link rel="stylesheet" href="./src/theme.css?v=14">
-<link rel="stylesheet" href="./src/cover.css?v=69">
+<link rel="stylesheet" href="./src/cover.css?v=70">
 <link rel="stylesheet" href="./src/atlas.css?v=15">
 <link rel="stylesheet" href="./src/companion.css?v=1">
 <link rel="stylesheet" href="./src/glass.css?v=28">
@@ -162,7 +162,8 @@
   <!-- 「开拓」探索模式黑暗迷雾覆盖层（独立叠加，不改动原版 galaxy.js） -->
   <canvas class="fog-canvas" id="fogCanvas" aria-hidden="true" hidden></canvas>
 
-  <!-- 星史：叙事层与点击捕获层（位于 HUD 之下，HUD 按钮仍可点） -->
+  <!-- 星史：全屏点击捕获层（阻断底层星图交互）与叙事聚焦层 -->
+  <div class="story-catcher" id="storyCatcher" hidden></div>
   <svg class="story-fx" id="storyFx" aria-hidden="true"></svg>
 
   <div class="galaxy-hud">
@@ -533,6 +534,6 @@
   <div class="beam-popover" id="readerSelectionPopover" hidden></div>
 </section>
 
-<script type="module" src="./src/app-ui.js?v=141"></script>
+<script type="module" src="./src/app-ui.js?v=142"></script>
 </body>
 </html>

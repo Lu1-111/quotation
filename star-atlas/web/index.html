@@ -16,10 +16,10 @@
   } catch (e) {}
 </script>
 <link rel="stylesheet" href="./src/theme.css?v=14">
-<link rel="stylesheet" href="./src/cover.css?v=66">
+<link rel="stylesheet" href="./src/cover.css?v=67">
 <link rel="stylesheet" href="./src/atlas.css?v=15">
 <link rel="stylesheet" href="./src/companion.css?v=1">
-<link rel="stylesheet" href="./src/glass.css?v=26">
+<link rel="stylesheet" href="./src/glass.css?v=27">
 <link rel="stylesheet" href="./src/node-card-fx.css?v=16">
 </head>
 <body class="page-cover" data-view="cover">
@@ -247,6 +247,20 @@
     <div class="story-stage"><span class="story-act" id="storyAct"></span><span class="story-speaker" id="storySpeaker"></span></div>
     <div class="story-text" id="storyText"></div>
     <div class="story-foot"><span id="storyHint">自动播放 · 点击暂停</span><span class="story-mark">✦</span></div>
+  </section>
+
+  <!-- 星史未达最低星球数时的液态玻璃提示窗 -->
+  <div class="story-notice-backdrop" id="storyNoticeBackdrop" hidden></div>
+  <section class="story-notice-modal lg lg--panel" id="storyNoticeModal" role="dialog" aria-modal="true" aria-labelledby="storyNoticeTitle" hidden>
+    <button class="story-notice-close" id="storyNoticeClose" type="button" aria-label="关闭提示">×</button>
+    <p class="story-notice-kicker">NOOSPHERE · 星史未启</p>
+    <h2 class="story-notice-title" id="storyNoticeTitle">群星的秘密尚未被揭晓…</h2>
+    <p class="story-notice-desc" id="storyNoticeDesc">当前星域点亮的星球数量尚少，星轨尚未连成足够清晰的叙事脉络。</p>
+    <div class="story-notice-pips" id="storyNoticePips" aria-hidden="true"></div>
+    <div class="story-notice-actions">
+      <button class="story-notice-btn primary lg" id="storyNoticeExploreBtn" type="button">✦ 去开拓新星球</button>
+      <button class="story-notice-btn lg" id="storyNoticeOkBtn" type="button">暂先观星</button>
+    </div>
   </section>
 
   <!-- 星图切换入口：展示全部子星图缩略图与所含细分领域星系，点击即可切换 -->
@@ -519,6 +533,6 @@
   <div class="beam-popover" id="readerSelectionPopover" hidden></div>
 </section>
 
-<script type="module" src="./src/app-ui.js?v=138"></script>
+<script type="module" src="./src/app-ui.js?v=139"></script>
 </body>
 </html>

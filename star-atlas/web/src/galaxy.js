@@ -2912,7 +2912,7 @@ export function createGalaxy({
   }
 
   function hasBlockingOverlay() {
-    return Boolean(document.querySelector('#pioneerView:not([hidden]), #readerModal:not([hidden]), .explore-modal:not([hidden])'));
+    return Boolean(document.querySelector('#pioneerView:not([hidden]), #readerModal:not([hidden]), .explore-modal:not([hidden]), #storyNoticeModal:not([hidden])'));
   }
 
   function onKeyDown(e) {

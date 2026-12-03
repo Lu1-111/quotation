@@ -3,8 +3,10 @@
 // - writer-a / writer-b：两个不同文风的执笔，并行写初稿；
 // - editor：文风闸门选稿，必要时再改一版。
 // 目标：每个用户的星图、阅读习惯不同，锚点、冲突和叙事顺序也不同；同时把两次执笔并行，避免串行等待。
+import { createHash } from 'node:crypto';
 import { lintStory } from './story-style.mjs';
 
+export const MIN_STORY_PLANETS = 4;
 const MAX_PLANETS = 8;
 
 function normalize(text) {
@@ -19,14 +21,57 @@ function planetName(planet) {
 function noteOf(planet) {
   return normalize(planet?.summary || planet?.note || '').replace(/^核心要点[:：]\s*/, '');
 }
-function activeMap(map) {
-  const subMap = (map?.subMaps || []).find((item) => item.id === map?.activeSubMapId) || (map?.subMaps || [])[0] || null;
-  const ids = new Set(subMap?.mainStar?.planetIds || []);
-  let planets = (map?.planets || []).filter((planet) => ids.has(planet.id));
-  if (!planets.length && subMap) planets = (map?.planets || []).filter((planet) => planet.subMapId === subMap.id);
-  const links = (map?.links || []).filter((link) => planets.some((planet) => planet.id === link.from) && planets.some((planet) => planet.id === link.to));
-  const galaxies = (map?.galaxies || []).filter((galaxy) => galaxy.subMapId === subMap?.id);
+export function resolveSubMapSlice(map, subMapId = null) {
+  const targetId = String(subMapId || '').trim();
+  const subMaps = Array.isArray(map?.subMaps) ? map.subMaps : [];
+  const subMap =
+    (targetId ? subMaps.find((item) => item.id === targetId) : null) ||
+    subMaps.find((item) => item.id === map?.activeSubMapId) ||
+    subMaps[0] ||
+    null;
+  if (!subMap) return { subMap: null, planets: [], links: [], galaxies: [] };
+
+  const allPlanets = Array.isArray(map?.planets) ? map.planets : [];
+  let planets = allPlanets.filter((planet) => planet.subMapId === subMap.id);
+  if (!planets.length && Array.isArray(subMap?.mainStar?.planetIds) && subMap.mainStar.planetIds.length) {
+    const ids = new Set(subMap.mainStar.planetIds);
+    planets = allPlanets.filter((planet) => ids.has(planet.id));
+  }
+  const planetIds = new Set(planets.map((p) => p.id));
+  const links = (Array.isArray(map?.links) ? map.links : []).filter(
+    (link) => planetIds.has(link.from) && planetIds.has(link.to),
+  );
+  const galaxies = (Array.isArray(map?.galaxies) ? map.galaxies : []).filter(
+    (galaxy) => galaxy.subMapId === subMap.id,
+  );
   return { subMap, planets: planets.slice(0, 40), links, galaxies };
+}
+
+export function computeSubMapStoryFingerprint(map, subMapId = null) {
+  const { subMap, planets, links, galaxies } = resolveSubMapSlice(map, subMapId);
+  if (!subMap) return '';
+  const payload = {
+    id: subMap.id,
+    name: subMap.name || '',
+    mainStar: subMap.mainStar?.name || '',
+    galaxies: galaxies.map((g) => `${g.id}:${g.name || ''}`).sort(),
+    planets: planets
+      .map((p) => ({
+        id: p.id,
+        name: planetName(p),
+        weight: Number(p.weight) || 0,
+        summary: noteOf(p).slice(0, 120),
+      }))
+      .sort((a, b) => String(a.id).localeCompare(String(b.id))),
+    links: links
+      .map((l) => `${l.from}->${l.to}`)
+      .sort(),
+  };
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 16);
+}
+
+function activeMap(map, subMapId = null) {
+  return resolveSubMapSlice(map, subMapId);
 }
 function behaviorBrief(userData, profile) {
   const records = Array.isArray(userData?.records) ? userData.records : [];
@@ -60,8 +105,8 @@ function behaviorBrief(userData, profile) {
   if (parts.length < 2) parts.push('记录较少：不要编造具体作息，用通用但克制的细节');
   return parts.join('；');
 }
-function selectScout(map, userData, profile) {
-  const { subMap, planets, links, galaxies } = activeMap(map);
+function selectScout(map, userData, profile, subMapId = null) {
+  const { subMap, planets, links, galaxies } = activeMap(map, subMapId);
   const byWeight = [...planets].sort((a, b) => (Number(b.weight) || 0) - (Number(a.weight) || 0));
   const degree = new Map(planets.map((planet) => [planet.id, 0]));
   for (const link of links) {
@@ -177,9 +222,25 @@ function editorPrompt(scout, beats, issues) {
   ].join('\n');
 }
 
-export async function generateStoryWithTeam({ map, userData, profile, generate, timeoutMs = 90_000 } = {}) {
+export async function generateStoryWithTeam({ map, subMapId = null, userData, profile, generate, timeoutMs = 90_000 } = {}) {
   if (typeof generate !== 'function') throw new Error('星史团队缺少模型调用函数。');
-  const scout = selectScout(map, userData, profile);
+  const scout = selectScout(map, userData, profile, subMapId);
+  if (!scout.subMap) {
+    throw Object.assign(new Error('未找到对应的子星图。'), { status: 404, code: 'SUBMAP_NOT_FOUND' });
+  }
+  if (scout.planets.length < MIN_STORY_PLANETS) {
+    throw Object.assign(
+      new Error(`群星的秘密尚未被揭晓……当前「${scout.subMap.name || '该星域'}」仅点亮 ${scout.planets.length} 颗知识星球，至少需要点亮 ${MIN_STORY_PLANETS} 颗星球才能编织专属星史。`),
+      {
+        status: 400,
+        code: 'TOO_FEW_PLANETS',
+        minPlanets: MIN_STORY_PLANETS,
+        planetCount: scout.planets.length,
+        subMapId: scout.subMap.id,
+        subMapName: scout.subMap.name || '',
+      },
+    );
+  }
   if (!scout.anchors.length) throw new Error('当前星图没有可用于叙事的锚点。');
   const writers = [
     { id: 'A', directive: '冷峻、具体的观测日志。短句为主，少形容词，用设备和时间推进；人物不解释自己。' },
@@ -228,6 +289,10 @@ export async function generateStoryWithTeam({ map, userData, profile, generate, 
     }
   }
   return {
+    subMapId: scout.subMap.id,
+    subMapName: scout.subMap.name || '',
+    subMapFingerprint: computeSubMapStoryFingerprint(map, scout.subMap.id),
+    planetCount: scout.planets.length,
     meta: best.meta,
     beats: best.beats,
     style: best.style,

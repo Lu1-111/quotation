@@ -215,3 +215,153 @@
   outline: 1px solid rgba(255, 210, 122, .8);
   outline-offset: -3px;
 }
+
+/* 星史未启 · 液态玻璃提示窗（与夜间液态玻璃体系一脉相承） */
+.story-notice-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 44;
+  background: radial-gradient(circle at 50% 44%, rgba(14, 20, 38, .44), rgba(4, 6, 14, .72));
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  opacity: 0;
+  transition: opacity .26s ease;
+}
+.story-notice-backdrop.on { opacity: 1; }
+.story-notice-backdrop[hidden] { display: none; }
+
+.story-notice-modal {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  z-index: 45;
+  width: min(430px, calc(100vw - 36px));
+  padding: 28px 28px 24px;
+  border-radius: 22px;
+  transform: translate(-50%, -46%) scale(.96);
+  opacity: 0;
+  color: #eef1f7;
+  text-align: center;
+  background:
+    linear-gradient(168deg, rgba(255, 255, 255, .11) 0%, rgba(18, 24, 42, .42) 48%, rgba(255, 214, 150, .06) 100%);
+  border: 1px solid rgba(255, 255, 255, .20);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .52),
+    inset 0 -1px 0 rgba(0, 0, 0, .42),
+    inset 0 0 26px rgba(255, 210, 122, .05),
+    0 24px 64px rgba(0, 0, 0, .58);
+  transition: transform .34s cubic-bezier(.22, 1, .36, 1), opacity .26s ease;
+}
+.story-notice-modal.on {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+.story-notice-modal[hidden] { display: none; }
+
+.story-notice-close {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, .14);
+  background: rgba(255, 255, 255, .05);
+  color: rgba(235, 240, 250, .75);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background .18s ease, color .18s ease, border-color .18s ease;
+}
+.story-notice-close:hover {
+  background: rgba(255, 255, 255, .12);
+  border-color: rgba(255, 210, 122, .45);
+  color: #ffd27a;
+}
+
+.story-notice-kicker {
+  margin: 0 0 10px;
+  font-size: 10.5px;
+  letter-spacing: .24em;
+  color: rgba(255, 214, 138, .82);
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+.story-notice-title {
+  margin: 0 0 10px;
+  font-family: var(--font-serif, serif);
+  font-weight: 500;
+  font-size: 22px;
+  letter-spacing: .04em;
+  color: #fff6e6;
+  text-shadow: 0 2px 18px rgba(255, 210, 122, .22);
+}
+.story-notice-desc {
+  margin: 0 auto 18px;
+  max-width: 368px;
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: rgba(226, 232, 244, .82);
+}
+
+.story-notice-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 22px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .04);
+  border: 1px solid rgba(255, 255, 255, .10);
+}
+.story-notice-pip {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .18);
+  transition: transform .25s ease, background .25s ease, box-shadow .25s ease;
+}
+.story-notice-pip.lit {
+  background: #ffd27a;
+  box-shadow: 0 0 10px rgba(255, 210, 122, .85);
+}
+.story-notice-pip-label {
+  margin-left: 4px;
+  font-size: 11.5px;
+  color: rgba(235, 240, 250, .72);
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+.story-notice-actions {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.story-notice-btn {
+  padding: 9px 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .18);
+  background: linear-gradient(180deg, rgba(255, 255, 255, .11), rgba(255, 255, 255, .03));
+  color: rgba(240, 244, 252, .9);
+  font-size: 13px;
+  letter-spacing: .04em;
+  cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .36),
+    0 8px 20px rgba(0, 0, 0, .32);
+  transition: transform .18s ease, border-color .18s ease, color .18s ease, background .18s ease;
+}
+.story-notice-btn:hover {
+  transform: translateY(-1px);
+  border-color: rgba(255, 255, 255, .36);
+  background: linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .05));
+}
+.story-notice-btn.primary {
+  border-color: rgba(255, 210, 122, .45);
+  color: #ffe2a4;
+  background: linear-gradient(180deg, rgba(255, 210, 122, .18), rgba(255, 210, 122, .05));
+}
+.story-notice-btn.primary:hover {
+  border-color: rgba(255, 210, 122, .78);
+  color: #fff3d2;
+}

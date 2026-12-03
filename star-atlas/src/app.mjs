@@ -1,7 +1,7 @@
 // 统一应用内核与 HTTP/SSE 服务端：
 // 将 数据采集 -> 用户数据库 -> [画像 Agent + 数据转换 Agent] -> 星球数据库（实时监听）-> 星图写入 Agent -> 3D 星图前端 完整串联。
 import { createServer } from 'node:http';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createConverterAgent } from './agents/converter-agent.mjs';
@@ -14,7 +14,12 @@ import {
 } from './agents/llm.mjs';
 import { createProfileAgent } from './agents/profile-agent.mjs';
 import { createStarWriterAgent } from './agents/star-writer-agent.mjs';
-import { generateStoryWithTeam } from './agents/star-story-team.mjs';
+import {
+  MIN_STORY_PLANETS,
+  computeSubMapStoryFingerprint,
+  generateStoryWithTeam,
+  resolveSubMapSlice,
+} from './agents/star-story-team.mjs';
 import { createZhihuOAuthService } from './auth/zhihu-oauth.mjs';
 import { createCollectorService } from './collector/collector.mjs';
 import { createPlanetExplorationModule } from './exploration/index.mjs';
@@ -82,18 +87,203 @@ export async function createStarAtlasApp({
   const llmConfigStore = createLlmConfigStore(secretsDir);
   await llmConfigStore.initialize();
   const storyCacheDir = path.join(dataDir, 'story-cache');
-  const storyCacheKey = () => accountManager.getActiveAccount()?.key || 'guest';
-  const storyCachePath = () => path.join(storyCacheDir, `${storyCacheKey()}.json`);
-  async function readStoryCache() {
+  const sanitizeCacheSeg = (raw, fallback = 'default') => {
+    const clean = String(raw || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80);
+    return clean || fallback;
+  };
+  const storyCacheKey = () => sanitizeCacheSeg(accountManager.getActiveAccount()?.key || 'guest', 'guest');
+  const storyAccountDir = (acctKey = storyCacheKey()) => path.join(storyCacheDir, sanitizeCacheSeg(acctKey, 'guest'));
+  const storyCachePathFor = (subMapId, acctKey = storyCacheKey()) =>
+    path.join(storyAccountDir(acctKey), `${sanitizeCacheSeg(subMapId, 'default')}.json`);
+
+  async function readStoryCache(subMapId, acctKey = storyCacheKey()) {
+    if (!subMapId) return null;
     try {
-      return JSON.parse(await readFile(storyCachePath(), 'utf8'));
+      return JSON.parse(await readFile(storyCachePathFor(subMapId, acctKey), 'utf8'));
     } catch {
       return null;
     }
   }
-  async function saveStoryCache(payload) {
-    await mkdir(storyCacheDir, { recursive: true });
-    await writeFile(storyCachePath(), JSON.stringify({ ...payload, cachedAt: new Date().toISOString() }, null, 2), 'utf8');
+  async function saveStoryCache(subMapId, payload, acctKey = storyCacheKey()) {
+    if (!subMapId) return;
+    const target = storyCachePathFor(subMapId, acctKey);
+    await mkdir(path.dirname(target), { recursive: true });
+    const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+    await writeFile(tmp, JSON.stringify({ ...payload, subMapId, cachedAt: new Date().toISOString() }, null, 2), 'utf8');
+    await rename(tmp, target);
+  }
+  async function deleteStoryCache(subMapId, acctKey = storyCacheKey()) {
+    if (!subMapId) return;
+    await rm(storyCachePathFor(subMapId, acctKey), { force: true }).catch(() => {});
+  }
+  async function clearAccountStoryCache(acctKey = storyCacheKey()) {
+    await rm(storyAccountDir(acctKey), { recursive: true, force: true }).catch(() => {});
+  }
+
+  let appClosed = false;
+  const inFlightStoryJobs = new Map();
+  const pendingStoryTimers = new Map();
+  const bgStoryQueue = [];
+  let activeBgStoryWorkers = 0;
+  const MAX_BG_STORY_CONCURRENCY = 2;
+
+  async function generateAndCacheStoryForSubMap(targetSubMapId = null, { force = false, background = false } = {}) {
+    if (appClosed) return null;
+    const acctKey = storyCacheKey();
+    const map = await starMapStore.read();
+    const slice = resolveSubMapSlice(map, targetSubMapId);
+    if (!slice.subMap) {
+      if (background) return null;
+      throw Object.assign(new Error('当前还没有星图数据。'), { status: 400, code: 'NO_STARMAP' });
+    }
+    const subMapId = slice.subMap.id;
+    const subMapName = slice.subMap.name || '';
+    const planetCount = slice.planets.length;
+
+    if (planetCount < MIN_STORY_PLANETS) {
+      await deleteStoryCache(subMapId, acctKey);
+      if (background) return { ok: false, skipped: true, code: 'TOO_FEW_PLANETS', subMapId, planetCount };
+      throw Object.assign(
+        new Error(`群星的秘密尚未被揭晓……当前「${subMapName || '该星域'}」仅点亮 ${planetCount} 颗知识星球，至少需要点亮 ${MIN_STORY_PLANETS} 颗星球才能编织专属星史。`),
+        {
+          status: 400,
+          code: 'TOO_FEW_PLANETS',
+          minPlanets: MIN_STORY_PLANETS,
+          planetCount,
+          subMapId,
+          subMapName,
+        },
+      );
+    }
+
+    const fingerprint = computeSubMapStoryFingerprint(map, subMapId);
+    if (!force) {
+      const cached = await readStoryCache(subMapId, acctKey);
+      if (cached?.beats?.length && cached.subMapFingerprint === fingerprint) {
+        return { ok: true, ...cached, fromCache: true };
+      }
+    }
+
+    const jobKey = `${acctKey}::${subMapId}`;
+    const existing = inFlightStoryJobs.get(jobKey);
+    if (existing && (!force || existing.fingerprint === fingerprint)) {
+      return existing.promise;
+    }
+
+    const { model, modelName, config: modelCfg } = await getModel();
+    if (!model) {
+      if (background) return null;
+      throw Object.assign(new Error('尚未配置 AI API。请先配置大模型 Base URL、Model Name 与 API Key。'), {
+        status: 400,
+        code: 'MODEL_NOT_CONFIGURED',
+        ready: false,
+      });
+    }
+
+    const runPromise = (async () => {
+      const [userDataForStory, profileForStory] = await Promise.all([userDb.read(), profileStore.read()]);
+      const team = await generateStoryWithTeam({
+        map,
+        subMapId,
+        userData: userDataForStory,
+        profile: profileForStory,
+        generate: async ({ instructions, prompt, temperature, timeoutMs }) => {
+          const result = await generateChatText({
+            model,
+            instructions,
+            prompt,
+            temperature,
+            maxOutputTokens: 3200,
+            timeoutMs: Math.min(Number(timeoutMs) || 90_000, 120_000),
+            providerConfig: modelCfg || null,
+          });
+          return String(result?.text || '');
+        },
+      });
+      if (!team.style.ok) {
+        throw Object.assign(new Error('星史团队产出的故事未通过文风校验（鱼八股/缺少具体信息）。'), {
+          status: 502,
+          code: 'STORY_STYLE_REJECTED',
+          issues: team.style.issues?.slice(0, 5) || [],
+          team: team.team,
+        });
+      }
+      const payload = {
+        ok: true,
+        subMapId,
+        subMapName,
+        subMapFingerprint: fingerprint,
+        planetCount,
+        model: modelName || modelCfg?.modelName || null,
+        meta: team.meta || null,
+        beats: team.beats,
+        style: { score: team.style.score, lineCount: team.style.lineCount },
+        team: team.team,
+        generatedAt: new Date().toISOString(),
+      };
+      if (!appClosed && storyCacheKey() === acctKey) {
+        await saveStoryCache(subMapId, payload, acctKey).catch(() => {});
+        broadcast('story.updated', {
+          subMapId,
+          subMapName,
+          subMapFingerprint: fingerprint,
+          generatedAt: payload.generatedAt,
+        });
+      }
+      return payload;
+    })();
+
+    const entry = { fingerprint, promise: runPromise };
+    inFlightStoryJobs.set(jobKey, entry);
+    try {
+      return await runPromise;
+    } finally {
+      if (inFlightStoryJobs.get(jobKey) === entry) {
+        inFlightStoryJobs.delete(jobKey);
+      }
+    }
+  }
+
+  function pumpBgStoryQueue() {
+    while (!appClosed && activeBgStoryWorkers < MAX_BG_STORY_CONCURRENCY && bgStoryQueue.length > 0) {
+      const task = bgStoryQueue.shift();
+      activeBgStoryWorkers += 1;
+      generateAndCacheStoryForSubMap(task.subMapId, { force: task.force, background: true })
+        .then((res) => {
+          if (res?.ok && !res.fromCache) {
+            pushLog('星史团队', `已在后台更新「${res.subMapName || task.subMapId}」专属星史（${task.reason || '星图变动'}）`);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          activeBgStoryWorkers = Math.max(0, activeBgStoryWorkers - 1);
+          pumpBgStoryQueue();
+        });
+    }
+  }
+
+  function scheduleBackgroundStoryRegen(subMapIds, { force = false, reason = 'starmap_updated', delayMs = 350 } = {}) {
+    if (appClosed || !accountManager.isAuthenticated()) return;
+    const acctKey = storyCacheKey();
+    const uniqueIds = [...new Set((Array.isArray(subMapIds) ? subMapIds : [subMapIds]).filter(Boolean).map(String))];
+    for (const subMapId of uniqueIds) {
+      const timerKey = `${acctKey}::${subMapId}`;
+      const prev = pendingStoryTimers.get(timerKey);
+      if (prev) clearTimeout(prev);
+      const timer = setTimeout(() => {
+        pendingStoryTimers.delete(timerKey);
+        if (appClosed || storyCacheKey() !== acctKey) return;
+        const alreadyQueued = bgStoryQueue.find((q) => q.acctKey === acctKey && q.subMapId === subMapId);
+        if (alreadyQueued) {
+          alreadyQueued.force = alreadyQueued.force || force;
+          return;
+        }
+        bgStoryQueue.push({ acctKey, subMapId, force, reason });
+        pumpBgStoryQueue();
+      }, Math.max(0, delayMs));
+      timer.unref?.();
+      pendingStoryTimers.set(timerKey, timer);
+    }
   }
   const zhihuOAuth = createZhihuOAuthService();
 
@@ -234,6 +424,14 @@ export async function createStarAtlasApp({
           activeAccount: accountManager.getActiveAccount(),
         },
       });
+      // 星图变动后，自动在后台为涉及的子星图（>= 4 颗星）重新生成独立星史缓存
+      const touchedIds = new Set(newlyPlacedPlanets.map((p) => p.subMapId).filter(Boolean));
+      if (stats?.rebuilt || touchedIds.size === 0) {
+        for (const sm of starMap?.subMaps || []) {
+          if (sm?.id) touchedIds.add(sm.id);
+        }
+      }
+      scheduleBackgroundStoryRegen([...touchedIds], { reason: stats?.rebuilt ? 'starmap_rebuilt' : 'starmap_updated' });
     },
   });
 
@@ -408,16 +606,12 @@ export async function createStarAtlasApp({
     );
 
     broadcast('pipeline.state', pipelineState);
-    // 数据同步完成后，在后台为该账号自动生成一版星史（需要已配置 AI API）
-    llmConfigStore.getConfig()
-      .then((cfg) => {
-        if (!cfg.ready) return;
-        const port = process.env.PORT || 3300;
-        fetch(`http://127.0.0.1:${port}/api/story/generate`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ auto: true }),
-        }).catch(() => {});
+    // 数据同步完成后，按子星图在后台自动检测并重新生成受影响的专属星史（直接进程内调用，避免硬编码端口）
+    starMapStore
+      .read()
+      .then((latestMap) => {
+        const subIds = (latestMap?.subMaps || []).map((sm) => sm.id).filter(Boolean);
+        scheduleBackgroundStoryRegen(subIds, { reason: 'collection_completed' });
       })
       .catch(() => {});
     return finalStats;
@@ -784,64 +978,63 @@ export async function createStarAtlasApp({
       }
 
       if (req.method === 'GET' && pathname === '/api/story/latest') {
-        const cached = await readStoryCache();
-        if (!cached?.beats?.length) return sendJson(res, 404, { ok: false, error: '还没有为当前账号生成星史。' });
+        const requestedSubMapId = url.searchParams.get('subMapId') || null;
+        const map = await starMapStore.read();
+        const slice = resolveSubMapSlice(map, requestedSubMapId);
+        if (!slice.subMap) {
+          return sendJson(res, 404, { ok: false, code: 'NO_STARMAP', error: '当前还没有星图数据。' });
+        }
+        const subMapId = slice.subMap.id;
+        const planetCount = slice.planets.length;
+        if (planetCount < MIN_STORY_PLANETS) {
+          return sendJson(res, 400, {
+            ok: false,
+            code: 'TOO_FEW_PLANETS',
+            minPlanets: MIN_STORY_PLANETS,
+            planetCount,
+            subMapId,
+            subMapName: slice.subMap.name || '',
+            error: `群星的秘密尚未被揭晓……当前「${slice.subMap.name || '该星域'}」仅点亮 ${planetCount} 颗知识星球，至少需要点亮 ${MIN_STORY_PLANETS} 颗星球才能编织专属星史。`,
+          });
+        }
+        const currentFingerprint = computeSubMapStoryFingerprint(map, subMapId);
+        const cached = await readStoryCache(subMapId);
+        if (!cached?.beats?.length || cached.subMapFingerprint !== currentFingerprint) {
+          return sendJson(res, 404, {
+            ok: false,
+            code: cached ? 'STORY_STALE' : 'STORY_NOT_FOUND',
+            stale: Boolean(cached),
+            generating: inFlightStoryJobs.has(`${storyCacheKey()}::${subMapId}`),
+            subMapId,
+            planetCount,
+            error: cached ? '星图已更新，正在重新生成专属星史。' : '还没有为当前子星图生成专属星史。',
+          });
+        }
         return sendJson(res, 200, { ok: true, ...cached });
       }
 
       if (req.method === 'POST' && pathname === '/api/story/generate') {
-        const cfg = await llmConfigStore.getConfig();
-        if (!cfg.ready) {
-          return sendJson(res, 400, {
-            ok: false,
-            error: '尚未配置 AI API。请在服务端 .env 配置 AGENT_BASE_URL / AGENT_MODEL / AGENT_API_KEY。',
-            ready: false,
-          });
-        }
+        const body = await readJsonBody(req);
         try {
-          const map = await starMapStore.read();
-          const subMap = (map.subMaps || []).find((item) => item.id === map.activeSubMapId) || (map.subMaps || [])[0];
-          if (!subMap) return sendJson(res, 400, { ok: false, error: '当前还没有星图数据。' });
-          const [userDataForStory, profileForStory] = await Promise.all([userDb.read(), profileStore.read()]);
-          const model = createModelClient({ baseURL: cfg.baseURL, modelName: cfg.modelName, apiKey: cfg.apiKey });
-          const team = await generateStoryWithTeam({
-            map,
-            userData: userDataForStory,
-            profile: profileForStory,
-            generate: async ({ instructions, prompt, temperature, timeoutMs }) => {
-              const result = await generateChatText({
-                model,
-                instructions,
-                prompt,
-                temperature,
-                maxOutputTokens: 3200,
-                timeoutMs: Math.min(Number(timeoutMs) || 90_000, 120_000),
-                providerConfig: { baseURL: cfg.baseURL, modelName: cfg.modelName },
-              });
-              return String(result?.text || '');
-            },
+          const payload = await generateAndCacheStoryForSubMap(body?.subMapId || null, {
+            force: Boolean(body?.force),
+            background: false,
           });
-          if (!team.style.ok) {
-            return sendJson(res, 502, {
-              ok: false,
-              error: '星史团队产出的故事未通过文风校验（鱼八股/缺少具体信息）。',
-              issues: team.style.issues?.slice(0, 5) || [],
-              team: team.team,
-            });
-          }
-          const payload = {
-            ok: true,
-            model: cfg.modelName,
-            meta: team.meta || null,
-            beats: team.beats,
-            style: { score: team.style.score, lineCount: team.style.lineCount },
-            team: team.team,
-            generatedAt: new Date().toISOString(),
-          };
-          await saveStoryCache(payload).catch(() => {});
           return sendJson(res, 200, payload);
         } catch (error) {
-          return sendJson(res, 502, { ok: false, error: formatSafeLlmErrorMessage(error) });
+          const status = Number.isInteger(error?.status) ? error.status : 502;
+          return sendJson(res, status, {
+            ok: false,
+            code: error?.code || 'STORY_GENERATE_ERROR',
+            ...(error?.minPlanets != null ? { minPlanets: error.minPlanets } : {}),
+            ...(error?.planetCount != null ? { planetCount: error.planetCount } : {}),
+            ...(error?.subMapId ? { subMapId: error.subMapId } : {}),
+            ...(error?.subMapName ? { subMapName: error.subMapName } : {}),
+            ...(error?.issues ? { issues: error.issues } : {}),
+            ...(error?.team ? { team: error.team } : {}),
+            ...(error?.ready === false ? { ready: false } : {}),
+            error: status === 502 && !error?.code ? formatSafeLlmErrorMessage(error) : (error?.message || formatSafeLlmErrorMessage(error)),
+          });
         }
       }
 
@@ -874,6 +1067,13 @@ export async function createStarAtlasApp({
         ensureAuthenticatedAccount();
         const body = await readJsonBody(req);
         const folded = await starMapStore.foldSubMaps(body.baseSubMapId, body.mergeSubMapId);
+        // 清理被合并子星图的废弃星史缓存，并在后台立刻重新生成合流后子星图的专属星史
+        await deleteStoryCache(body.mergeSubMapId);
+        scheduleBackgroundStoryRegen([folded.baseSubMap?.id || body.baseSubMapId], {
+          force: true,
+          reason: 'submap_folded',
+          delayMs: 50,
+        });
         pushLog(
           '星域折叠',
           `已将「${folded.mergedSubMapName}」折叠并入「${folded.baseSubMap?.name || ''}」并更新星域主星`,
@@ -893,6 +1093,7 @@ export async function createStarAtlasApp({
         const body = await readJsonBody(req);
         const targetSubMapId = renameMatch ? decodeURIComponent(renameMatch[1]) : body.subMapId;
         const renamed = await starMapStore.renameSubMap(targetSubMapId, body.name);
+        scheduleBackgroundStoryRegen([targetSubMapId], { force: true, reason: 'submap_renamed' });
         pushLog('星域命名', `已将星域「${renamed.previousName}」更名为「${renamed.subMap?.name || ''}」（内置归类规则保持不变）`);
         broadcast('starmap.updated', {
           stats: null,
@@ -911,6 +1112,10 @@ export async function createStarAtlasApp({
         const moved = await starWriterAgent.movePlanetToSubMap({
           planetId: targetPlanetId,
           targetSubMapId: body.targetSubMapId,
+        });
+        scheduleBackgroundStoryRegen([moved.fromSubMapId, moved.toSubMapId || body.targetSubMapId], {
+          force: true,
+          reason: 'planet_moved',
         });
         pushLog(
           '星图写入 Agent',
@@ -1389,7 +1594,13 @@ export async function createStarAtlasApp({
         abortActiveChatStreams(accountManager.getActiveAccount()?.key || null);
         exploration.resetSessionState?.();
         collector.resetDemoRound();
-        await Promise.all([userDb.clear(), planetsDb.clear(), starMapStore.clear(), profileStore.clear()]);
+        await Promise.all([
+          userDb.clear(),
+          planetsDb.clear(),
+          starMapStore.clear(),
+          profileStore.clear(),
+          clearAccountStoryCache(),
+        ]);
         pipelineState.collection.lastStats = null;
         pipelineState.converter.lastStats = null;
         pipelineState.starWriter.lastStats = null;
@@ -1445,6 +1656,12 @@ export async function createStarAtlasApp({
   }
 
   async function close() {
+    appClosed = true;
+    for (const timer of pendingStoryTimers.values()) {
+      clearTimeout(timer);
+    }
+    pendingStoryTimers.clear();
+    bgStoryQueue.length = 0;
     clearInterval(heartbeat);
     abortActiveChatStreams();
     starWriterAgent.stopWatching();

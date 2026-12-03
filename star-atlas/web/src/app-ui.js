@@ -1156,6 +1156,8 @@ async function switchToSubMap(subMapId) {
   const targetMeta = (state.starMap?.subMaps || []).find((m) => m.id === subMapId);
   const isExplore = Boolean(targetMeta?.fogEnabled);
   closeSubMapModal();
+  closeStoryNoticeModal?.();
+  if (typeof story !== 'undefined' && story.active) storyClose();
   try {
     const updated = await cosmicTransition.run(
       {
@@ -1336,6 +1338,8 @@ async function enterNewlyCreatedFrontier(result) {
   }
   closeFrontierModal();
   closeSubMapModal();
+  closeStoryNoticeModal?.();
+  if (typeof story !== 'undefined' && story.active) storyClose();
 
   if (!galaxy.classList.contains('on')) {
     openGalaxy({ skipBlackHole: true });
@@ -1615,6 +1619,8 @@ function handleLoggedOutState({ notify = true } = {}) {
   closeWarpModal?.();
   closeFrontierModal?.();
   closeSubMapModal?.();
+  closeStoryNoticeModal?.();
+  if (typeof story !== 'undefined' && story.active) storyClose();
   chatStore.clearAll();
   if (galaxy.classList.contains('on') || bhActive) {
     closeGalaxy();
@@ -1983,6 +1989,8 @@ async function closeGalaxy() {
   closeWarpModal();
   closeFrontierModal();
   closeSubMapModal();
+  closeStoryNoticeModal?.();
+  if (typeof story !== 'undefined' && story.active) storyClose();
 
   await cosmicTransition.run(
     {
@@ -2778,12 +2786,16 @@ function applyRotatingCoverCopy() {
 
 /* ---------- 星史：深空科幻叙事（卡片式章节 + 自动播放） ----------
    标题卡 → 背景/人物卡 → 每一幕的幕卡 → 该幕故事。相机跟随当前星球。 */
+const MIN_STORY_PLANETS = 4;
+const SVG_NS = 'http://www.w3.org/2000/svg';
 const story = {
   active: false, beats: [], index: 0, raf: null,
-  focus: null, paused: false, ended: false, timers: [], act: '',
+  focus: null, lastFocusId: null, dismissedFocusId: null, beaconPos: null,
+  paused: false, ended: false, timers: [], act: '',
   planets: [], links: [], mainStar: null, startPose: null,
-  lastDraw: 0, lastHtml: '', kind: 'tech', started: false,
+  subMapId: null, lastDraw: 0, lastLinksHtml: '', kind: 'tech', started: false,
   cardTimer: null, lastAct: '', bgm: null, bgmFade: null,
+  linksLayer: null, beaconEl: null,
 };
 const storyEls = {
   dock: $('storyDock'), text: $('storyText'), step: $('storyStep'),
@@ -2793,7 +2805,78 @@ const storyEls = {
   card: $('storyPrelude'), cardKicker: $('storyPreludeKicker'),
   cardTitle: $('storyPreludeTitle'), cardSub: $('storyPreludeSub'),
   cardLines: $('storyPreludeLines'),
+  noticeBackdrop: $('storyNoticeBackdrop'),
+  noticeModal: $('storyNoticeModal'),
+  noticeTitle: $('storyNoticeTitle'),
+  noticeDesc: $('storyNoticeDesc'),
+  noticePips: $('storyNoticePips'),
+  noticeClose: $('storyNoticeClose'),
+  noticeOk: $('storyNoticeOkBtn'),
+  noticeExplore: $('storyNoticeExploreBtn'),
 };
+
+function openStoryNoticeModal({ subMapName = '当前星域', planetCount = 0, minPlanets = MIN_STORY_PLANETS } = {}) {
+  const modal = storyEls.noticeModal;
+  const backdrop = storyEls.noticeBackdrop;
+  if (!modal || !backdrop) {
+    toast('群星的秘密尚未被揭晓…请先点亮更多知识星球');
+    return;
+  }
+  const remain = Math.max(1, minPlanets - planetCount);
+  if (storyEls.noticeTitle) {
+    storyEls.noticeTitle.textContent = '群星的秘密尚未被揭晓…';
+  }
+  if (storyEls.noticeDesc) {
+    storyEls.noticeDesc.textContent =
+      planetCount === 0
+        ? `「${subMapName}」目前尚无已点亮的知识星球。至少点亮 ${minPlanets} 颗星球后，星史观测站将为你编织专属叙事。`
+        : `当前「${subMapName}」仅点亮 ${planetCount} 颗知识星球，星轨尚浅。再点亮 ${remain} 颗星球（满 ${minPlanets} 颗），即可为你揭晓这段专属星史。`;
+  }
+  if (storyEls.noticePips) {
+    const pips = Array.from({ length: minPlanets }, (_, i) =>
+      `<span class="story-notice-pip${i < planetCount ? ' lit' : ''}"></span>`,
+    ).join('');
+    storyEls.noticePips.innerHTML = `${pips}<span class="story-notice-pip-label">${planetCount} / ${minPlanets} 颗星球</span>`;
+  }
+  backdrop.hidden = false;
+  modal.hidden = false;
+  requestAnimationFrame(() => {
+    backdrop.classList.add('on');
+    modal.classList.add('on');
+    applyLiquidGlass(modal, {
+      depth: 12,
+      strength: 14,
+      chromaticAberration: 0.85,
+      blur: 2,
+      saturate: 1.5,
+      brightness: 1.08,
+    });
+  });
+}
+
+function closeStoryNoticeModal() {
+  const modal = storyEls.noticeModal;
+  const backdrop = storyEls.noticeBackdrop;
+  if (!modal || !backdrop || modal.hidden) return;
+  modal.classList.remove('on');
+  backdrop.classList.remove('on');
+  setTimeout(() => {
+    if (!modal.classList.contains('on')) {
+      modal.hidden = true;
+      backdrop.hidden = true;
+    }
+  }, 240);
+}
+
+storyEls.noticeClose?.addEventListener('click', closeStoryNoticeModal);
+storyEls.noticeOk?.addEventListener('click', closeStoryNoticeModal);
+storyEls.noticeBackdrop?.addEventListener('click', closeStoryNoticeModal);
+storyEls.noticeExplore?.addEventListener('click', () => {
+  closeStoryNoticeModal();
+  if (typeof openFrontierModal === 'function') {
+    openFrontierModal({ tab: 'hot' });
+  }
+});
 
 const STORY_BGM = [
   { file: 'synthwave-4k.mp3', bpm: 88, gain: 0.13 },
@@ -3064,23 +3147,112 @@ function storySettingLines(meta) {
   const people = (meta.characters || []).map(([name, desc]) => `<p><span class="name">${escapeHtml(name)}</span>${escapeHtml(desc)}</p>`);
   return [...paragraphs.map((line) => `<p>${line}</p>`), ...people];
 }
-function storyLoadCached() {
-  return fetch('/api/story/latest', { headers: { Accept: 'application/json' } })
-    .then((res) => res.json())
-    .then((data) => (data?.ok && Array.isArray(data.beats) && data.beats.length ? data : null))
+function storyLoadCached(subMapId) {
+  const qs = subMapId ? `?subMapId=${encodeURIComponent(subMapId)}` : '';
+  return fetch(`/api/story/latest${qs}`, { headers: { Accept: 'application/json' } })
+    .then(async (res) => {
+      const data = await res.json().catch(() => null);
+      if (data?.code === 'TOO_FEW_PLANETS') return data;
+      return res.ok && data?.ok && Array.isArray(data.beats) && data.beats.length ? data : null;
+    })
     .catch(() => null);
+}
+function storyEnsureSvgLayers() {
+  const svg = storyEls.fx;
+  if (!svg) return null;
+  if (!story.linksLayer || !svg.contains(story.linksLayer)) {
+    svg.innerHTML = '';
+    const linksLayer = document.createElementNS(SVG_NS, 'g');
+    linksLayer.setAttribute('class', 'story-links-layer');
+    svg.appendChild(linksLayer);
+
+    const beacon = document.createElementNS(SVG_NS, 'g');
+    beacon.setAttribute('class', 'story-beacon');
+    beacon.setAttribute('role', 'button');
+    beacon.setAttribute('aria-label', '点击响应当前星标');
+    beacon.setAttribute('pointer-events', 'all');
+    beacon.style.display = 'none';
+
+    const hit = document.createElementNS(SVG_NS, 'circle');
+    hit.setAttribute('r', '38');
+    hit.setAttribute('fill', 'transparent');
+    hit.setAttribute('pointer-events', 'all');
+    const core = document.createElementNS(SVG_NS, 'circle');
+    core.setAttribute('class', 'story-beacon-core');
+    core.setAttribute('r', '22');
+    core.setAttribute('fill', 'none');
+    core.setAttribute('stroke', '#ffd27a');
+    core.setAttribute('stroke-width', '1.3');
+    core.setAttribute('opacity', '.95');
+    const ring = document.createElementNS(SVG_NS, 'circle');
+    ring.setAttribute('class', 'story-ring');
+    ring.setAttribute('r', '30');
+    ring.setAttribute('fill', 'none');
+    ring.setAttribute('stroke', '#ffd27a66');
+    ring.setAttribute('stroke-width', '1.1');
+
+    beacon.append(hit, core, ring);
+    svg.appendChild(beacon);
+
+    story.linksLayer = linksLayer;
+    story.beaconEl = beacon;
+  }
+  return { svg, linksLayer: story.linksLayer, beaconEl: story.beaconEl };
+}
+function storyTriggerBeaconDismiss(clickX, clickY) {
+  if (!story.active || !story.focus || story.dismissedFocusId === story.focus) return;
+  const pos = Number.isFinite(clickX) && Number.isFinite(clickY) ? { x: clickX, y: clickY } : story.beaconPos;
+  story.dismissedFocusId = story.focus;
+  if (story.beaconEl) story.beaconEl.style.display = 'none';
+
+  const svg = storyEls.fx;
+  if (!svg || !pos) return;
+  // 锚定在点击瞬间屏幕坐标：瞬间扩大并淡出消散，绝不继续拖尾跟随星球
+  const burst = document.createElementNS(SVG_NS, 'g');
+  burst.setAttribute('class', 'story-burst');
+  burst.setAttribute('transform', `translate(${pos.x.toFixed(1)}, ${pos.y.toFixed(1)})`);
+
+  const flash = document.createElementNS(SVG_NS, 'circle');
+  flash.setAttribute('class', 'story-burst-core');
+  flash.setAttribute('r', '16');
+  flash.setAttribute('fill', 'rgba(255, 224, 152, .34)');
+
+  const expandRing = document.createElementNS(SVG_NS, 'circle');
+  expandRing.setAttribute('class', 'story-burst-ring');
+  expandRing.setAttribute('r', '22');
+  expandRing.setAttribute('fill', 'none');
+  expandRing.setAttribute('stroke', '#ffe29c');
+  expandRing.setAttribute('stroke-width', '1.8');
+
+  const echoRing = document.createElementNS(SVG_NS, 'circle');
+  echoRing.setAttribute('class', 'story-burst-echo');
+  echoRing.setAttribute('r', '29');
+  echoRing.setAttribute('fill', 'none');
+  echoRing.setAttribute('stroke', '#ffd27a88');
+  echoRing.setAttribute('stroke-width', '1.1');
+
+  burst.append(flash, expandRing, echoRing);
+  svg.appendChild(burst);
+  setTimeout(() => {
+    burst.remove();
+  }, 420);
 }
 function storyApply(beat) {
   const scene = galaxyScene;
   if (!scene) return;
-  for (const planet of story.planets) {
-    scene.setNodeDimmed(planet.id, Boolean(beat.focus && planet.id !== beat.focus));
+  const nextFocus = beat.focus || null;
+  if (nextFocus !== story.lastFocusId) {
+    story.lastFocusId = nextFocus;
+    story.dismissedFocusId = null;
   }
-  if (beat.focus) {
-    scene.selectNodeById(beat.focus);
+  for (const planet of story.planets) {
+    scene.setNodeDimmed(planet.id, Boolean(nextFocus && planet.id !== nextFocus));
+  }
+  if (nextFocus) {
+    scene.selectNodeById(nextFocus);
     nodeCard.hidden = true;
   }
-  story.focus = beat.focus || null;
+  story.focus = nextFocus;
 }
 function storyRender(beat) {
   if (beat.act) story.act = beat.act;
@@ -3155,9 +3327,30 @@ function storyNormalizeMeta(meta, fallback = {}) {
 }
 async function storyOpen() {
   if (!galaxyScene) { toast('先进入星图，再打开星史'); return; }
+  const slice = getScopedSubMapSlice();
+  const activeSubMap = slice.subMap;
+  const subMapId = activeSubMap?.id || state.starMap?.activeSubMapId || null;
+  const planetCount = slice.planets.length;
+  if (planetCount < MIN_STORY_PLANETS) {
+    openStoryNoticeModal({
+      subMapName: activeSubMap?.name || '当前星域',
+      planetCount,
+      minPlanets: MIN_STORY_PLANETS,
+    });
+    return;
+  }
+
   const beats = storyBuildBeats();
-  if (!beats.length) { toast('当前星图还没有可以讲述的星'); return; }
+  if (!beats.length) {
+    openStoryNoticeModal({
+      subMapName: activeSubMap?.name || '当前星域',
+      planetCount,
+      minPlanets: MIN_STORY_PLANETS,
+    });
+    return;
+  }
   story.active = true;
+  story.subMapId = subMapId;
   story.beats = beats;
   story.index = 0;
   story.ended = false;
@@ -3165,6 +3358,10 @@ async function storyOpen() {
   story.act = '';
   story.lastAct = '';
   story.focus = null;
+  story.lastFocusId = null;
+  story.dismissedFocusId = null;
+  story.beaconPos = null;
+  story.lastLinksHtml = '';
   story.started = false;
   story.startPose = galaxyScene.getCameraPose?.() || null;
   if (story.mainStar) {
@@ -3175,7 +3372,16 @@ async function storyOpen() {
   document.body.classList.add('story-on');
   if (storyEls.dock) storyEls.dock.hidden = true;
   let meta = storyNormalizeMeta(storyMeta(story.kind));
-  let cached = await storyLoadCached();
+  let cached = await storyLoadCached(subMapId);
+  if (cached?.code === 'TOO_FEW_PLANETS') {
+    storyClose();
+    openStoryNoticeModal({
+      subMapName: cached.subMapName || activeSubMap?.name || '当前星域',
+      planetCount: cached.planetCount ?? planetCount,
+      minPlanets: cached.minPlanets ?? MIN_STORY_PLANETS,
+    });
+    return;
+  }
   if (!cached?.beats?.length) {
     let modelReady = false;
     try {
@@ -3191,24 +3397,43 @@ async function storyOpen() {
           mode: 'warp',
           kicker: '星史 · 观测站',
           title: '正在生成你的星史…',
-          sub: '正在读取你的阅读轨迹与习惯',
+          sub: `正在解读「${activeSubMap?.name || '当前星域'}」的星轨脉络`,
           minDurationMs: 900,
         },
         async ({ setStatus }) => {
-          const latest = await storyLoadCached();
-          if (latest?.beats?.length) return latest;
-          setStatus('正在根据你的阅读记录生成专属故事…');
+          const latest = await storyLoadCached(subMapId);
+          if (latest?.beats?.length || latest?.code === 'TOO_FEW_PLANETS') return latest;
+          setStatus(`正在为「${activeSubMap?.name || '当前星域'}」编织专属星史…`);
           const generated = await api('/api/story/generate', {
             method: 'POST',
-            body: { subMapId: state.starMap?.activeSubMapId || null },
+            body: { subMapId },
           });
           return generated?.beats?.length ? generated : null;
         },
         );
-      } catch {
+      } catch (err) {
+        if (err?.code === 'TOO_FEW_PLANETS') {
+          storyClose();
+          openStoryNoticeModal({
+            subMapName: activeSubMap?.name || '当前星域',
+            planetCount,
+            minPlanets: MIN_STORY_PLANETS,
+          });
+          return;
+        }
         cached = null;
       }
     }
+  }
+  if (!story.active) return;
+  if (cached?.code === 'TOO_FEW_PLANETS') {
+    storyClose();
+    openStoryNoticeModal({
+      subMapName: cached.subMapName || activeSubMap?.name || '当前星域',
+      planetCount: cached.planetCount ?? planetCount,
+      minPlanets: cached.minPlanets ?? MIN_STORY_PLANETS,
+    });
+    return;
   }
   if (cached?.beats?.length) {
     story.beats = cached.beats;
@@ -3229,6 +3454,13 @@ function storyClose() {
   story.ended = false;
   story.paused = false;
   story.started = false;
+  story.focus = null;
+  story.lastFocusId = null;
+  story.dismissedFocusId = null;
+  story.beaconPos = null;
+  story.linksLayer = null;
+  story.beaconEl = null;
+  story.lastLinksHtml = '';
   storyClearTimers();
   storyStopBgm();
   clearTimeout(story.cardTimer);
@@ -3246,37 +3478,69 @@ function storyClose() {
 }
 function storyDrawLoop(ts) {
   if (!story.active) { story.raf = null; return; }
-  if (ts - story.lastDraw > 150) {
-    story.lastDraw = ts;
-    const svg = storyEls.fx;
-    const scene = galaxyScene;
-    if (svg && scene) {
-      const nodes = new Map((scene.getProjectedNodes?.() || []).map((node) => [node.id, node]));
-      const parts = [];
-      const beat = story.beats[story.index];
+  const layers = storyEnsureSvgLayers();
+  const scene = galaxyScene;
+  if (layers && scene) {
+    const nodes = new Map((scene.getProjectedNodes?.() || []).map((node) => [node.id, node]));
+    const beat = story.beats[story.index];
+
+    // 1. 聚焦星标圆圈：每帧 60fps 丝滑同步 transform（不再重建 DOM），点击后立刻扩圈消散不再跟随
+    const showBeacon = Boolean(story.focus && story.dismissedFocusId !== story.focus);
+    if (showBeacon) {
+      const point = nodes.get(story.focus);
+      if (point && point.x > 0 && point.x < innerWidth && point.y > 0 && point.y < innerHeight) {
+        story.beaconPos = { x: point.x, y: point.y };
+        layers.beaconEl.setAttribute('transform', `translate(${point.x.toFixed(1)}, ${point.y.toFixed(1)})`);
+        layers.beaconEl.style.display = '';
+      } else {
+        layers.beaconEl.style.display = 'none';
+      }
+    } else {
+      layers.beaconEl.style.display = 'none';
+    }
+
+    // 2. 引力连线高亮层按需更新
+    if (ts - story.lastDraw > 60) {
+      story.lastDraw = ts;
+      let linksHtml = '';
       if (beat?.links) {
+        const parts = [];
         for (const link of story.links) {
           const a = nodes.get(link.from); const b = nodes.get(link.to);
-          if (a && b) parts.push(`<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="#ffd27a22" stroke-width="1"/>`);
+          if (a && b) parts.push(`<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="#ffd27a22" stroke-width="1"/>`);
         }
+        linksHtml = parts.join('');
       }
-      if (story.focus) {
-        const point = nodes.get(story.focus);
-        if (point && point.x > 0 && point.x < innerWidth && point.y > 0 && point.y < innerHeight) {
-          parts.push(`<circle cx="${point.x}" cy="${point.y}" r="22" fill="none" stroke="#ffd27a" stroke-width="1.2" opacity=".95"/>`);
-          parts.push(`<circle class="story-ring" cx="${point.x}" cy="${point.y}" r="30" fill="none" stroke="#ffd27a55" stroke-width="1"/>`);
-        }
+      if (linksHtml !== story.lastLinksHtml) {
+        story.lastLinksHtml = linksHtml;
+        layers.linksLayer.innerHTML = linksHtml;
       }
-      const html = parts.join('');
-      if (html !== story.lastHtml) { story.lastHtml = html; svg.innerHTML = html; }
     }
   }
   story.raf = requestAnimationFrame(storyDrawLoop);
 }
+function handleStoryBeaconHit(event) {
+  if (!story.active) return;
+  const beacon = event.target?.closest?.('.story-beacon');
+  if (!beacon) return;
+  event.preventDefault();
+  event.stopPropagation();
+  storyTriggerBeaconDismiss(story.beaconPos?.x ?? event.clientX, story.beaconPos?.y ?? event.clientY);
+}
+storyEls.fx?.addEventListener('pointerdown', handleStoryBeaconHit);
+storyEls.fx?.addEventListener('click', handleStoryBeaconHit);
 storyEls.btn?.addEventListener('click', () => { if (story.active) storyClose(); else storyOpen(); });
 storyEls.pause?.addEventListener('click', (event) => { event.stopPropagation(); storyTogglePause(); });
 storyEls.close?.addEventListener('click', (event) => { event.stopPropagation(); storyClose(); });
-document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && story.active) storyClose(); });
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    if (storyEls.noticeModal && !storyEls.noticeModal.hidden) {
+      closeStoryNoticeModal();
+      return;
+    }
+    if (story.active) storyClose();
+  }
+});
 
 
 async function bootstrap() {

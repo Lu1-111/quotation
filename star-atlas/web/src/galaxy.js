@@ -2748,21 +2748,25 @@ export function createGalaxy({
     if (rewindButton) rewindButton.hidden = !collapsedMains.has(n.id) || rewindingMains.has(n.id);
   }
 
-  function clearSelection() {
-    if (document.body.classList.contains('story-on')) {
-      card.hidden = true;
+  function clearSelection(options = null) {
+    const restoreCamera = options?.restoreCamera !== false;
+    if (document.body.classList.contains('story-on') && restoreCamera) {
+      if (card) card.hidden = true;
       return;
     }
-    stopCameraMotion();
-    if (inspectionOrigin && running) {
-      cameraReturn = { start: performance.now(), duration: reduceMotion.matches ? 1 : 700,
-        from: { ...camera }, to: inspectionOrigin };
+    if (restoreCamera) {
+      stopCameraMotion();
+      if (inspectionOrigin && running) {
+        cameraReturn = { start: performance.now(), duration: reduceMotion.matches ? 1 : 700,
+          from: { ...camera }, to: inspectionOrigin };
+      }
     }
     inspectionOrigin = null;
     starInspected = false;
     selected = null;
+    hovered = null;
     selectedAt = 0;
-    card.hidden = true;
+    if (card) card.hidden = true;
     if (collapseButton) collapseButton.hidden = true;
     if (rewindButton) rewindButton.hidden = true;
     if (focusButton) focusButton.hidden = true;
@@ -3080,7 +3084,7 @@ export function createGalaxy({
       }
     }
 
-    clearSelection();
+    clearSelection({ restoreCamera: false });
     keys.clear();
     hinted(false);
     last = performance.now();
@@ -3098,7 +3102,7 @@ export function createGalaxy({
     keys.clear();
     dragging = false;
     pointerId = null;
-    clearSelection();
+    clearSelection({ restoreCamera: false });
     clearTimeout(hintTimer);
     hinted(false);
   }
@@ -3208,12 +3212,6 @@ export function createGalaxy({
   function flyToPose(pose, duration = 900) {
     if (!pose) return;
     cameraReturn = { start: performance.now(), duration: reduceMotion.matches ? 1 : duration, from: { ...camera }, to: { ...pose }, tracking: null };
-  }
-
-  function clearSelection() {
-    selected = null;
-    hovered = null;
-    if (card) card.hidden = true;
   }
 
   function setGraphData(liveNodes, options = {}) {

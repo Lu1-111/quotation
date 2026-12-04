@@ -4,7 +4,7 @@
 // - 支持「星球探索」两大子模块：跃迁（Warp + 站内一体化阅读器）与开拓（Frontier 热点/自选/新领域触发 + 黑暗迷雾驱散 + 缩略图子星图切换器）
 import { createAtlasOrbits } from './atlas-orbits.js?v=6';
 import { createStellarRenderer, getStarModelProfile } from './stellar-surface.js?v=13';
-import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=44';
+import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=45';
 import { createLiquidPlanet } from './planet-liquid.js?v=7';
 import { applyLiquidGlass } from './liquid-glass.js?v=2';
 import { createNodeCardFx } from './node-card-fx.js?v=35';
@@ -3313,7 +3313,7 @@ function storyStartDepartureGlide(planetId, { yawSpeed = 0.36, minMs = 1200, max
     return;
   }
   // 解除镜头对当前星球的跟随锁定并收起详情卡，使视角平滑旋转将星球带离画面
-  scene.clearSelection?.();
+  scene.clearSelection?.({ restoreCamera: false });
   if (nodeCard) nodeCard.hidden = true;
   story.dismissedFocusId = planetId || story.focus;
   if (story.beaconEl) story.beaconEl.style.display = 'none';
@@ -3657,7 +3657,7 @@ function storyClose() {
   const scene = galaxyScene;
   if (scene) {
     scene.setCameraPose?.(story.startPose);
-    scene.clearSelection?.();
+    scene.clearSelection?.({ restoreCamera: false });
     for (const planet of story.planets) scene.setNodeDimmed(planet.id, false);
   }
 }

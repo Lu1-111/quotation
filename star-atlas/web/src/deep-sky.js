@@ -347,7 +347,10 @@ export function createDeepSky(canvas) {
     if (!res.ok) throw Error(String(res.status));
     const blob = await res.blob();
     if (texture !== panorama || gl.isContextLost()) return;
-    const limit = Math.min(innerWidth < 650 ? 2048 : 4096, gl.getParameter(gl.MAX_TEXTURE_SIZE));
+    // 在常规分辨率屏幕使用 2048x1024 避免 4K 纹理首帧上传阻塞半秒，4K 屏仍保留 4096
+    const viewportPx = Math.max(innerWidth || 1280, innerHeight || 720) * Math.min(devicePixelRatio || 1, 2);
+    const desired = viewportPx > 2600 ? 4096 : 2048;
+    const limit = Math.min(desired, gl.getParameter(gl.MAX_TEXTURE_SIZE));
     const bitmap = await createImageBitmap(blob, limit < 4096
       ? { resizeWidth: limit, resizeHeight: limit / 2, resizeQuality: 'high' }
       : {});
@@ -425,10 +428,11 @@ export function createDeepSky(canvas) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.generateMipmap(gl.TEXTURE_2D);
-    loadPanorama(panorama).catch(err => console.warn('银河天幕加载失败', err));
+    panoramaReady = loadPanorama(panorama).catch(err => console.warn('银河天幕加载失败', err));
     dirty = true;
   }
 
+  let panoramaReady = Promise.resolve();
   try { setup(); } catch (err) { console.warn('天幕使用二维备用渲染', err); return null; }
   canvas.addEventListener('webglcontextlost', event => {
     event.preventDefault();
@@ -439,6 +443,12 @@ export function createDeepSky(canvas) {
   });
 
   return {
+    whenReady(timeoutMs = 2500) {
+      return Promise.race([
+        panoramaReady,
+        new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+      ]);
+    },
     draw(camera, origin, distance, w, h, focal, mapId, timeSeconds = 0) {
       if (!sky || gl.isContextLost()) return false;
       canvas.hidden = false;

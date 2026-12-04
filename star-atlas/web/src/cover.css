@@ -777,6 +777,10 @@ body.bh-active .bh-veil { opacity: 1; }
   pointer-events: auto;
   animation: galaxy-open 1.35s var(--ease) forwards;
 }
+.galaxy.on.no-clip {
+  clip-path: none;
+  animation: none;
+}
 .galaxy.closing { opacity: 0; }
 @keyframes galaxy-open {
   from { clip-path: circle(0px at var(--gx) var(--gy)); }

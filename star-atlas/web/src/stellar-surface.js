@@ -191,19 +191,13 @@ function simplePhotosphere(context) {
 // =========================================================================
 
 // 1. 拟真湍流螺旋星周吸积盘纹理（无矢量硬边、无端点圆帽，含尘埃暗缝、亮热内缘与柔和外沿渐隐）
-function createAccretionDiskTexture(seed, compact = false) {
-  const size = compact ? 256 : 384;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  const img = ctx.createImageData(size, size);
-  const data = img.data;
+function fillAccretionDiskRows(data, size, seed, compact, startY, endY) {
   const half = size * 0.5;
   const innerR = compact ? 0.44 : 0.31;
   const outerR = 0.98;
   const arms = compact ? 2 : 3;
 
-  for (let py = 0; py < size; py++) {
+  for (let py = startY; py < endY; py++) {
     const dy = (py + 0.5 - half) / half;
     for (let px = 0; px < size; px++) {
       const dx = (px + 0.5 - half) / half;
@@ -260,6 +254,34 @@ function createAccretionDiskTexture(seed, compact = false) {
       data[idx + 1] = green;
       data[idx + 2] = blue;
       data[idx + 3] = Math.round(alpha * 255);
+    }
+  }
+}
+
+function createAccretionDiskTexture(seed, compact = false) {
+  const size = compact ? 256 : 384;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(size, size);
+  fillAccretionDiskRows(img.data, size, seed, compact, 0, size);
+  ctx.putImageData(img, 0, 0);
+  return canvas;
+}
+
+async function createAccretionDiskTextureAsync(seed, compact = false) {
+  const size = compact ? 256 : 384;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(size, size);
+  let sliceStart = performance.now();
+  const step = 24;
+  for (let y = 0; y < size; y += step) {
+    fillAccretionDiskRows(img.data, size, seed, compact, y, Math.min(size, y + step));
+    if (y + step < size && performance.now() - sliceStart >= 10) {
+      await new Promise((r) => requestAnimationFrame(r));
+      sliceStart = performance.now();
     }
   }
   ctx.putImageData(img, 0, 0);
@@ -320,15 +342,8 @@ function getJetPlumeTexture() {
 }
 
 // 3. 拟真沃尔夫-拉叶恒星风多层偏心尘埃壳纹理（JWST WR-140 风格柔和嵌套弓形星云壳，零线条硬圈）
-function createWindShellTexture(seed) {
-  const size = 384;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  const img = ctx.createImageData(size, size);
-  const data = img.data;
+function fillWindShellRows(data, size, seed, startY, endY) {
   const half = size * 0.5;
-
   // 三层略微偏心与椭率的柔和星风激波壳
   const shells = [
     { cx: 0.04, cy: -0.02, rx: 0.40, ry: 0.37, thick: 0.052, peak: 0.72, bias: 0.20 },
@@ -336,7 +351,7 @@ function createWindShellTexture(seed) {
     { cx: 0.12, cy: -0.06, rx: 0.84, ry: 0.77, thick: 0.084, peak: 0.30, bias: 0.52 },
   ];
 
-  for (let py = 0; py < size; py++) {
+  for (let py = startY; py < endY; py++) {
     const ny = (py + 0.5 - half) / half;
     for (let px = 0; px < size; px++) {
       const nx = (px + 0.5 - half) / half;
@@ -385,6 +400,34 @@ function createWindShellTexture(seed) {
       data[idx + 1] = green;
       data[idx + 2] = blue;
       data[idx + 3] = Math.round(alpha * 255);
+    }
+  }
+}
+
+function createWindShellTexture(seed) {
+  const size = 384;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(size, size);
+  fillWindShellRows(img.data, size, seed, 0, size);
+  ctx.putImageData(img, 0, 0);
+  return canvas;
+}
+
+async function createWindShellTextureAsync(seed) {
+  const size = 384;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(size, size);
+  let sliceStart = performance.now();
+  const step = 24;
+  for (let y = 0; y < size; y += step) {
+    fillWindShellRows(img.data, size, seed, y, Math.min(size, y + step));
+    if (y + step < size && performance.now() - sliceStart >= 10) {
+      await new Promise((r) => requestAnimationFrame(r));
+      sliceStart = performance.now();
     }
   }
   ctx.putImageData(img, 0, 0);
@@ -1091,9 +1134,7 @@ export function createStellarRenderer(invalidateFrame) {
   let hardware;
   let software;
 
-  return function draw(context, radius, seed, timeSeconds, view) {
-    if (!(radius > 0)) return;
-    const time = Number.isFinite(timeSeconds) ? timeSeconds : 0;
+  function ensureStarRecord(seed) {
     let star = cache.get(seed);
     if (!star) {
       const random = seeded(seed);
@@ -1113,6 +1154,13 @@ export function createStellarRenderer(invalidateFrame) {
       if (cache.size >= 16) cache.delete(cache.keys().next().value);
       cache.set(seed, star);
     }
+    return star;
+  }
+
+  function draw(context, radius, seed, timeSeconds, view) {
+    if (!(radius > 0)) return;
+    const time = Number.isFinite(timeSeconds) ? timeSeconds : 0;
+    const star = ensureStarRecord(seed);
 
     const { model } = star;
     const basis = viewingBasis(view, time * 0.011 * star.spinDir, star.roll);
@@ -1188,5 +1236,41 @@ export function createStellarRenderer(invalidateFrame) {
     }
 
     context.restore();
+  }
+
+  draw.warmup = async function warmup(seed, { timeoutMs = 2400 } = {}) {
+    const waitImg = (img) => new Promise((resolve) => {
+      if (img.complete && img.naturalWidth) { resolve(); return; }
+      const done = () => resolve();
+      img.addEventListener('load', done, { once: true });
+      img.addEventListener('error', done, { once: true });
+      setTimeout(done, timeoutMs);
+    });
+    await Promise.all([waitImg(photosphere), waitImg(chromosphere)]);
+    // 1. 单独一帧编译恒星 WebGL 着色器并上传光球/色球贴图
+    await new Promise((r) => requestAnimationFrame(r));
+    if (photosphere.complete && photosphere.naturalWidth) {
+      if (hardware === undefined) hardware = gpuSurface();
+      if (hardware) {
+        const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+        hardware(photosphere, chromosphere, identity, 48, 1.0, 0);
+      } else if (!software) {
+        software = cpuSurface(photosphere);
+      }
+    }
+    // 2. 分帧异步预生成当前主星模型对应的程序化盘/壳纹理
+    if (seed !== undefined && seed !== null) {
+      await new Promise((r) => requestAnimationFrame(r));
+      const star = ensureStarRecord(seed);
+      if (star.model.code === 'ACCRETION_DISK' && !star.diskTex) {
+        star.diskTex = await createAccretionDiskTextureAsync(seed, false);
+      } else if (star.model.code === 'BIPOLAR_JET' && !star.collarTex) {
+        star.collarTex = await createAccretionDiskTextureAsync(seed ^ 0x51a7, true);
+      } else if (star.model.code === 'WIND_SHELL' && !star.shellTex) {
+        star.shellTex = await createWindShellTextureAsync(seed);
+      }
+    }
   };
+
+  return draw;
 }

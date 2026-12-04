@@ -9,10 +9,10 @@
 import { graph as staticGraph } from "./quotation-case.js";
 
 import { createAtlasOrbits, layoutAtlasOrbits } from "./atlas-orbits.js?v=6";
-import { createDeepSky } from "./deep-sky.js?v=6";
-import { createStellarRenderer } from "./stellar-surface.js?v=13";
+import { createDeepSky } from "./deep-sky.js?v=7";
+import { createStellarRenderer } from "./stellar-surface.js?v=15";
 import { atlasFlightPose, atlasHomeCamera, atlasInspectCamera, atlasMovementPose, stellarWorldRadius } from "./atlas-framing.js";
-import { createPlanetSurface, drawPlanetPhase, getPlanetAtmosphereTint, getPlanetRingSpec } from "./planet-surface.js?v=5";
+import { createPlanetSurface, drawPlanetPhase, getPlanetAtmosphereTint, getPlanetRingSpec, prewarmPlanetSurface } from "./planet-surface.js?v=6";
 
 const TAU = Math.PI * 2;
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -590,9 +590,17 @@ export function createGalaxy({
   const dust = makeDust(340).sort(byGold);
   const swirlDust = makeSwirlDust(3600).sort(byGold);
   const haloNoise = makeHaloNoise(2400).sort(byGold);
-  const vortexCloud = makeVortexCloud();
-  const vortexSoft = blurSprite(vortexCloud, 4);
-  const vortexHaze = blurSprite(vortexCloud, 9);
+  let vortexSprites = null;
+  function getVortexSprites() {
+    if (!vortexSprites) {
+      const vortexCloud = makeVortexCloud();
+      vortexSprites = {
+        soft: blurSprite(vortexCloud, 4),
+        haze: blurSprite(vortexCloud, 9),
+      };
+    }
+    return vortexSprites;
+  }
   const sprites = {
     1: makeGlow(CLUSTERS[1].color),
     2: makeGlow(CLUSTERS[2].color),
@@ -1341,6 +1349,7 @@ export function createGalaxy({
     ctx.arc(0, 0, radius * 1.55, 0, TAU);
     ctx.fill();
 
+    const { soft: vortexSoft, haze: vortexHaze } = getVortexSprites();
     ctx.globalCompositeOperation = "screen";
     ctx.globalAlpha = 0.98 * emergence;
     ctx.save();
@@ -3319,10 +3328,90 @@ export function createGalaxy({
     };
   }
 
+  const yieldFrame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+
+  // 分帧异步预热：在星际转场幕布后逐帧完成 WebGL 着色器编译、银河天幕上传、恒星纹理及所有行星程序化材质缓存，
+  // 彻底消除首次进入星图时的长帧卡顿与纹理弹窗，优先保证入场 60fps 丝滑流畅。
+  async function warmup({ onProgress } = {}) {
+    if (!skyId) return;
+    onProgress?.('正在点亮深空银河天幕…');
+    resize();
+    if (sky === undefined) {
+      sky = createDeepSky(document.getElementById("deepSky"));
+    }
+    await yieldFrame();
+
+    if (!volumeFogSprites) {
+      getVolumeFogSprites();
+      if (nodes.length) buildVolumetricFogField();
+      await yieldFrame();
+    }
+
+    const main = mainStarNode();
+    onProgress?.('正在凝塑恒星日冕与光球…');
+    stellarRenderer ||= createStellarRenderer(() => { lastOverlay = null; });
+    if (typeof stellarRenderer.warmup === 'function') {
+      await stellarRenderer.warmup(main ? hashString(main.id) : null);
+    }
+    await yieldFrame();
+
+    // 等待银河全景贴图完成解码、上传与 Mipmap 生成，避免入场中途 GPU 卡顿
+    if (typeof sky?.whenReady === 'function') {
+      await sky.whenReady(2600);
+    }
+    await yieldFrame();
+
+    // 按每帧 ~12ms 时间片分批预热所有星球程序化地貌材质（先预热 64px 全景，再为高权重星球预热 128px）
+    const planets = nodes
+      .filter((n) => !n.isMainStar)
+      .sort((a, b) => (b.S || 0) - (a.S || 0));
+    if (planets.length) {
+      onProgress?.(`正在凝塑 ${planets.length} 颗知识星球地貌…`);
+      let sliceStart = performance.now();
+      for (const n of planets) {
+        const seed = hashString(n.id);
+        const built = prewarmPlanetSurface(seed, 64);
+        if (built && performance.now() - sliceStart >= 12) {
+          await yieldFrame();
+          sliceStart = performance.now();
+        }
+      }
+      await yieldFrame();
+      sliceStart = performance.now();
+      for (const n of planets.slice(0, 8)) {
+        const seed = hashString(n.id);
+        const built = prewarmPlanetSurface(seed, 128);
+        if (built && performance.now() - sliceStart >= 12) {
+          await yieldFrame();
+          sliceStart = performance.now();
+        }
+      }
+      await yieldFrame();
+    }
+
+    // 在转场幕布遮罩下静默预渲染一帧，提前触发 GPU 纹理上传与渲染热路径 JIT
+    onProgress?.('正在校准三维星轨与镜头…');
+    const home = getHome();
+    if (main && !reduceMotion.matches) {
+      Object.assign(camera, {
+        ...home,
+        x: main.pos.x + (home.x - main.pos.x) * .78,
+        y: main.pos.y + (home.y - main.pos.y) * .78,
+        z: main.pos.z + (home.z - main.pos.z) * .78,
+      });
+    } else {
+      Object.assign(camera, home);
+    }
+    lastOverlay = null;
+    drawScene(sceneTime);
+    await yieldFrame();
+  }
+
   return {
     start,
     stop,
     reset,
+    warmup,
     setGraphData,
     setPublicGraphData,
     setKnowledgeMap,

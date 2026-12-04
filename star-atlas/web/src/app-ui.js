@@ -4,7 +4,7 @@
 // - 支持「星球探索」两大子模块：跃迁（Warp + 站内一体化阅读器）与开拓（Frontier 热点/自选/新领域触发 + 黑暗迷雾驱散 + 缩略图子星图切换器）
 import { createAtlasOrbits } from './atlas-orbits.js?v=6';
 import { createStellarRenderer, getStarModelProfile } from './stellar-surface.js?v=13';
-import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=42';
+import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=44';
 import { createLiquidPlanet } from './planet-liquid.js?v=7';
 import { applyLiquidGlass } from './liquid-glass.js?v=2';
 import { createNodeCardFx } from './node-card-fx.js?v=35';
@@ -1165,13 +1165,16 @@ async function switchToSubMap(subMapId) {
         ...pickCosmicCopy(isExplore ? 'frontier' : 'submap'),
         minDurationMs: 680,
       },
-      async () => {
+      async ({ setStatus }) => {
         const res = await api('/api/starmap/switch', {
           method: 'POST',
           body: { subMapId },
         });
         state.starMap = res;
         pushStarMapToOriginalGalaxy({ resetCamera: true });
+        await galaxyScene?.warmup?.({
+          onProgress: (text) => setStatus(text),
+        });
         return res;
       },
     );
@@ -1498,15 +1501,39 @@ function setPageInert(on) {
   for (const el of pageChrome) el.inert = on;
 }
 
-function beginGalaxyReveal() {
+function beginGalaxyReveal({ noClip = false, autoStart = true } = {}) {
   setPageInert(true);
   galaxy.setAttribute('aria-hidden', 'false');
   galaxy.classList.remove('closing');
+  galaxy.classList.toggle('no-clip', Boolean(noClip));
   void galaxy.offsetWidth;
   galaxy.classList.add('on');
   pushStarMapToOriginalGalaxy();
-  ensureGalaxy().start();
+  if (autoStart) {
+    ensureGalaxy().start();
+  }
   galaxyBack.focus({ preventScroll: true });
+}
+
+let galaxyAssetsPrefetched = false;
+function scheduleIdleGalaxyAssetPrefetch() {
+  if (galaxyAssetsPrefetched) return;
+  galaxyAssetsPrefetched = true;
+  const run = () => {
+    const urls = [
+      new URL('./assets/milky-way.webp', import.meta.url).href,
+      new URL('./assets/solar-photosphere.webp?v=2', import.meta.url).href,
+      new URL('./assets/solar-aia-304.webp?v=2', import.meta.url).href,
+    ];
+    for (const url of urls) {
+      fetch(url, { priority: 'low' }).catch(() => {});
+    }
+  };
+  if (typeof requestIdleCallback === 'function') {
+    requestIdleCallback(run, { timeout: 2500 });
+  } else {
+    setTimeout(run, 1200);
+  }
 }
 
 function cleanupBlackHole() {
@@ -1959,18 +1986,29 @@ async function openGalaxy({ skipBlackHole = false } = {}) {
         {
           mode: isExplore ? 'frontier' : 'warp',
           ...pickCosmicCopy(isExplore ? 'frontier' : 'warp'),
-          minDurationMs: 760,
+          minDurationMs: 920,
         },
-        async () => {
-          beginGalaxyReveal();
-          await new Promise((r) => setTimeout(r, 120));
+        async ({ setStatus }) => {
+          // 先让转场开屏圆幕（450ms）以纯 60fps 完整展开，再执行 WebGL 着色器编译与资源预热
+          await new Promise((r) => setTimeout(r, 460));
+          // 在不透明转场幕布后挂载星图（跳过多余 clip-path 动画），暂不启动入场飞行
+          beginGalaxyReveal({ noClip: true, autoStart: false });
+          // 分帧预热 WebGL 天幕、银河全景贴图、恒星与全部行星材质，彻底消除首次进入卡顿
+          await ensureGalaxy().warmup?.({
+            onProgress: (text) => setStatus(text),
+          });
+          // 预热全部完成后再启动 60fps 入场运镜，让转场淡出瞬间无缝衔接丝滑推进
+          ensureGalaxy().start();
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         },
       );
     } finally {
       bhActive = false;
     }
   } else {
-    beginGalaxyReveal();
+    beginGalaxyReveal({ noClip: false, autoStart: false });
+    await ensureGalaxy().warmup?.();
+    ensureGalaxy().start();
   }
 }
 
@@ -2002,7 +2040,7 @@ async function closeGalaxy() {
     async () => {
       if (galaxyScene) galaxyScene.stop();
       cleanupBlackHole();
-      galaxy.classList.remove('on', 'closing');
+      galaxy.classList.remove('on', 'closing', 'no-clip');
       setPageInert(false);
       galaxy.setAttribute('aria-hidden', 'true');
     },
@@ -3839,7 +3877,10 @@ async function bootstrap() {
   await refreshStarMap();
   await playIntroIfNeeded();
   updateAuthChrome();
-  if (!state.authenticated) showAuthGate(); else hideAuthGate();
+  if (!state.authenticated) showAuthGate(); else {
+    hideAuthGate();
+    scheduleIdleGalaxyAssetPrefetch();
+  }
   if (initialHash === '#galaxy') {
     if (requireAuthenticatedForGalaxy({ redirect: true })) {
       openGalaxy({ skipBlackHole: true });

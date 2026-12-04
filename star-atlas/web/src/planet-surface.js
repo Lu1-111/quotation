@@ -647,13 +647,23 @@ function makeRenderer(seed, size) {
   return draw;
 }
 
+export function prewarmPlanetSurface(seed, resolution = 64) {
+  const size = resolution <= 64 ? 64 : resolution <= 128 ? 128 : 224;
+  const key = seed + '/' + size;
+  if (materialCache.has(key)) return false;
+  const renderer = makeRenderer(seed, size);
+  if (materialCache.size >= 96) materialCache.delete(materialCache.keys().next().value);
+  materialCache.set(key, renderer);
+  return true;
+}
+
 export function createPlanetSurface(seed, lightAngle, color, lightDepth = .31, resolution = 224, rotationRadians, irradiance = 1, starAngularSin = 0) {
   const size = resolution <= 64 ? 64 : resolution <= 128 ? 128 : 224;
   const key = seed + '/' + size;
   let renderer = materialCache.get(key);
   if (!renderer) {
     renderer = makeRenderer(seed, size);
-    if (materialCache.size >= 48) materialCache.delete(materialCache.keys().next().value);
+    if (materialCache.size >= 96) materialCache.delete(materialCache.keys().next().value);
   } else {
     materialCache.delete(key);
   }

@@ -3318,13 +3318,13 @@ function storyRender(beat) {
 }
 function storySchedule(beat) {
   storyClearTimers();
-  if (story.paused || story.waitingAfterDetail || story.cameraGlide?.waitForExit || !beat) return;
+  if (story.paused || story.cameraGlide?.waitForExit || !beat) return;
   story.timers.push(setTimeout(() => {
-    if (!story.active || story.paused || story.waitingAfterDetail) return;
+    if (!story.active || story.paused) return;
     storyAdvance();
   }, storyBeatMs(beat.lines || [])));
 }
-function storyShow(index, fromCard = false, { preserveGlide = false } = {}) {
+function storyShow(index, fromCard = false, { preserveGlide = false, keepCardOpen = false } = {}) {
   const beat = story.beats[index];
   if (!beat) return;
   story.lastHtml = '';
@@ -3343,6 +3343,7 @@ function storyShow(index, fromCard = false, { preserveGlide = false } = {}) {
   if (storyEls.progress) storyEls.progress.style.width = `${((index + 1) / story.beats.length) * 100}%`;
   storyRender(beat);
   storyApply(beat, { preserveGlide });
+  if (!keepCardOpen && nodeCard) nodeCard.hidden = true;
   storySchedule(beat);
 }
 function storyAdvance({ fromUserClick = false } = {}) {
@@ -3351,13 +3352,14 @@ function storyAdvance({ fromUserClick = false } = {}) {
     const nextIndex = story.index + 1;
     const nextBeat = story.beats[nextIndex];
     const nextIsNewAct = Boolean(nextBeat?.act && nextBeat.act !== story.lastAct);
-    if (nextIsNewAct && story.focus && !story.cameraGlide?.waitForExit) {
+    const nextIsOtherPlanet = Boolean(nextBeat?.focus && story.focus && nextBeat.focus !== story.focus);
+    if ((nextIsNewAct || nextIsOtherPlanet) && story.focus && !story.cameraGlide?.waitForExit) {
       storyClearTimers();
       storyEls.hint.textContent = '视角移动中 · 点击任意处快进';
       storyStartDepartureGlide(story.focus, {
-        yawSpeed: fromUserClick ? 0.62 : 0.44,
-        minMs: fromUserClick ? 300 : 500,
-        maxMs: 1800,
+        yawSpeed: fromUserClick ? 0.36 : 0.32,
+        minMs: fromUserClick ? 550 : 650,
+        maxMs: 2400,
         waitForExit: true,
         onExit: () => {
           story.index = nextIndex;
@@ -3372,6 +3374,7 @@ function storyAdvance({ fromUserClick = false } = {}) {
   }
   story.ended = true;
   story.cameraGlide = null;
+  if (nodeCard) nodeCard.hidden = true;
   storyEls.hint.textContent = '故事结束';
   storyClearTimers();
   story.timers.push(setTimeout(() => { if (story.active) storyClose(); }, 3200));
@@ -3384,14 +3387,13 @@ function storyAdvanceByClick() {
     return;
   }
   if (!story.started) return;
-  // 2. 若已在离屏滑行中，再次点击直接快进进入下一幕
+  // 2. 若已在离屏滑行中，再次点击直接快进进入下一段/下一幕
   if (story.cameraGlide?.waitForExit) {
     storyFinishDeparture();
     return;
   }
 
-  const wasPaused = story.paused;
-  if (wasPaused) {
+  if (story.paused) {
     story.paused = false;
     storyResumeBgm();
     if (storyEls.pause) storyEls.pause.textContent = '⏸';
@@ -3411,14 +3413,15 @@ function storyAdvanceByClick() {
   const nextIndex = story.index + 1;
   const nextBeat = story.beats[nextIndex];
   const nextIsNewAct = Boolean(nextBeat?.act && nextBeat.act !== story.lastAct);
+  const nextIsOtherPlanet = Boolean(nextBeat?.focus && prevFocus && nextBeat.focus !== prevFocus);
 
-  // 3. 下一句本身就是新幕：开启视角移动将当前星球带离屏幕，星球离屏后进入下一幕
-  if (nextIsNewAct) {
+  // 3. 下一句是新幕或另一颗星球：立即开始视角移动将当前星球带离屏幕，离屏后切换下一段/下一幕
+  if ((nextIsNewAct || nextIsOtherPlanet) && prevFocus) {
     storyEls.hint.textContent = '视角移动中 · 点击任意处快进';
     storyStartDepartureGlide(prevFocus, {
-      yawSpeed: 0.62,
-      minMs: 300,
-      maxMs: 1600,
+      yawSpeed: 0.36,
+      minMs: 550,
+      maxMs: 2400,
       waitForExit: true,
       onExit: () => {
         story.index = nextIndex;
@@ -3428,34 +3431,8 @@ function storyAdvanceByClick() {
     return;
   }
 
-  // 4. 下一句仍在当前幕：立即触发下一句对话，同时开启视角移动
-  const afterBeat = story.beats[nextIndex + 1];
-  const afterIsNewAct = Boolean(afterBeat?.act && afterBeat.act !== story.lastAct);
-  const samePlanetNext = !nextBeat.focus || nextBeat.focus === prevFocus;
-
+  // 4. 仍在同一星球的下一句：推进到下一句并继续自动计时（展示一段时间后自动触发视角移动与换段）
   story.index = nextIndex;
-  if (samePlanetNext && prevFocus) {
-    // 同一星球的第二句对话：立即显示下一句并开启平滑视角移动；若再之后即下一幕，星球离开屏幕后自动进入下一幕
-    storyShow(nextIndex, false, { preserveGlide: true });
-    storyClearTimers();
-    storyEls.hint.textContent = afterIsNewAct ? '视角移动中 · 星球离屏后进入下一幕' : '视角移动中 · 点击任意处继续';
-    storyStartDepartureGlide(prevFocus, {
-      yawSpeed: afterIsNewAct ? 0.18 : 0.12,
-      minMs: afterIsNewAct ? 1800 : 0,
-      maxMs: afterIsNewAct ? 5500 : Infinity,
-      waitForExit: afterIsNewAct,
-      onExit: afterIsNewAct
-        ? () => {
-            story.index = nextIndex + 1;
-            storyShow(nextIndex + 1);
-          }
-        : null,
-    });
-    if (!afterIsNewAct) storySchedule(nextBeat);
-    return;
-  }
-
-  // 下一句聚焦不同星球：storyShow 内部会立即飞向新星球并显示下一句对话
   storyShow(nextIndex);
 }
 function storyTogglePause() {
@@ -3717,14 +3694,29 @@ function handleStoryBeaconHit(event) {
   if (now - (story.lastBeaconHitAt || 0) < 260) return;
   story.lastBeaconHitAt = now;
   const focusId = story.focus;
-  // 第一次点击圆圈：原地扩圈反馈并消失，同时给出该星球的详情卡片，等待第二次任意处点击推进下一句与视角移动
+  // 1. 圆圈原地扩圈消散，不再滞留跟随
   storyTriggerBeaconDismiss(story.beaconPos?.x ?? event.clientX, story.beaconPos?.y ?? event.clientY);
+
+  // 2. 若下一句仍在当前星球/当前幕，立刻跳转到下一句话；无论是否跳转，均保持自动计时（展示一段时间后自动视角移动并切换下一段）
+  const nextIndex = story.index + 1;
+  const nextBeat = story.beats[nextIndex];
+  const nextSameStop = Boolean(
+    nextBeat &&
+    !(nextBeat.act && nextBeat.act !== story.lastAct) &&
+    (!nextBeat.focus || nextBeat.focus === focusId),
+  );
+  if (nextSameStop) {
+    story.index = nextIndex;
+    storyShow(nextIndex, false, { keepCardOpen: true });
+  } else {
+    storySchedule(story.beats[story.index]);
+  }
+
+  // 3. 同步打开当前聚焦星球的详情卡片
   if (focusId && galaxyScene) {
     galaxyScene.selectNodeById(focusId);
   }
-  story.waitingAfterDetail = true;
-  storyClearTimers();
-  if (storyEls.hint) storyEls.hint.textContent = '点击任意处继续';
+  if (storyEls.hint) storyEls.hint.textContent = '点击任意处继续 · 稍后自动进入下一段';
 }
 function handleStoryStageClick(event) {
   if (!story.active) return;

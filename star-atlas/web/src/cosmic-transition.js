@@ -1,36 +1,51 @@
-// 多情境宇宙星际转场引擎（依据具体跳转含义自动呈现对应的宇宙视觉情境，并取代枯燥加载等待）：
-// - warp     : 光速星轨隧道（径向高速拉丝星光 + 马赫金环，用于「跃迁」与跃迁目标扫描）
-// - frontier : 未知暗雾破境（旋转深空暗云向外散开 + 孤星初燃扩散波纹，用于「开拓新星域」）
-// - pioneer  : 星体轨道扫描（旋转经纬球面全息线框 + 双弧雷达扫频，用于进入「拓星」星球检视与卫星铸造）
-// - submap   : 星门星盘跃移（多层反向旋转天文星盘环 + 柔和星尘漂移，用于「切换子星图」）
-// - fold     : 双星域引力折叠（两团星系螺旋相互吸引、渐近合流并爆发温暖金辉，用于「星域折叠」）
-// - ignite   : 恒星/新星点亮（四方金色星尘向中心坍缩凝聚随后绽放超新星晨曦，用于阶段4「星球开拓」与恒星苏醒）
-// - portal   : 静谧星港渡航（适配白天浅色新拟态微光星幕 / 夜晚深空液态玻璃星轨，用于跨页往返）
+// 星港档案 / STARPORT ARCHIVE — 纯净进度环、舱门状态栏与飞船观测舱门转场引擎
+// 1. 无流动星星背景，保留预设方案 A 的 168px 细环 + 环头星点 + Michroma 纯数字进度 (0 -> 100)
+// 2. 上下两扇飞船装甲舱门内嵌 4 组「星港档案」风格遥测状态栏（开拓者姓名 / 权限等级 / 星域坐标 / 气密授权）：
+//    - 进度加载中 (0 -> 99)：状态栏呈电子自检闪烁态
+//    - 进度转满 100 时      ：状态栏停止闪烁并保持稳定常亮 (.hud-stabilized)，随后中央进度条渐暗 (.loader-dim)
+//    - 舱门运动时           ：以沉稳慢速 (1.28s) 打开或合拢关闭，状态栏随舱门一同移出/淡出消失
 
 const STORAGE_KEY = 'sa-cosmic-transition';
 const REDUCE_MOTION = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+const RING_R = 66;
+const RING_C = 2 * Math.PI * RING_R;
 
-function isDarkTheme() {
-  return document.documentElement.dataset.theme === 'dark';
-}
+const STAGE_COPY = {
+  enter: [
+    ['点燃渲染核心', 'IGNITING RENDER CORE'],
+    ['核验开拓者权限', 'VERIFYING CLEARANCE'],
+    ['校准星图坐标', 'CALIBRATING STAR CHART'],
+    ['编织星系轨道', 'WEAVING ORBITS'],
+    ['点亮知识恒星', 'LIGHTING KNOWLEDGE STARS'],
+  ],
+  close: [
+    ['收拢星轨坐标', 'RETRACTING ORBITAL LOCK'],
+    ['封存观测日志', 'ARCHIVING TELEMETRY'],
+    ['核验气密闭锁', 'CHECKING HATCH SEAL'],
+  ],
+  warp: [
+    ['扫描关联引力场', 'SCANNING GRAVITY LINKS'],
+    ['计算跃迁航道', 'PLOTTING HYPERLANE'],
+    ['锁定目标坐标', 'LOCKING TARGET SECTOR'],
+  ],
+  frontier: [
+    ['探测暗雾边疆', 'PROBING DARK FRONTIER'],
+    ['检索高维信标', 'INDEXING ZHIHU BEACONS'],
+    ['构筑初始星域', 'SEEDING NEW SECTOR'],
+  ],
+  default: [
+    ['同步星港档案', 'SYNCING STARPORT ARCHIVE'],
+    ['校准深空阵列', 'ALIGNING DEEP-SKY ARRAY'],
+    ['准备就绪', 'SYSTEMS READY'],
+  ],
+};
 
-function createStarSeeds(count = 150) {
-  const stars = [];
-  for (let i = 0; i < count; i += 1) {
-    const angle = Math.random() * Math.PI * 2;
-    const dist = 0.04 + Math.pow(Math.random(), 1.3) * 0.96;
-    stars.push({
-      angle,
-      dist,
-      speed: 0.45 + Math.random() * 1.35,
-      size: 0.7 + Math.random() * 1.9,
-      warm: Math.random() < 0.38,
-      alpha: 0.35 + Math.random() * 0.65,
-      phase: Math.random() * Math.PI * 2,
-      arm: i % 2,
-    });
-  }
-  return stars;
+function computeClearance(totalPlanets = 0) {
+  const n = Math.max(0, Number(totalPlanets) || 0);
+  if (n >= 30) return 'LV.04 · ARCHITECT 构筑师';
+  if (n >= 12) return 'LV.03 · CARTOGRAPHER 测绘官';
+  if (n >= 4) return 'LV.02 · PATHFINDER 寻路者';
+  return 'LV.01 · OBSERVER 观测员';
 }
 
 function ensureOverlayDom() {
@@ -43,438 +58,383 @@ function ensureOverlayDom() {
   rootEl.setAttribute('aria-hidden', 'true');
   rootEl.hidden = true;
   rootEl.innerHTML = `
-    <canvas class="cosmic-transition-canvas" id="cosmicTransitionCanvas"></canvas>
-    <div class="cosmic-transition-center">
-      <div class="cosmic-astrolabe" aria-hidden="true">
-        <span class="cosmic-ring r1"></span>
-        <span class="cosmic-ring r2"></span>
-        <span class="cosmic-ring r3"></span>
-        <span class="cosmic-core"></span>
+    <div class="sp-hatch-backdrop" aria-hidden="true"></div>
+
+    <div class="sp-hatch sp-hatch--top" aria-hidden="true">
+      <div class="sp-hud-row sp-hud-row--top">
+        <div class="sp-hud-box" data-hud-slot="pilot">
+          <span class="sp-hud-dot"></span>
+          <div class="sp-hud-meta">
+            <span class="sp-hud-key">PILOT // 开拓者身份</span>
+            <strong class="sp-hud-val" id="spHudPilot">PIONEER-01</strong>
+          </div>
+        </div>
+        <div class="sp-hud-box sp-hud-box--gold" data-hud-slot="clearance">
+          <span class="sp-hud-dot"></span>
+          <div class="sp-hud-meta">
+            <span class="sp-hud-key">CLEARANCE // 权限等级</span>
+            <strong class="sp-hud-val" id="spHudClearance">LV.01 · OBSERVER 观测员</strong>
+          </div>
+        </div>
       </div>
-      <p class="cosmic-kicker" id="cosmicTransitionKicker">NOOSPHERE</p>
-      <h3 class="cosmic-title" id="cosmicTransitionTitle">跃迁诸界…</h3>
-      <p class="cosmic-sub" id="cosmicTransitionSub"></p>
+      <div class="sp-hatch-edge">
+        <span class="sp-hatch-code">BAY-01 // OBSERVATION SHUTTER</span>
+        <span class="sp-hatch-code">NOOSPHERE // ARCHIVE</span>
+      </div>
+    </div>
+
+    <div class="sp-hatch sp-hatch--bottom" aria-hidden="true">
+      <div class="sp-hatch-edge">
+        <span class="sp-hatch-code">PRESSURE LOCK // NOMINAL</span>
+        <span class="sp-hatch-code">SECTOR GATE // 00</span>
+      </div>
+      <div class="sp-hud-row sp-hud-row--bottom">
+        <div class="sp-hud-box" data-hud-slot="sector">
+          <span class="sp-hud-dot"></span>
+          <div class="sp-hud-meta">
+            <span class="sp-hud-key">SECTOR // 星域坐标</span>
+            <strong class="sp-hud-val" id="spHudSector">可知星域 · 01 STARS</strong>
+          </div>
+        </div>
+        <div class="sp-hud-box" data-hud-slot="airlock">
+          <span class="sp-hud-dot"></span>
+          <div class="sp-hud-meta">
+            <span class="sp-hud-key">AIRLOCK // 舱门授权</span>
+            <strong class="sp-hud-val" id="spHudAirlock">VERIFYING · 授权校验中</strong>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sp-seam-flash" aria-hidden="true"></div>
+    <div class="sp-stage-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+
+    <div class="cosmic-transition-center" id="cosmicTransitionCenter">
+      <div class="starport-loader-ring" aria-hidden="true">
+        <svg viewBox="0 0 168 168">
+          <circle class="starport-ring-track" cx="84" cy="84" r="${RING_R}"/>
+          <circle class="starport-ring-fill" cx="84" cy="84" r="${RING_R}"
+                  stroke-dasharray="${RING_C}"
+                  stroke-dashoffset="${RING_C}"
+                  transform="rotate(-90 84 84)"/>
+          <circle class="starport-ring-star" r="2.6" cx="84" cy="18"/>
+        </svg>
+        <div class="starport-loader-num" id="cosmicLoaderNum">0</div>
+      </div>
+      <div class="sp-loader-status">
+        <span class="sp-status-zh" id="cosmicTransitionTitle">校准星图坐标</span>
+        <span class="sp-status-en" id="cosmicTransitionKicker">CALIBRATING STAR CHART</span>
+        <span class="sp-status-sub" id="cosmicTransitionSub" hidden></span>
+      </div>
     </div>
   `;
   document.body.appendChild(rootEl);
   return rootEl;
 }
 
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 class CosmicTransitionDirector {
   constructor() {
     this.el = null;
-    this.canvas = null;
-    this.ctx = null;
+    this.ringEl = null;
+    this.starEl = null;
+    this.numEl = null;
+    this.titleEl = null;
+    this.kickerEl = null;
+    this.subEl = null;
+    this.pilotEl = null;
+    this.clearanceEl = null;
+    this.sectorEl = null;
+    this.airlockEl = null;
+    this.progress = 0;
     this.rafId = 0;
-    this.active = false;
-    this.mode = 'portal';
-    this.lightSurface = false;
-    this.stars = createStarSeeds(150);
-    this.startAt = 0;
-    this.lastFrame = 0;
-    this.width = 0;
-    this.height = 0;
-    this.dpr = 1;
-    this.boundResize = () => this.resize();
+    this.rampTimer = 0;
+    this.hatch = 'open';
+    this.stageSteps = STAGE_COPY.default;
+    this.customCopyLocked = false;
+    this.telemetryProvider = null;
+  }
+
+  setTelemetryProvider(fn) {
+    if (typeof fn === 'function') this.telemetryProvider = fn;
   }
 
   mount() {
     if (this.el) return;
     this.el = ensureOverlayDom();
-    this.canvas = this.el.querySelector('#cosmicTransitionCanvas');
-    this.ctx = this.canvas.getContext('2d');
+    this.ringEl = this.el.querySelector('.starport-ring-fill');
+    this.starEl = this.el.querySelector('.starport-ring-star');
+    this.numEl = this.el.querySelector('#cosmicLoaderNum');
+    this.titleEl = this.el.querySelector('#cosmicTransitionTitle');
+    this.kickerEl = this.el.querySelector('#cosmicTransitionKicker');
+    this.subEl = this.el.querySelector('#cosmicTransitionSub');
+    this.pilotEl = this.el.querySelector('#spHudPilot');
+    this.clearanceEl = this.el.querySelector('#spHudClearance');
+    this.sectorEl = this.el.querySelector('#spHudSector');
+    this.airlockEl = this.el.querySelector('#spHudAirlock');
   }
 
-  resize() {
-    if (!this.canvas || !this.ctx) return;
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.width = Math.max(1, window.innerWidth);
-    this.height = Math.max(1, window.innerHeight);
-    this.canvas.width = Math.floor(this.width * this.dpr);
-    this.canvas.height = Math.floor(this.height * this.dpr);
-    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-  }
-
-  setCopy({ kicker, title, sub }) {
+  applyTelemetry(override = null, locked = false) {
     this.mount();
-    if (kicker != null) this.el.querySelector('#cosmicTransitionKicker').textContent = kicker;
-    if (title != null) this.el.querySelector('#cosmicTransitionTitle').textContent = title;
-    if (sub != null) this.el.querySelector('#cosmicTransitionSub').textContent = sub;
-  }
-
-  drawLightPortal(ctx, w, h, cx, cy, maxR, dt) {
-    const bg = ctx.createRadialGradient(cx, cy, 12, cx, cy, maxR);
-    bg.addColorStop(0, '#f3f6fa');
-    bg.addColorStop(0.55, '#e9edf2');
-    bg.addColorStop(1, '#dce3ec');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, w, h);
-
-    const halo = ctx.createRadialGradient(cx, cy, 8, cx, cy, Math.min(w, h) * 0.42);
-    halo.addColorStop(0, 'rgba(217, 154, 43, 0.16)');
-    halo.addColorStop(0.6, 'rgba(169, 119, 34, 0.05)');
-    halo.addColorStop(1, 'rgba(233, 237, 242, 0)');
-    ctx.fillStyle = halo;
-    ctx.fillRect(0, 0, w, h);
-
-    for (const s of this.stars) {
-      s.dist += dt * s.speed * 0.25;
-      if (s.dist > 1.08) {
-        s.dist = 0.05 + Math.random() * 0.12;
-        s.angle = Math.random() * Math.PI * 2;
-      }
-      const r = s.dist * maxR;
-      const x = cx + Math.cos(s.angle) * r;
-      const y = cy + Math.sin(s.angle) * r;
-      const tail = Math.max(4, s.dist * 24);
-      const tx = cx + Math.cos(s.angle) * Math.max(0, r - tail);
-      const ty = cy + Math.sin(s.angle) * Math.max(0, r - tail);
-      ctx.strokeStyle = s.warm
-        ? `rgba(169, 119, 34, ${(s.alpha * 0.4).toFixed(3)})`
-        : `rgba(88, 106, 134, ${(s.alpha * 0.24).toFixed(3)})`;
-      ctx.lineWidth = s.size * 0.85;
-      ctx.beginPath();
-      ctx.moveTo(tx, ty);
-      ctx.lineTo(x, y);
-      ctx.stroke();
+    let info = {};
+    try {
+      if (this.telemetryProvider) info = this.telemetryProvider() || {};
+    } catch {
+      // ignore
     }
-  }
-
-  // 情境 1：双星域引力折叠（两座螺旋星系彼此环绕贴近并在中心合流）
-  drawFoldScenario(ctx, w, h, cx, cy, elapsed) {
-    const minD = Math.min(w, h);
-    const cycle = Math.min(1, elapsed / 1.35);
-    const ease = 1 - Math.pow(1 - cycle, 3);
-    const sep = minD * 0.24 * (1 - ease * 0.82);
-    const rot = elapsed * 1.45;
-
-    const g1x = cx + Math.cos(rot) * sep;
-    const g1y = cy + Math.sin(rot) * sep * 0.56;
-    const g2x = cx - Math.cos(rot) * sep;
-    const g2y = cy - Math.sin(rot) * sep * 0.56;
-
-    // 两个星系的引力晕与交汇金辉
-    for (const [gx, gy, col] of [
-      [g1x, g1y, 'rgba(255, 210, 122, 0.28)'],
-      [g2x, g2y, 'rgba(130, 186, 255, 0.26)'],
-    ]) {
-      const gr = minD * (0.22 + ease * 0.08);
-      const grad = ctx.createRadialGradient(gx, gy, 2, gx, gy, gr);
-      grad.addColorStop(0, col);
-      grad.addColorStop(0.55, col.replace(/[\d.]+\)$/, '0.07)'));
-      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(gx, gy, gr, 0, Math.PI * 2);
-      ctx.fill();
+    if (override && typeof override === 'object') {
+      info = { ...info, ...override };
     }
+    const userName = String(info.userName || 'PIONEER-01').trim() || 'PIONEER-01';
+    const totalPlanets = Number(info.totalPlanets ?? info.sectorPlanets ?? 0) || 0;
+    const sectorPlanets = Number(info.sectorPlanets ?? totalPlanets) || 0;
+    const sectorName = String(info.sectorName || '可知星域').trim() || '可知星域';
+    const clearance = info.clearance || computeClearance(totalPlanets);
+    const starCountStr = `${String(sectorPlanets).padStart(2, '0')} STARS`;
 
-    // 环绕双星系的螺旋星群逐渐汇入中心
-    for (const s of this.stars) {
-      const originX = s.arm === 0 ? g1x : g2x;
-      const originY = s.arm === 0 ? g1y : g2y;
-      const localR = (0.06 + s.dist * 0.34) * minD * (1 - ease * 0.25);
-      const a = s.angle + elapsed * (0.9 + s.speed * 0.65) + s.dist * 2.4;
-      const px = originX + Math.cos(a) * localR;
-      const py = originY + Math.sin(a) * localR * 0.62;
-
-      ctx.fillStyle = s.arm === 0
-        ? `rgba(255, 224, 162, ${(s.alpha * 0.88).toFixed(3)})`
-        : `rgba(176, 214, 255, ${(s.alpha * 0.82).toFixed(3)})`;
-      ctx.beginPath();
-      ctx.arc(px, py, s.size * 0.9, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // 引力潮汐连接桥与坍缩光环
-    ctx.strokeStyle = `rgba(255, 218, 148, ${(0.22 + ease * 0.32).toFixed(3)})`;
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, Math.max(24, sep * 1.35 + 48), Math.max(14, (sep * 1.35 + 48) * 0.44), rot * 0.35, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  // 情境 2：拓星轨道测绘（经纬全息星球线框 + 双弧雷达扫频）
-  drawPioneerScenario(ctx, w, h, cx, cy, elapsed) {
-    const r = Math.min(w, h) * 0.26;
-    ctx.save();
-    ctx.translate(cx, cy);
-
-    // 淡星背景微移
-    for (const s of this.stars) {
-      const rr = (0.28 + s.dist * 0.68) * Math.hypot(cx, cy);
-      const a = s.angle + elapsed * 0.04 * s.speed;
-      ctx.fillStyle = s.warm
-        ? `rgba(255, 218, 152, ${(s.alpha * 0.5).toFixed(3)})`
-        : `rgba(204, 222, 252, ${(s.alpha * 0.42).toFixed(3)})`;
-      ctx.beginPath();
-      ctx.arc(Math.cos(a) * rr, Math.sin(a) * rr, s.size * 0.75, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // 旋转经线椭圆网格
-    ctx.strokeStyle = 'rgba(255, 210, 122, 0.14)';
-    ctx.lineWidth = 1;
-    for (let i = 0; i < 5; i += 1) {
-      const phase = ((elapsed * 0.32 + i / 5) % 1) * Math.PI;
-      const rx = Math.max(2, Math.abs(Math.cos(phase)) * r);
-      ctx.beginPath();
-      ctx.ellipse(0, 0, rx, r, -0.22, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    // 纬线环
-    for (const k of [-0.55, 0, 0.55]) {
-      const wy = k * r;
-      const wr = Math.sqrt(Math.max(0, r * r - wy * wy));
-      ctx.beginPath();
-      ctx.ellipse(0, wy, wr, wr * 0.24, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    // 雷达扫频光弧
-    const scanA = elapsed * 1.9;
-    ctx.strokeStyle = 'rgba(255, 224, 162, 0.52)';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 1.18, scanA, scanA + 0.85);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(130, 186, 255, 0.38)';
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 1.32, -scanA * 0.8, -scanA * 0.8 + 0.65);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  // 情境 3：新星/恒星点亮（四方星尘向中心聚拢并绽放金色晨曦）
-  drawIgniteScenario(ctx, w, h, cx, cy, maxR, elapsed, dt) {
-    const pulse = 0.82 + 0.18 * Math.sin(elapsed * 4.2);
-    const bloomR = Math.min(w, h) * (0.28 + Math.min(0.24, elapsed * 0.18)) * pulse;
-    const bloom = ctx.createRadialGradient(cx, cy, 4, cx, cy, bloomR);
-    bloom.addColorStop(0, 'rgba(255, 248, 224, 0.36)');
-    bloom.addColorStop(0.32, 'rgba(255, 210, 122, 0.24)');
-    bloom.addColorStop(0.7, 'rgba(217, 154, 43, 0.07)');
-    bloom.addColorStop(1, 'rgba(7, 8, 15, 0)');
-    ctx.fillStyle = bloom;
-    ctx.fillRect(0, 0, w, h);
-
-    // 星尘向中心汇聚点亮星核
-    for (const s of this.stars) {
-      s.dist -= dt * s.speed * 0.52;
-      if (s.dist < 0.03) {
-        s.dist = 0.82 + Math.random() * 0.25;
-        s.angle = Math.random() * Math.PI * 2;
-      }
-      const r = s.dist * maxR * 0.85;
-      const x = cx + Math.cos(s.angle) * r;
-      const y = cy + Math.sin(s.angle) * r;
-      const tx = cx + Math.cos(s.angle) * (r + 18 * s.dist);
-      const ty = cy + Math.sin(s.angle) * (r + 18 * s.dist);
-      ctx.strokeStyle = s.warm
-        ? `rgba(255, 224, 162, ${(s.alpha * 0.85).toFixed(3)})`
-        : `rgba(255, 240, 210, ${(s.alpha * 0.52).toFixed(3)})`;
-      ctx.lineWidth = s.size * 0.9;
-      ctx.beginPath();
-      ctx.moveTo(tx, ty);
-      ctx.lineTo(x, y);
-      ctx.stroke();
-    }
-  }
-
-  drawFrame(now) {
-    if (!this.active || !this.ctx) return;
-    const ctx = this.ctx;
-    const w = this.width;
-    const h = this.height;
-    const cx = w * 0.5;
-    const cy = h * 0.5;
-    const maxR = Math.hypot(cx, cy);
-    const dt = Math.min(0.05, Math.max(0.01, (now - (this.lastFrame || now)) / 1000));
-    this.lastFrame = now;
-    const elapsed = (now - this.startAt) / 1000;
-
-    ctx.clearRect(0, 0, w, h);
-
-    if (this.lightSurface) {
-      this.drawLightPortal(ctx, w, h, cx, cy, maxR, dt);
-      this.rafId = requestAnimationFrame((t) => this.drawFrame(t));
-      return;
-    }
-
-    // 深空宇宙底幕
-    const bg = ctx.createRadialGradient(cx, cy, 10, cx, cy, maxR);
-    if (this.mode === 'frontier') {
-      bg.addColorStop(0, '#0e1424');
-      bg.addColorStop(0.55, '#060811');
-      bg.addColorStop(1, '#020307');
-    } else if (this.mode === 'ignite') {
-      bg.addColorStop(0, '#191418');
-      bg.addColorStop(0.5, '#080912');
-      bg.addColorStop(1, '#030408');
-    } else {
-      bg.addColorStop(0, '#111628');
-      bg.addColorStop(0.52, '#07080f');
-      bg.addColorStop(1, '#030408');
-    }
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, w, h);
-
-    if (this.mode === 'fold') {
-      this.drawFoldScenario(ctx, w, h, cx, cy, elapsed);
-      this.rafId = requestAnimationFrame((t) => this.drawFrame(t));
-      return;
-    }
-    if (this.mode === 'pioneer') {
-      this.drawPioneerScenario(ctx, w, h, cx, cy, elapsed);
-      this.rafId = requestAnimationFrame((t) => this.drawFrame(t));
-      return;
-    }
-    if (this.mode === 'ignite') {
-      this.drawIgniteScenario(ctx, w, h, cx, cy, maxR, elapsed, dt);
-      this.rafId = requestAnimationFrame((t) => this.drawFrame(t));
-      return;
-    }
-
-    // warp / frontier / submap / dark-portal
-    const pulse = 0.88 + 0.12 * Math.sin(elapsed * 2.4);
-    const nebulaR = Math.min(w, h) * (this.mode === 'frontier' ? 0.46 : 0.4) * pulse;
-    const neb = ctx.createRadialGradient(cx, cy, 4, cx, cy, nebulaR);
-    neb.addColorStop(0, this.mode === 'frontier' ? 'rgba(255, 210, 122, 0.22)' : 'rgba(255, 210, 122, 0.15)');
-    neb.addColorStop(0.45, 'rgba(126, 172, 245, 0.08)');
-    neb.addColorStop(1, 'rgba(7, 8, 15, 0)');
-    ctx.fillStyle = neb;
-    ctx.fillRect(0, 0, w, h);
-
-    const speedFactor = this.mode === 'warp' ? 1.75 : this.mode === 'submap' ? 0.58 : this.mode === 'frontier' ? 0.3 : 0.46;
-    const streakFactor = this.mode === 'warp' ? 102 : this.mode === 'submap' ? 26 : this.mode === 'frontier' ? 9 : 20;
-
-    for (const s of this.stars) {
-      if (this.mode === 'frontier') {
-        s.angle += dt * (0.14 + s.speed * 0.09);
-        s.dist += dt * s.speed * speedFactor * 0.42;
+    if (this.pilotEl) this.pilotEl.textContent = userName;
+    if (this.clearanceEl) this.clearanceEl.textContent = clearance;
+    if (this.sectorEl) this.sectorEl.textContent = `${sectorName} · ${starCountStr}`;
+    if (this.airlockEl) {
+      if (locked) {
+        this.airlockEl.textContent = this.hatch === 'close'
+          ? 'LOCKED · 气密闭锁确认'
+          : 'GRANTED · 准予开启舱门';
       } else {
-        s.dist += dt * s.speed * speedFactor * (0.35 + s.dist * 1.2);
+        this.airlockEl.textContent = this.hatch === 'close'
+          ? 'SEALING · 气密核验中'
+          : 'VERIFYING · 授权校验中';
       }
-
-      if (s.dist > 1.12) {
-        s.dist = 0.03 + Math.random() * 0.1;
-        s.angle = Math.random() * Math.PI * 2;
-      }
-
-      const r = s.dist * maxR;
-      const x = cx + Math.cos(s.angle) * r;
-      const y = cy + Math.sin(s.angle) * r;
-      const streak = Math.max(2, s.dist * streakFactor);
-      const tx = cx + Math.cos(s.angle) * Math.max(0, r - streak);
-      const ty = cy + Math.sin(s.angle) * Math.max(0, r - streak);
-      const alpha = Math.min(0.95, s.alpha * (0.25 + s.dist * 0.95));
-
-      ctx.strokeStyle = s.warm
-        ? `rgba(255, 210, 122, ${alpha.toFixed(3)})`
-        : `rgba(218, 232, 255, ${(alpha * 0.85).toFixed(3)})`;
-      ctx.lineWidth = this.mode === 'warp' ? s.size * (0.85 + s.dist * 0.95) : s.size;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(tx, ty);
-      ctx.lineTo(x, y);
-      ctx.stroke();
     }
+  }
 
-    if (this.mode === 'frontier') {
-      for (let i = 0; i < 3; i += 1) {
-        const phase = (elapsed * 0.42 + i / 3) % 1;
-        const rr = 38 + phase * Math.min(w, h) * 0.42;
-        const a = (1 - phase) * 0.24;
-        ctx.strokeStyle = `rgba(255, 210, 122, ${a.toFixed(3)})`;
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.arc(cx, cy, rr, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    } else if (this.mode === 'submap') {
-      // 星门双环缓慢折跃
-      ctx.save();
-      ctx.translate(cx, cy);
-      for (let i = 0; i < 2; i += 1) {
-        const rr = Math.min(w, h) * (0.22 + i * 0.11);
-        ctx.rotate((i === 0 ? 1 : -1) * elapsed * 0.28);
-        ctx.strokeStyle = i === 0 ? 'rgba(255, 210, 122, 0.22)' : 'rgba(132, 186, 255, 0.18)';
-        ctx.setLineDash([12, 18]);
-        ctx.lineWidth = 1.1;
-        ctx.beginPath();
-        ctx.arc(0, 0, rr, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      ctx.restore();
+  setCopy({ kicker, title, sub } = {}) {
+    this.mount();
+    if (title != null && this.titleEl) this.titleEl.textContent = String(title).replace(/[…\.]+$/u, '');
+    if (kicker != null && this.kickerEl) this.kickerEl.textContent = kicker;
+    if (sub != null && this.subEl) {
+      this.subEl.textContent = sub;
+      this.subEl.hidden = !sub;
     }
+  }
 
-    this.rafId = requestAnimationFrame((t) => this.drawFrame(t));
+  renderProgress(pct) {
+    this.mount();
+    const clamped = Math.max(0, Math.min(100, pct));
+    this.progress = clamped;
+    if (this.ringEl) {
+      this.ringEl.style.strokeDashoffset = String(RING_C * (1 - clamped / 100));
+    }
+    if (this.starEl) {
+      const ang = (clamped / 100) * Math.PI * 2 - Math.PI / 2;
+      this.starEl.setAttribute('cx', (84 + RING_R * Math.cos(ang)).toFixed(2));
+      this.starEl.setAttribute('cy', (84 + RING_R * Math.sin(ang)).toFixed(2));
+    }
+    if (this.numEl) {
+      this.numEl.textContent = String(Math.round(clamped));
+    }
+    if (!this.customCopyLocked && this.stageSteps?.length) {
+      const idx = Math.min(
+        this.stageSteps.length - 1,
+        Math.floor((clamped / 100) * this.stageSteps.length),
+      );
+      const [zh, en] = this.stageSteps[idx];
+      if (this.titleEl) this.titleEl.textContent = zh;
+      if (this.kickerEl) this.kickerEl.textContent = en;
+    }
+  }
+
+  animateTo(target, durationMs = 260) {
+    cancelAnimationFrame(this.rafId);
+    const from = this.progress;
+    const start = performance.now();
+    return new Promise((resolve) => {
+      const tick = (now) => {
+        const k = durationMs <= 0 ? 1 : Math.min(1, (now - start) / durationMs);
+        const eased = 1 - Math.pow(1 - k, 2.2);
+        this.renderProgress(from + (target - from) * eased);
+        if (k < 1) {
+          this.rafId = requestAnimationFrame(tick);
+        } else {
+          resolve();
+        }
+      };
+      this.rafId = requestAnimationFrame(tick);
+    });
+  }
+
+  startRamp() {
+    clearInterval(this.rampTimer);
+    this.renderProgress(0);
+    let current = 0;
+    this.rampTimer = setInterval(() => {
+      if (current >= 90) return;
+      const step = current < 45 ? 10 : current < 75 ? 5.5 : 2.2;
+      current = Math.min(90, current + step);
+      this.animateTo(current, 115);
+    }, 115);
   }
 
   show({
     mode = 'portal',
-    kicker = 'NOOSPHERE',
-    title = '跃迁诸界…',
+    hatch = 'open',
+    kicker,
+    title,
     sub = '',
-    forceDark = true,
+    telemetry = null,
   } = {}) {
     this.mount();
-    this.mode = mode;
-    this.lightSurface = !forceDark && !isDarkTheme();
-    this.el.dataset.mode = mode;
-    this.el.dataset.surface = this.lightSurface ? 'light' : 'dark';
-    this.setCopy({ kicker, title, sub });
+    clearInterval(this.rampTimer);
+    cancelAnimationFrame(this.rafId);
 
+    this.hatch = hatch === 'close' ? 'close' : 'open';
+    const copyKey = this.hatch === 'close'
+      ? 'close'
+      : mode === 'enter'
+        ? 'enter'
+        : STAGE_COPY[mode]
+          ? mode
+          : 'default';
+    this.stageSteps = STAGE_COPY[copyKey];
+    this.customCopyLocked = false;
+    this._currentTelemetry = telemetry;
+
+    this.el.dataset.mode = mode;
+    this.el.dataset.hatch = this.hatch;
+    this.el.classList.remove(
+      'on',
+      'leaving',
+      'hud-stabilized',
+      'loader-dim',
+      'hatch-opening',
+      'hatch-closing',
+      'hatch-sealed',
+      'fade-out',
+    );
     this.el.hidden = false;
-    this.el.classList.remove('leaving');
+
+    this.applyTelemetry(telemetry, false);
+
+    const [firstZh, firstEn] = this.stageSteps[0];
+    this.setCopy({
+      title: firstZh,
+      kicker: firstEn,
+      sub: '',
+    });
+    if (title && copyKey === 'default') {
+      this.customCopyLocked = true;
+      this.setCopy({ title, kicker: kicker || firstEn, sub });
+    }
+
+    this.startRamp();
     void this.el.offsetWidth;
     this.el.classList.add('on');
-
-    if (!this.active && !REDUCE_MOTION.matches) {
-      this.active = true;
-      this.startAt = performance.now();
-      this.lastFrame = this.startAt;
-      this.resize();
-      window.addEventListener('resize', this.boundResize);
-      this.rafId = requestAnimationFrame((t) => this.drawFrame(t));
-    }
   }
 
-  hide() {
-    if (!this.el || this.el.hidden) return Promise.resolve();
-    this.el.classList.remove('on');
-    this.el.classList.add('leaving');
-    const waitMs = REDUCE_MOTION.matches ? 40 : 420;
-    return new Promise((resolve) => {
-      setTimeout(() => {
-        this.active = false;
-        cancelAnimationFrame(this.rafId);
-        window.removeEventListener('resize', this.boundResize);
-        this.el.classList.remove('leaving');
-        this.el.hidden = true;
-        resolve();
-      }, waitMs);
-    });
+  async hide({ onSealed } = {}) {
+    if (!this.el || this.el.hidden) return;
+    clearInterval(this.rampTimer);
+
+    if (REDUCE_MOTION.matches) {
+      cancelAnimationFrame(this.rafId);
+      if (typeof onSealed === 'function') await onSealed();
+      this.el.className = 'cosmic-transition';
+      this.el.hidden = true;
+      return;
+    }
+
+    // 1. 冲刺填满进度条至 100
+    const fillDur = Math.max(180, (100 - this.progress) * 5.6);
+    await this.animateTo(100, fillDur);
+
+    // 2. 进度转满 100：舱门状态栏立刻停止闪烁并保持稳定常亮！
+    this.applyTelemetry(this._currentTelemetry, true);
+    this.el.classList.add('hud-stabilized');
+    this.customCopyLocked = true;
+    if (this.hatch === 'close') {
+      this.setCopy({ title: '舱门闭锁', kicker: 'HATCH SEALING' });
+    } else {
+      this.setCopy({ title: '权限核验通过', kicker: 'OPENING OBSERVATION HATCH' });
+    }
+    await wait(380);
+
+    // 3. 中央进度条平滑渐暗消失（此时舱门上的状态栏保持稳定常亮）
+    this.el.classList.add('loader-dim');
+    await wait(320);
+
+    if (this.hatch === 'close') {
+      // 返回时：上下两扇飞船舱门带着稳定状态栏以 1.24s 慢速向中央合拢锁死
+      this.el.classList.add('hatch-closing');
+      await wait(1240);
+      this.el.classList.add('hatch-sealed');
+      if (typeof onSealed === 'function') {
+        await onSealed();
+      }
+      await wait(180);
+      this.el.classList.add('fade-out');
+      await wait(340);
+    } else {
+      // 进入星图时：上下两扇飞船舱门以 1.28s 慢速向两侧滑开，状态栏随舱门打开一同移出并消失
+      this.el.classList.add('hatch-opening');
+      await wait(1300);
+    }
+
+    this.el.className = 'cosmic-transition';
+    this.el.hidden = true;
   }
 
   async run(options, asyncTask) {
-    const minDurationMs = REDUCE_MOTION.matches ? 60 : (options?.minDurationMs ?? 620);
+    const hatch = options?.hatch === 'close' ? 'close' : 'open';
+    const minDurationMs = REDUCE_MOTION.matches ? 60 : (options?.minDurationMs ?? 960);
     const started = performance.now();
-    this.show(options);
+    this.show({ ...options, hatch });
+
+    if (hatch === 'close') {
+      const elapsed = performance.now() - started;
+      if (elapsed < minDurationMs) {
+        await wait(minDurationMs - elapsed);
+      }
+      let result;
+      await this.hide({
+        onSealed: async () => {
+          result = await asyncTask({
+            setStatus: () => {},
+          });
+        },
+      });
+      return result;
+    }
+
     try {
       const result = await asyncTask({
-        setStatus: (sub, title) => this.setCopy({ sub, ...(title ? { title } : {}) }),
+        setStatus: (sub) => {
+          if (sub && this.titleEl) {
+            this.customCopyLocked = true;
+            this.titleEl.textContent = String(sub).replace(/[…\.]+$/u, '');
+          }
+        },
       });
       const elapsed = performance.now() - started;
       if (elapsed < minDurationMs) {
-        await new Promise((r) => setTimeout(r, minDurationMs - elapsed));
+        await wait(minDurationMs - elapsed);
       }
-      return result;
-    } finally {
       await this.hide();
+      return result;
+    } catch (err) {
+      clearInterval(this.rampTimer);
+      cancelAnimationFrame(this.rafId);
+      if (this.el) {
+        this.el.className = 'cosmic-transition';
+        this.el.hidden = true;
+      }
+      throw err;
     }
   }
 
-  navigate(url, { mode = 'portal', kicker = 'NOOSPHERE', title = '往返星港…', sub = '' } = {}) {
+  navigate(url, { mode = 'portal', kicker = 'NOOSPHERE', title = '同步星港档案', sub = '' } = {}) {
     if (REDUCE_MOTION.matches) {
       location.href = url;
       return;
@@ -487,17 +447,16 @@ class CosmicTransitionDirector {
           kicker,
           title,
           sub,
-          forceDark: mode !== 'portal',
           at: Date.now(),
         }),
       );
     } catch {
       // ignore
     }
-    this.show({ mode, kicker, title, sub, forceDark: mode !== 'portal' });
+    this.show({ mode, hatch: 'close', kicker, title, sub });
     setTimeout(() => {
       location.href = url;
-    }, 340);
+    }, 480);
   }
 
   playArrivalIfPending() {
@@ -512,30 +471,17 @@ class CosmicTransitionDirector {
     if (!payload || Date.now() - Number(payload.at || 0) > 5000 || REDUCE_MOTION.matches) return;
 
     this.mount();
-    this.mode = payload.mode || 'portal';
-    this.lightSurface = !payload.forceDark && !isDarkTheme();
-    this.el.dataset.mode = this.mode;
-    this.el.dataset.surface = this.lightSurface ? 'light' : 'dark';
-    this.setCopy({
-      kicker: payload.kicker || 'NOOSPHERE',
-      title: payload.title || '抵达星域…',
-      sub: payload.sub || '',
-    });
-
+    this.hatch = 'open';
+    this.el.dataset.mode = payload.mode || 'portal';
+    this.el.dataset.hatch = 'open';
+    this.el.className = 'cosmic-transition on';
     this.el.hidden = false;
-    this.el.classList.add('on', 'instant');
-    this.active = true;
-    this.startAt = performance.now();
-    this.lastFrame = this.startAt;
-    this.resize();
-    window.addEventListener('resize', this.boundResize);
-    this.rafId = requestAnimationFrame((t) => this.drawFrame(t));
-
+    this.applyTelemetry(null, true);
+    this.renderProgress(100);
+    this.customCopyLocked = true;
+    this.setCopy({ title: '抵达星港', kicker: 'OPENING HATCH' });
     requestAnimationFrame(() => {
-      setTimeout(() => {
-        this.el.classList.remove('instant');
-        this.hide();
-      }, 240);
+      this.hide();
     });
   }
 }

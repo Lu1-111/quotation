@@ -4,13 +4,14 @@
    两套只换表面材质，版式、字号、间距共用。 */
 
 :root {
-  --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", STSong, SimSun, serif;
-  --font-sans: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Courier New", monospace;
+  --font-display: "Michroma", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif;
+  --font-serif: var(--font-sans);
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
-  --radius-s: 14px;
-  --radius-m: 22px;
-  --radius-l: 34px;
+  --radius-s: 0px;
+  --radius-m: 0px;
+  --radius-l: 0px;
   --ease: cubic-bezier(.22, 1, .36, 1);
 
   /* 白天 · Neumorphism */
@@ -20,7 +21,11 @@
   --text: #262c35;
   --text-2: #5b6674;
   --text-3: #8b95a3;
-  --line: rgba(56, 70, 90, .13);
+  --line: rgba(38, 44, 53, .16);
+  --line-hi: rgba(38, 44, 53, .34);
+  --starport-fill: rgba(38, 44, 53, .03);
+  --starport-fill-hi: rgba(38, 44, 53, .09);
+  --starport-corner: rgba(38, 44, 53, .65);
   --accent: #a97722;
   --accent-bright: #d99a2b;
   --danger: #b4452f;
@@ -49,7 +54,11 @@
   --text: #e8ecf4;
   --text-2: #a6b0c1;
   --text-3: #6d7789;
-  --line: rgba(255, 255, 255, .13);
+  --line: rgba(255, 255, 255, .11);
+  --line-hi: rgba(255, 255, 255, .24);
+  --starport-fill: rgba(255, 255, 255, .02);
+  --starport-fill-hi: rgba(255, 255, 255, .10);
+  --starport-corner: rgba(255, 255, 255, .82);
   --accent: #ffd27a;
   --accent-bright: #ffd27a;
   --danger: #d64a32;

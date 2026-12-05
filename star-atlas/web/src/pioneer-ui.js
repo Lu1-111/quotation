@@ -3,7 +3,7 @@
 // 阶段 2: 卫星扩展（搜索生成细分前置知识卫星，环绕在可拖拽 3D 星球周围，点击即可展开阅览）
 // 阶段 3: 星球探索（主文章完整站内阅读页 + 右侧「卫星检视」页签，随时点击展开卫星小窗）
 // 阶段 4: 星球开拓（回到 3D 星球检视页，点击「开拓」点亮星图中的对应星球）
-import { cosmicTransition } from './cosmic-transition.js?v=2';
+import { cosmicTransition } from './cosmic-transition.js?v=6';
 import { pickCosmicCopy } from './cosmic-copy.js?v=2';
 import { createPioneerPlanetViewer } from './pioneer-planet.js';
 import { createReaderChatPanel } from './reader-chat.js?v=2';

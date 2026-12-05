@@ -1,5 +1,5 @@
 // 独立数据工作台页面控制器（支持浏览器内知乎官方 OAuth 授权 + 工作台页面内扫码登录 + 实时多智能体管线）
-import { cosmicTransition } from './cosmic-transition.js?v=2';
+import { cosmicTransition } from './cosmic-transition.js?v=6';
 import { pickCosmicCopy } from './cosmic-copy.js?v=1';
 
 const $ = (id) => document.getElementById(id);

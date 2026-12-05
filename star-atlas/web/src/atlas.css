@@ -2840,7 +2840,7 @@ body:has(.pioneer-view:not([hidden]), .reader-modal:not([hidden])) .toast {
 .galaxy-eyebrow {
   margin: 0;
   color: #f4ede1;
-  font-family: "Songti SC", "Noto Serif CJK SC", "STSong", serif;
+  font-family: var(--font-sans);
   font-size: clamp(24px, 2.65vw, 40px);
   font-weight: 500;
   letter-spacing: .06em;

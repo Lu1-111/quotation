@@ -15,22 +15,22 @@ export const COMPANION_PERSONA = Object.freeze({
 const POOLS = {
   coverHero: [
     {
-      titleHtml: '思想落处，<br>皆成星辰。',
+      titleHtml: '思想落处<br>皆成星辰',
       lede: '漫游于你亲手点亮的认知深空，听见群星回响。',
       stage: '轻触星核，步入星海',
     },
     {
-      titleHtml: '万念流转，<br>聚作星河。',
+      titleHtml: '万念流转<br>聚作星河',
       lede: '每一次沉思与追问，都在暗夜深处燃起新的坐标。',
       stage: '凝望星核，启程远航',
     },
     {
-      titleHtml: '以阅历为轨，<br>织就无垠星穹。',
+      titleHtml: '以阅历为轨<br>织就无垠星穹',
       lede: '拨开未知暗雾，寻访属于你的真理群星。',
       stage: '轻点星核，推开星门',
     },
     {
-      titleHtml: '群星无声，<br>映照思想疆域。',
+      titleHtml: '群星无声<br>映照思想疆域',
       lede: '跨越光年与迷雾，让散落的洞见聚成永恒星系。',
       stage: '触碰中心星球，步入深空',
     },

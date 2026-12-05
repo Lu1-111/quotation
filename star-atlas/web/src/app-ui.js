@@ -9,9 +9,9 @@ import { createLiquidPlanet } from './planet-liquid.js?v=7';
 import { applyLiquidGlass } from './liquid-glass.js?v=2';
 import { createNodeCardFx } from './node-card-fx.js?v=35';
 import { createFogOverlay } from './fog-overlay.js?v=6';
-import { cosmicTransition } from './cosmic-transition.js?v=2';
-import { pickCosmicCopy } from './cosmic-copy.js?v=3';
-import { createPioneerController } from './pioneer-ui.js?v=4';
+import { cosmicTransition } from './cosmic-transition.js?v=6';
+import { pickCosmicCopy } from './cosmic-copy.js?v=4';
+import { createPioneerController } from './pioneer-ui.js?v=6';
 import { createReaderChatStore, createReaderChatPanel } from './reader-chat.js?v=3';
 import { createSelectionAskPopover } from './reader-selection.js?v=1';
 
@@ -2338,20 +2338,19 @@ async function openGalaxy({ skipBlackHole = false } = {}) {
     try {
       await cosmicTransition.run(
         {
-          mode: isExplore ? 'frontier' : 'warp',
-          ...pickCosmicCopy(isExplore ? 'frontier' : 'warp'),
-          minDurationMs: 920,
+          mode: isExplore ? 'frontier' : 'enter',
+          hatch: 'open',
+          minDurationMs: 960,
         },
         async ({ setStatus }) => {
-          // 先让转场开屏圆幕（450ms）以纯 60fps 完整展开，再执行 WebGL 着色器编译与资源预热
-          await new Promise((r) => setTimeout(r, 460));
-          // 在不透明转场幕布后挂载星图（跳过多余 clip-path 动画），暂不启动入场飞行
+          await new Promise((r) => setTimeout(r, 60));
+          // 在闭合的飞船舱门后挂载星图，暂不启动入场飞行
           beginGalaxyReveal({ noClip: true, autoStart: false });
-          // 分帧预热 WebGL 天幕、银河全景贴图、恒星与全部行星材质，彻底消除首次进入卡顿
+          // 分帧预热 WebGL 天幕、银河全景贴图、恒星与全部行星材质
           await ensureGalaxy().warmup?.({
             onProgress: (text) => setStatus(text),
           });
-          // 预热全部完成后再启动 60fps 入场运镜，让转场淡出瞬间无缝衔接丝滑推进
+          // 预热完成后启动星图渲染，待进度满 100 后舱门向两侧滑开直接揭晓
           ensureGalaxy().start();
           await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         },
@@ -2387,9 +2386,8 @@ async function closeGalaxy() {
   await cosmicTransition.run(
     {
       mode: 'portal',
-      ...pickCosmicCopy('portal'),
-      forceDark: false,
-      minDurationMs: 460,
+      hatch: 'close',
+      minDurationMs: 720,
     },
     async () => {
       if (galaxyScene) galaxyScene.stop();
@@ -3732,7 +3730,29 @@ function storyShow(index, fromCard = false, { preserveGlide = false, keepCardOpe
   if (storyEls.dock) storyEls.dock.hidden = false;
   storyEls.step.textContent = `${String(index + 1).padStart(2, '0')} / ${String(story.beats.length).padStart(2, '0')}`;
   storyEls.hint.textContent = story.paused ? '已暂停 · 点击继续' : '自动播放 · 点击推进';
-  if (storyEls.progress) storyEls.progress.style.width = `${((index + 1) / story.beats.length) * 100}%`;
+  if (storyEls.progress) {
+    const host = storyEls.progress.parentElement;
+    if (host && host.classList.contains('story-progress')) {
+      const total = Math.max(1, story.beats.length);
+      const count = Math.min(total, 16);
+      if (host.dataset.stepCount !== String(count)) {
+        host.dataset.stepCount = String(count);
+        host.querySelectorAll('.story-step-dot').forEach((n) => n.remove());
+        for (let k = 0; k < count; k++) {
+          const dot = document.createElement('i');
+          dot.className = 'story-step-dot';
+          host.appendChild(dot);
+        }
+      }
+      const activeIdx = Math.min(count - 1, Math.floor(((index + 1) / total) * count - 0.0001));
+      host.querySelectorAll('.story-step-dot').forEach((dot, k) => {
+        dot.classList.toggle('on', k === activeIdx);
+        dot.classList.toggle('past', k < activeIdx);
+      });
+    } else {
+      storyEls.progress.style.width = `${((index + 1) / story.beats.length) * 100}%`;
+    }
+  }
   storyRender(beat);
   storyApply(beat, { preserveGlide });
   if (!keepCardOpen && nodeCard) nodeCard.hidden = true;
@@ -4154,6 +4174,22 @@ document.addEventListener('keydown', (event) => {
 
 
 async function bootstrap() {
+  cosmicTransition.setTelemetryProvider(() => {
+    const acc = state.activeAccount;
+    const activeMap = getActiveSubMap(state.starMap);
+    const allPlanets = Array.isArray(state.starMap?.planets) ? state.starMap.planets.length : 0;
+    let sectorPlanets = allPlanets;
+    if (activeMap?.id) {
+      const slice = getScopedSubMapSlice(state.starMap, activeMap.id);
+      sectorPlanets = Array.isArray(slice?.planets) ? slice.planets.length : allPlanets;
+    }
+    return {
+      userName: acc?.nickname || acc?.id || 'PIONEER-01',
+      totalPlanets: allPlanets,
+      sectorPlanets,
+      sectorName: activeMap?.name || '可知星域',
+    };
+  });
   cosmicTransition.playArrivalIfPending();
   applyRotatingCoverCopy();
   selectionPopover = createSelectionAskPopover({

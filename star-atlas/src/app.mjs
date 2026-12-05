@@ -1396,6 +1396,22 @@ export async function createStarAtlasApp({
         return sendJson(res, 200, result);
       }
 
+      if (req.method === 'POST' && pathname === '/api/collection/password-verify') {
+        const body = await readJsonBody(req);
+        const result = await collector.submitPasswordVerification({
+          code: String(body?.code || '').trim(),
+        });
+        if (result.loggedIn) {
+          pushLog('数据采集', `账密验证码登录成功（${result.account?.nickname || '知乎'}）`);
+        }
+        return sendJson(res, 200, result);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/collection/password-resend') {
+        const result = await collector.resendPasswordVerification();
+        return sendJson(res, 200, result);
+      }
+
       if (req.method === 'GET' && pathname === '/api/collection/qr-state') {
         return sendJson(res, 200, await collector.getQrSnapshot());
       }

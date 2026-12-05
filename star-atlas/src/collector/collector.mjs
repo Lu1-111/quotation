@@ -139,6 +139,191 @@ export function createBrowserGateway(profileDirectory, channel = 'auto') {
       if (!context || !page || page.isClosed()) return { url: '', title: '' };
       return { url: page.url(), title: await page.title().catch(() => '') };
     },
+    async inspectVerificationState() {
+      if (!context || !page || page.isClosed()) {
+        return {
+          needsVerification: false,
+          canResend: false,
+          resendCooldownSeconds: 0,
+          hint: '',
+          pageError: '',
+          hasCaptcha: false,
+        };
+      }
+      return page.evaluate(() => {
+        const isVisible = (el) => {
+          if (!el) return false;
+          const style = window.getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+          const rect = el.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        };
+        const inputs = [...document.querySelectorAll('input')].filter(isVisible);
+        const codeInput = inputs.find((el) => {
+          const sig = `${el.name || ''} ${el.placeholder || ''} ${el.getAttribute('aria-label') || ''} ${el.autocomplete || ''}`;
+          return /digits|captcha|code|verify|验证码|动态码|one-time-code/i.test(sig);
+        }) || null;
+
+        const buttons = [...document.querySelectorAll('button, a, [role="button"]')].filter(isVisible);
+        const resendBtn = buttons.find((el) => {
+          const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+          return /获取.*验证码|发送.*验证码|重新获取|重新发送|重发|\d+\s*(?:秒后|s\b)/i.test(txt);
+        }) || null;
+
+        let resendCooldownSeconds = 0;
+        let canResend = false;
+        let resendText = '';
+        if (resendBtn) {
+          resendText = (resendBtn.textContent || '').replace(/\s+/g, ' ').trim();
+          const secMatch = resendText.match(/(\d{1,3})\s*(?:秒|s\b)/i);
+          if (secMatch) {
+            resendCooldownSeconds = Math.max(0, Number(secMatch[1]) || 0);
+          }
+          const isDisabled = Boolean(
+            resendBtn.disabled ||
+            resendBtn.getAttribute('aria-disabled') === 'true' ||
+            resendCooldownSeconds > 0,
+          );
+          canResend = !isDisabled;
+        }
+
+        const errNode = [...document.querySelectorAll('[class*="Error"], [class*="error"], [role="alert"], .SignFlow-error')]
+          .filter(isVisible)
+          .find((el) => {
+            const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
+            return t.length >= 2 && t.length <= 120;
+          });
+        const pageError = errNode ? (errNode.textContent || '').replace(/\s+/g, ' ').trim() : '';
+
+        const bodyText = (document.body?.innerText || '').slice(0, 2000);
+        const hasCaptcha = /滑动|拼图|点选|安全验证/.test(bodyText) && !codeInput;
+        const needsVerification = Boolean(codeInput || resendBtn);
+
+        let hint = '';
+        if (needsVerification) {
+          const maskedMatch = bodyText.match(/(?:已发送至|发送验证码至|手机号|邮箱)[^\n]{0,36}/);
+          hint = maskedMatch
+            ? maskedMatch[0].replace(/\s+/g, ' ').trim()
+            : '知乎需要安全验证码，请查看短信或邮箱并填写验证码。';
+        }
+
+        return {
+          needsVerification,
+          canResend,
+          resendCooldownSeconds,
+          resendText,
+          hint,
+          pageError,
+          hasCaptcha,
+        };
+      }).catch(() => ({
+        needsVerification: false,
+        canResend: false,
+        resendCooldownSeconds: 0,
+        resendText: '',
+        hint: '',
+        pageError: '',
+        hasCaptcha: false,
+      }));
+    },
+    async clickResendVerification() {
+      if (!context || !page || page.isClosed()) {
+        throw new HistoryError('验证会话已关闭，请重新提交账号和密码。', 409);
+      }
+      const before = await this.inspectVerificationState();
+      if (!before.needsVerification) {
+        throw new HistoryError('当前页面未处于验证码校验状态，请重新登录。', 409);
+      }
+      if (before.resendCooldownSeconds > 0) {
+        return {
+          resent: false,
+          resendCooldownSeconds: before.resendCooldownSeconds,
+          hint: before.hint,
+          pageError: before.pageError,
+        };
+      }
+      const clicked = await page.evaluate(() => {
+        const isVisible = (el) => {
+          if (!el) return false;
+          const style = window.getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+          const rect = el.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        };
+        const buttons = [...document.querySelectorAll('button, a, [role="button"]')].filter(isVisible);
+        const btn = buttons.find((el) => {
+          const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+          return /获取.*验证码|发送.*验证码|重新获取|重新发送|重发/i.test(txt) && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+        });
+        if (!btn) return false;
+        btn.click();
+        return true;
+      }).catch(() => false);
+
+      await page.waitForTimeout(1200);
+      const after = await this.inspectVerificationState();
+      const cooldown = after.resendCooldownSeconds > 0 ? after.resendCooldownSeconds : (clicked ? 60 : 0);
+      return {
+        resent: Boolean(clicked),
+        resendCooldownSeconds: cooldown,
+        hint: after.hint,
+        pageError: after.pageError,
+      };
+    },
+    async submitVerificationCode({ code }) {
+      if (!context || !page || page.isClosed()) {
+        throw new HistoryError('验证会话已关闭，请重新提交账号和密码。', 409);
+      }
+      const cleanCode = String(code || '').trim();
+      if (!cleanCode) throw new HistoryError('请填写验证码。', 400);
+
+      const filled = await page.evaluate((value) => {
+        const isVisible = (el) => {
+          if (!el) return false;
+          const style = window.getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+          const rect = el.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        };
+        const inputs = [...document.querySelectorAll('input')].filter(isVisible);
+        const codeInput = inputs.find((el) => {
+          const sig = `${el.name || ''} ${el.placeholder || ''} ${el.getAttribute('aria-label') || ''} ${el.autocomplete || ''}`;
+          return /digits|captcha|code|verify|验证码|动态码|one-time-code/i.test(sig);
+        });
+        if (!codeInput) return false;
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+        if (setter) setter.call(codeInput, value);
+        else codeInput.value = value;
+        codeInput.dispatchEvent(new Event('input', { bubbles: true }));
+        codeInput.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      }, cleanCode).catch(() => false);
+
+      if (!filled) {
+        // 兜底使用 Playwright locator 填写
+        const loc = page.locator('input[name="digits"], input[name="captcha"], input[placeholder*="验证码"], input[autocomplete="one-time-code"]').first();
+        await loc.waitFor({ state: 'visible', timeout: 5000 });
+        await loc.fill(cleanCode);
+      }
+
+      await page.waitForTimeout(250);
+      await page.evaluate(() => {
+        const isVisible = (el) => {
+          if (!el) return false;
+          const style = window.getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+          const rect = el.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        };
+        const buttons = [...document.querySelectorAll('button')].filter(isVisible);
+        const submit = buttons.find((btn) => /^(?:确定|确认|验证|提交|登\s*录|下一步|验证并登录)$/.test((btn.textContent || '').trim()))
+          || buttons.find((btn) => /确定|验证|提交|登\s*录/.test((btn.textContent || '').trim()) && !/获取|发送|重发/.test(btn.textContent || ''));
+        if (submit) submit.click();
+      }).catch(() => {});
+
+      await page.waitForTimeout(3500);
+      return this.inspectVerificationState();
+    },
     async loginWithPassword({ account, password }) {
       if (!context || !page || page.isClosed()) {
         throw new HistoryError('浏览器会话未打开。', 409);
@@ -163,8 +348,22 @@ export function createBrowserGateway(profileDirectory, channel = 'auto') {
         const login = buttons.find((btn) => /登\s*录/.test(btn.textContent || ''));
         if (login) login.click();
       }).catch(() => {});
-      await page.waitForTimeout(6500);
-      return true;
+      await page.waitForTimeout(4500);
+      let state = await this.inspectVerificationState();
+      // 若知乎弹出二次安全校验且发送按钮尚未自动触发，则主动触发一次发送并读取实际倒计时
+      if (state.needsVerification && state.canResend && state.resendCooldownSeconds === 0 && /获取|发送/.test(state.resendText || '')) {
+        const sent = await this.clickResendVerification().catch(() => null);
+        if (sent) {
+          state = {
+            ...state,
+            resendCooldownSeconds: sent.resendCooldownSeconds || 60,
+            canResend: (sent.resendCooldownSeconds || 60) <= 0,
+            hint: sent.hint || state.hint,
+            pageError: sent.pageError || state.pageError,
+          };
+        }
+      }
+      return state;
     },
     async request(requestPath, { optional = false, timeoutMs = 8000 } = {}) {
       if (!context || !page || page.isClosed()) {
@@ -546,6 +745,8 @@ export function createCollectorService({
   let activeJob = null;
   let openingLogin = false;
   let waitingLogin = false;
+  let pendingVerification = false;
+  let verificationResendUntil = 0;
   let loginPollTimer = null;
   let boundAccount = null;
   let lastAccountKey = null;
@@ -844,6 +1045,9 @@ export function createCollectorService({
     }
     stopLoginPoller();
     boundAccount = null;
+    waitingLogin = false;
+    pendingVerification = false;
+    verificationResendUntil = 0;
     lastAccountKey = null;
     lastError = null;
     demoRound = 0;
@@ -878,10 +1082,22 @@ export function createCollectorService({
     cachedDatasets = { history: [], likes: [], collections: [] };
   }
 
+  function remainingResendSeconds(detectedSeconds = 0) {
+    const tracked = Math.max(0, Math.ceil((verificationResendUntil - Date.now()) / 1000));
+    const measured = Math.max(0, Math.round(Number(detectedSeconds) || 0));
+    const effective = Math.max(tracked, measured);
+    if (measured > tracked) {
+      verificationResendUntil = Date.now() + measured * 1000;
+    }
+    return effective;
+  }
+
   async function startPasswordLogin({ account, password } = {}) {
     if (activeJob) throw new HistoryError('正在同步中，请稍后再发起登录。', 409);
     if (!account || !password) throw new HistoryError('请填写知乎账号和密码。', 400);
     openingLogin = true;
+    pendingVerification = false;
+    verificationResendUntil = 0;
     lastError = null;
     try {
       await gateway.open({ headless: true });
@@ -891,22 +1107,113 @@ export function createCollectorService({
         stopLoginPoller();
         await notifyAccountResolved(already, 'zhihu');
         onLoginState?.({ state: 'logged_in', account: already });
-        return { loggedIn: true, account: already };
+        return { loggedIn: true, account: already, needsVerification: false, resendCooldownSeconds: 0 };
       } catch {
         // 未登录，继续走账号密码
       }
-      await gateway.loginWithPassword({ account, password });
+      const challenge = await gateway.loginWithPassword({ account, password });
       try {
         const accountInfo = await fetchAccount(gateway);
         boundAccount = accountInfo;
+        pendingVerification = false;
+        verificationResendUntil = 0;
         stopLoginPoller();
         await notifyAccountResolved(accountInfo, 'zhihu');
         onLoginState?.({ state: 'logged_in', account: accountInfo });
-        return { loggedIn: true, account: accountInfo };
+        return { loggedIn: true, account: accountInfo, needsVerification: false, resendCooldownSeconds: 0 };
       } catch {
-        lastError = '账号密码登录未完成：知乎可能要求验证码或短信验证，请改用扫码登录。';
-        return { loggedIn: false, waitingLogin: false, error: lastError };
+        if (challenge?.needsVerification) {
+          pendingVerification = true;
+          const initialCooldown = challenge.resendCooldownSeconds > 0 ? challenge.resendCooldownSeconds : 60;
+          verificationResendUntil = Date.now() + initialCooldown * 1000;
+          return {
+            loggedIn: false,
+            waitingLogin: true,
+            needsVerification: true,
+            verificationHint: challenge.hint || '知乎要求安全验证码，请查看短信或邮箱并输入验证码。',
+            resendCooldownSeconds: remainingResendSeconds(initialCooldown),
+            error: challenge.pageError || null,
+          };
+        }
+        if (challenge?.hasCaptcha) {
+          lastError = '知乎触发了图形或滑块安全验证，请改用扫码登录。';
+          return { loggedIn: false, waitingLogin: false, needsVerification: false, resendCooldownSeconds: 0, error: lastError };
+        }
+        lastError = challenge?.pageError || '账号或密码不正确，或知乎要求额外安全验证，请核对后重试或改用扫码登录。';
+        return { loggedIn: false, waitingLogin: false, needsVerification: false, resendCooldownSeconds: 0, error: lastError };
       }
+    } finally {
+      openingLogin = false;
+    }
+  }
+
+  async function submitPasswordVerification({ code } = {}) {
+    if (activeJob) throw new HistoryError('正在同步中，请稍后再试。', 409);
+    const cleanCode = String(code || '').trim();
+    if (!cleanCode) throw new HistoryError('请输入收到的验证码。', 400);
+    if (!pendingVerification && !gateway.active) {
+      throw new HistoryError('当前没有待验证的登录会话，请重新提交账号和密码。', 409);
+    }
+    openingLogin = true;
+    lastError = null;
+    try {
+      const challenge = await gateway.submitVerificationCode({ code: cleanCode });
+      try {
+        const accountInfo = await fetchAccount(gateway);
+        boundAccount = accountInfo;
+        pendingVerification = false;
+        verificationResendUntil = 0;
+        stopLoginPoller();
+        await notifyAccountResolved(accountInfo, 'zhihu');
+        onLoginState?.({ state: 'logged_in', account: accountInfo });
+        return { loggedIn: true, account: accountInfo, needsVerification: false, resendCooldownSeconds: 0 };
+      } catch {
+        const stillNeeds = Boolean(challenge?.needsVerification ?? pendingVerification);
+        pendingVerification = stillNeeds;
+        const cooldown = remainingResendSeconds(challenge?.resendCooldownSeconds || 0);
+        lastError = challenge?.pageError || '验证码校验未通过或已过期，请重新核对或等待后重新发送。';
+        return {
+          loggedIn: false,
+          waitingLogin: stillNeeds,
+          needsVerification: stillNeeds,
+          verificationHint: challenge?.hint || '请核对验证码后重新提交。',
+          resendCooldownSeconds: cooldown,
+          error: lastError,
+        };
+      }
+    } finally {
+      openingLogin = false;
+    }
+  }
+
+  async function resendPasswordVerification() {
+    if (activeJob) throw new HistoryError('正在同步中，请稍后再试。', 409);
+    if (!pendingVerification && !gateway.active) {
+      throw new HistoryError('当前没有待验证的登录会话，请重新提交账号和密码。', 409);
+    }
+    const left = remainingResendSeconds(0);
+    if (left > 0) {
+      return {
+        ok: false,
+        resent: false,
+        resendCooldownSeconds: left,
+        error: `发送过于频繁，请 ${left} 秒后再重新发送。`,
+      };
+    }
+    openingLogin = true;
+    try {
+      const result = await gateway.clickResendVerification();
+      const cooldown = remainingResendSeconds(result?.resendCooldownSeconds || (result?.resent ? 60 : 0));
+      if (result?.resent && cooldown > 0) {
+        verificationResendUntil = Date.now() + cooldown * 1000;
+      }
+      return {
+        ok: Boolean(result?.resent),
+        resent: Boolean(result?.resent),
+        resendCooldownSeconds: cooldown,
+        verificationHint: result?.hint || '验证码已重新发送，请注意查收。',
+        error: result?.resent ? null : (result?.pageError || (cooldown > 0 ? `请 ${cooldown} 秒后再重新发送。` : '当前页面暂不支持重发，请返回重试。')),
+      };
     } finally {
       openingLogin = false;
     }
@@ -1042,6 +1349,8 @@ export function createCollectorService({
     openLoginWindow,
     startQrLogin,
     startPasswordLogin,
+    submitPasswordVerification,
+    resendPasswordVerification,
     getQrSnapshot,
     logout,
     syncFromOAuthRecords,

@@ -16,7 +16,7 @@
   } catch (e) {}
 </script>
 <link rel="stylesheet" href="./src/theme.css?v=14">
-<link rel="stylesheet" href="./src/cover.css?v=71">
+<link rel="stylesheet" href="./src/cover.css?v=74">
 <link rel="stylesheet" href="./src/atlas.css?v=15">
 <link rel="stylesheet" href="./src/companion.css?v=1">
 <link rel="stylesheet" href="./src/glass.css?v=28">
@@ -55,36 +55,78 @@
 </section>
 
 <section class="auth-gate" id="authGate" hidden>
-  <div class="auth-hero">
-    <p class="auth-hero-kicker">NOOSPHERE · 观测航站</p>
-    <h1 class="auth-hero-brand">可知星域</h1>
-    <p class="auth-hero-tagline">把读过的内容<br>变成一张会生长的星图</p>
-    <ul class="auth-hero-points">
-      <li>自动同步知乎阅读记录</li>
-      <li>AI 生成你的知识画像</li>
-      <li>每篇文章，变成一颗星</li>
-    </ul>
-  </div>
-  <div class="auth-panel">
-    <p class="auth-panel-kicker">观测航站 · 登录</p>
-    <h2 class="auth-title">先登录，再进入你的星域</h2>
-    <p class="auth-sub">登录后自动同步浏览记录，生成画像与专属星图。</p>
-    <div class="auth-tabs" role="tablist">
-      <button class="auth-tab on" id="authTabQr" type="button">扫码登录</button>
-      <button class="auth-tab" id="authTabPassword" type="button">账号密码</button>
+  <div class="auth-ambient-orbit" aria-hidden="true"></div>
+  <div class="auth-panel lg lg--panel">
+    <header class="auth-head">
+      <p class="auth-panel-kicker">NOOSPHERE · SIGN IN</p>
+      <h2 class="auth-title">连接知乎</h2>
+      <p class="auth-sub">同步阅读足迹，生成你的专属知识星图</p>
+    </header>
+    <div class="auth-tabs" role="tablist" aria-label="登录方式">
+      <button class="auth-tab on" id="authTabQr" type="button" role="tab" aria-selected="true">扫码登录</button>
+      <button class="auth-tab" id="authTabPassword" type="button" role="tab" aria-selected="false">账号密码</button>
     </div>
-    <button class="auth-temp" id="authDemo" type="button">临时体验（演示数据，不用登录）</button>
     <div class="auth-pane" id="authPaneQr">
-      <div class="auth-qr-box" id="authQrBox"><span>点击下方按钮获取知乎二维码</span></div>
-      <button class="auth-primary" id="authQrStart" type="button">获取二维码</button>
+      <div class="auth-qr-box" id="authQrBox"><span>点击下方获取知乎二维码</span></div>
+      <button class="auth-primary lg" id="authQrStart" type="button">获取二维码</button>
     </div>
-    <form class="auth-pane" id="authPanePassword" hidden>
-      <label>知乎账号<input id="authAccount" autocomplete="username" placeholder="手机号 / 邮箱"></label>
-      <label>密码<input id="authPassword" type="password" autocomplete="current-password" placeholder="知乎密码"></label>
-      <button class="auth-primary" type="submit">登录</button>
+    <form class="auth-pane" id="authPanePassword" hidden novalidate>
+      <div class="auth-cred-fields" id="authCredFields">
+        <label class="auth-field"><span>知乎账号</span><input id="authAccount" autocomplete="username" placeholder="手机号 / 邮箱"></label>
+        <label class="auth-field"><span>密码</span><input id="authPassword" type="password" autocomplete="current-password" placeholder="知乎登录密码"></label>
+      </div>
+      <div class="auth-verify-box" id="authVerifyBox" hidden>
+        <p class="auth-verify-hint" id="authVerifyHint">知乎需要安全验证码，请查看短信或邮箱并输入验证码。</p>
+        <label class="auth-field">
+          <span>验证码</span>
+          <div class="auth-verify-row">
+            <input id="authVerifyCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="请输入验证码">
+            <button class="auth-resend-btn" id="authResendBtn" type="button">重新发送</button>
+          </div>
+        </label>
+        <button class="auth-back-link" id="authVerifyBack" type="button">← 返回修改账号密码</button>
+      </div>
+      <button class="auth-primary lg" id="authPasswordSubmit" type="submit">登录</button>
     </form>
-    <p class="auth-status" id="authStatus"></p>
+    <p class="auth-status" id="authStatus" role="status" aria-live="polite"></p>
+    <div class="auth-foot">
+      <button class="auth-temp" id="authDemo" type="button">暂不登录，使用演示数据体验</button>
+    </div>
   </div>
+</section>
+
+<!-- 登录后首次进入未配置 API 时的原页液态玻璃配置弹窗 -->
+<div class="api-gate-backdrop" id="apiGateBackdrop" hidden></div>
+<section class="api-gate-modal lg lg--panel" id="apiGateModal" role="dialog" aria-modal="true" aria-labelledby="apiGateTitle" hidden>
+  <p class="api-gate-kicker">NOOSPHERE · 神经核心初始化</p>
+  <h2 class="api-gate-title" id="apiGateTitle">请先配置大模型 API</h2>
+  <p class="api-gate-sub" id="apiGateSub">登录后需先完成大模型 API 配置，以便用云端模型提炼知识星图、生成星史与启用伴读。后续也可随时在顶部「状态」页修改。</p>
+  <form class="api-gate-form" id="apiGateForm" novalidate>
+    <label class="api-gate-field">
+      <span>API Base URL</span>
+      <input id="apiGateBaseUrl" type="url" autocomplete="off" spellcheck="false" placeholder="例如 https://api.deepseek.com/v1" required>
+    </label>
+    <label class="api-gate-field">
+      <span>模型名称（Model）</span>
+      <input id="apiGateModel" type="text" autocomplete="off" spellcheck="false" placeholder="例如 deepseek-chat" required>
+    </label>
+    <label class="api-gate-field">
+      <span>API Key</span>
+      <input id="apiGateKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="请输入大模型 API Key（本地服务可留空）">
+    </label>
+    <details class="api-gate-more">
+      <summary>高级选项：知乎搜索密钥（可选）</summary>
+      <label class="api-gate-field">
+        <span>ZHIHU_ACCESS_SECRET</span>
+        <input id="apiGateZhihuSecret" type="password" autocomplete="new-password" spellcheck="false" placeholder="可选：配置后优先走知乎官方搜索接口">
+      </label>
+    </details>
+    <p class="api-gate-status" id="apiGateStatus" role="status" aria-live="polite"></p>
+    <div class="api-gate-actions">
+      <button class="api-gate-btn" id="apiGateTestBtn" type="button">测试连通性</button>
+      <button class="api-gate-btn primary" id="apiGateSubmitBtn" type="submit">保存并继续 →</button>
+    </div>
+  </form>
 </section>
 
 
@@ -534,6 +576,6 @@
   <div class="beam-popover" id="readerSelectionPopover" hidden></div>
 </section>
 
-<script type="module" src="./src/app-ui.js?v=146"></script>
+<script type="module" src="./src/app-ui.js?v=148"></script>
 </body>
 </html>

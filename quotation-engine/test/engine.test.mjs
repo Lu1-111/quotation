@@ -24,8 +24,8 @@ import {
   brightness as frontendBrightness,
   collapseAfter as frontendCollapseAfter,
   computeGraph as frontendComputeGraph,
-} from '../../frontend-design/web/src/starfield.js';
-import { graph as frontendCaseGraph } from '../../frontend-design/web/src/quotation-case.js';
+} from '../../frontend-design/archive/2026-11-28-web/src/starfield.js';
+import { graph as frontendCaseGraph } from '../../frontend-design/archive/2026-11-28-web/src/quotation-case.js';
 import {
   ASSESSMENTS as protocolAssessments,
   PROTOCOL_VERSION as backendProtocolVersion,
@@ -456,7 +456,7 @@ test('同图多改写对比（compareStatementsOnGraph）与图版本演进后�
   }
 });
 
-test('与 frontend-design/web/src/starfield.js 及 agent/protocol.mjs 保持严格一致', () => {
+test('与归档前端 starfield.js 及 agent/protocol.mjs 保持严格一致', () => {
   assert.equal(PROTOCOL_VERSION, backendProtocolVersion);
   assert.deepEqual(ASSESSMENTS, protocolAssessments);
   assert.equal(RATE_INTERPRETATION_NOTE, protocolInterpretationNote);

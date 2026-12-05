@@ -1990,12 +1990,25 @@ function authRenderQr(url) {
   if (!url) { box.innerHTML = '<span>二维码加载失败，请点击下方按钮重试。</span>'; return; }
   box.innerHTML = `<img src="${url}" alt="知乎登录二维码"><span>请用知乎 App 扫码，并在手机上确认登录</span>`;
 }
+async function authCheckOAuth() {
+  const btn = $('authOAuth');
+  if (!btn) return;
+  try {
+    const status = await api('/auth/zhihu/status');
+    btn.hidden = !status?.configured;
+    btn.dataset.configured = status?.configured ? '1' : '0';
+    if (status?.configured) btn.textContent = '使用知乎官方授权登录';
+  } catch {
+    btn.hidden = true;
+  }
+}
 function showAuthGate() {
   const gate = $('authGate');
   if (!gate) return;
   gate.hidden = false;
   document.body.classList.add('auth-locked');
   authSetStatus('');
+  void authCheckOAuth();
 }
 function hideAuthGate() {
   authExitVerifyMode();
@@ -2298,6 +2311,7 @@ function bindAuthGate() {
     if ($('authPaneQr')) $('authPaneQr').hidden = true;
   });
   $('authQrStart')?.addEventListener('click', authStartQr);
+  $('authOAuth')?.addEventListener('click', () => { location.href = '/auth/zhihu/start'; });
   $('authDemo')?.addEventListener('click', authDemoLogin);
   $('authResendBtn')?.addEventListener('click', authResendCode);
   $('authVerifyBack')?.addEventListener('click', () => {

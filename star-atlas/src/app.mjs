@@ -1070,6 +1070,11 @@ export async function createStarAtlasApp({
         return sendJson(res, 200, await llmConfigStore.getPublicConfig());
       }
 
+      if (req.method === 'POST' && llmConfigStore.managed
+        && (pathname === '/api/settings' || pathname === '/api/settings/test')) {
+        return sendJson(res, 403, { ok: false, error: '大模型配置由服务端统一管理。' });
+      }
+
       if (req.method === 'POST' && pathname === '/api/settings') {
         const body = await readJsonBody(req);
         const saved = await llmConfigStore.saveConfig(body);

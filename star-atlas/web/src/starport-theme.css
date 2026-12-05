@@ -38,9 +38,7 @@
 .story-notice-modal:active,
 .story-notice-modal.on:active,
 .explore-modal,
-.explore-modal:active,
-.api-gate-modal,
-.api-gate-modal:active {
+.explore-modal:active {
   transform: translate(-50%, -50%) !important;
 }
 
@@ -69,7 +67,6 @@
 .ks-explore-bar,
 .node-card-foot,
 .fold-confirm-actions,
-.api-gate-actions,
 .story-notice-actions,
 .reader-topbar-left,
 .reader-topbar-right,
@@ -91,10 +88,8 @@
    ========================================================= */
 .brand-en,
 .galaxy-label,
-.intro-kicker,
 .auth-panel-kicker,
 .auth-kicker,
-.api-gate-kicker,
 .explore-kicker,
 .node-card-kicker,
 .cosmic-kicker,
@@ -112,9 +107,7 @@
 }
 
 .brand-cn,
-.intro-brand,
 .auth-title,
-.api-gate-title,
 .explore-title,
 .node-card-title,
 .node-card-name,
@@ -149,9 +142,7 @@
   margin-inline: auto !important;
 }
 
-.intro-tagline,
 .auth-sub,
-.api-gate-sub,
 .explore-sub,
 .warp-block-text,
 .node-card-summary {
@@ -164,7 +155,6 @@
    2. 弹窗与卡片面板（严格保留原 fixed / absolute 定位，不改 position！）
    ========================================================= */
 .auth-panel,
-.api-gate-modal,
 .explore-modal,
 .story-notice-modal,
 .reader-modal,
@@ -201,7 +191,6 @@
 }
 
 :root[data-theme="dark"] .auth-panel,
-:root[data-theme="dark"] .api-gate-modal,
 :root[data-theme="dark"] .explore-modal,
 :root[data-theme="dark"] .story-notice-modal,
 :root[data-theme="dark"] .psat-popup,
@@ -234,7 +223,6 @@
 
 /* 大模态面板对角 L 形角标（注意：绝不改这些面板的 position，也绝不碰 .node-card 的伪元素） */
 .auth-panel::before,
-.api-gate-modal::before,
 .explore-modal::before,
 .story-notice-modal::before,
 .wb-card::before {
@@ -251,7 +239,6 @@
 }
 
 .auth-panel::after,
-.api-gate-modal::after,
 .explore-modal::after,
 .story-notice-modal::after,
 .wb-card::after {
@@ -336,8 +323,7 @@
 }
 
 /* 保留固定/绝对定位的独立按钮原有的定位！ */
-.galaxy-back.sp-opt,
-.intro-skip.sp-opt {
+.galaxy-back.sp-opt {
   position: fixed !important;
 }
 .galaxy .galaxy-back.sp-opt {
@@ -523,7 +509,6 @@
 /* =========================================================
    4. Tabs、小徽章、关闭方钮与输入框
    ========================================================= */
-.auth-tabs,
 .frontier-tabs-bar,
 .drawer-tabs,
 .rc-side-tabs {
@@ -535,7 +520,6 @@
   box-shadow: none !important;
 }
 
-.auth-tab,
 .frontier-tab,
 .drawer-tab,
 .rc-side-tab {
@@ -552,14 +536,12 @@
   letter-spacing: .14em;
 }
 
-.auth-tab:last-child,
 .frontier-tab:last-child,
 .drawer-tab:last-child,
 .rc-side-tab:last-child {
   border-right: 0 !important;
 }
 
-.auth-tab::before,
 .frontier-tab::before,
 .drawer-tab::before,
 .rc-side-tab::before {
@@ -570,7 +552,6 @@
   flex-shrink: 0;
 }
 
-.auth-tab.on,
 .frontier-tab.active,
 .drawer-tab.active,
 .rc-side-tab.active {
@@ -578,7 +559,6 @@
   color: var(--text) !important;
 }
 
-.auth-tab.on::before,
 .frontier-tab.active::before,
 .drawer-tab.active::before,
 .rc-side-tab.active::before {
@@ -648,8 +628,6 @@
 }
 
 /* 输入框 */
-.auth-field input,
-.api-gate-field input,
 .frontier-input,
 .drawer-panel input,
 .drawer-panel select,
@@ -659,8 +637,6 @@
   background: var(--starport-fill) !important;
 }
 
-.auth-field input:focus,
-.api-gate-field input:focus,
 .frontier-input:focus,
 .drawer-panel input:focus,
 .drawer-panel select:focus,

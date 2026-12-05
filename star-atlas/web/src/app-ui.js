@@ -1663,314 +1663,10 @@ function handleLoggedOutState({ notify = true } = {}) {
   showAuthGate();
 }
 
-let introRaf = 0;
-let introRunning = false;
-function introStopCanvas() {
-  introRunning = false;
-  if (introRaf) { cancelAnimationFrame(introRaf); introRaf = 0; }
-}
-function introStartCanvas() {
-  const canvas = $('introCanvas');
-  if (!canvas || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const width = innerWidth; const height = innerHeight;
-  canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr);
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const stars = Array.from({ length: 260 }, () => ({
-    a: Math.random() * Math.PI * 2,
-    r: 60 + Math.pow(Math.random(), 0.7) * Math.min(width, height) * 0.55,
-    size: 0.6 + Math.random() * 2.2,
-    warm: Math.random() < 0.42,
-    speed: 0.06 + Math.random() * 0.16,
-    wobble: Math.random() * Math.PI * 2,
-  }));
-  const trails = Array.from({ length: 4 }, () => ({
-    a: Math.random() * Math.PI * 2,
-    r: 150 + Math.random() * 380,
-    phase: Math.random() * 6,
-  }));
-  const start = performance.now();
-  const cx = width * 0.5; const cy = height * 0.48;
-  introRunning = true;
-  const frame = (now) => {
-    if (!introRunning) return;
-    const t = (now - start) / 1000;
-    ctx.clearRect(0, 0, width, height);
-    // core light
-    const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.min(width, height) * 0.42);
-    core.addColorStop(0, 'rgba(255,236,196,.20)');
-    core.addColorStop(0.22, 'rgba(255,206,132,.08)');
-    core.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = core; ctx.fillRect(0, 0, width, height);
-    // orbiting stars
-    for (const star of stars) {
-      const angle = star.a + t * star.speed;
-      const pull = t < 1.05
-        ? 1 - 0.92 * Math.pow(Math.min(1, t / 1.05), 2)
-        : 0.08 + 0.92 * Math.min(1, (t - 1.05) / 2.2);
-      const r = star.r * pull * (1 + 0.018 * Math.sin(t * 0.7 + star.wobble));
-      const x = cx + Math.cos(angle) * r;
-      const y = cy + Math.sin(angle) * r * 0.52;
-      const alpha = 0.25 + 0.65 * (0.5 + 0.5 * Math.sin(t * 1.2 + star.wobble));
-      ctx.beginPath();
-      ctx.fillStyle = star.warm ? `rgba(255,214,150,${alpha})` : `rgba(210,228,255,${alpha * 0.8})`;
-      ctx.arc(x, y, star.size, 0, Math.PI * 2); ctx.fill();
-    }
-    // constellation lines between brightest ring stars
-    if (t > 0.9 && t < 3.8) {
-      const visible = stars.slice(0, 9).map((star) => {
-        const angle = star.a + t * star.speed;
-        const pull = t < 1.05 ? 1 - 0.92 * Math.pow(Math.min(1, t / 1.05), 2) : 0.08 + 0.92 * Math.min(1, (t - 1.05) / 2.2);
-        const r = star.r * pull * (1 + 0.018 * Math.sin(t * 0.7 + star.wobble));
-        return { x: cx + Math.cos(angle) * r, y: cy + Math.sin(angle) * r * 0.52 };
-      });
-      const fade = Math.min(1, (t - 0.9) * 1.6) * Math.min(1, (3.8 - t));
-      ctx.strokeStyle = `rgba(255,210,122,${0.18 * fade})`;
-      ctx.lineWidth = 1;
-      for (let i = 0; i < visible.length; i += 1) {
-        const a = visible[i]; const b = visible[(i + 3) % visible.length];
-        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-      }
-    }
-    // slow shooting trails
-    for (const trail of trails) {
-      const a = trail.a + t * 0.05;
-      const x = cx + Math.cos(a) * trail.r;
-      const y = cy + Math.sin(a) * trail.r * 0.52;
-      ctx.strokeStyle = 'rgba(255,232,178,.16)';
-      ctx.beginPath(); ctx.moveTo(x, y);
-      ctx.lineTo(x - Math.cos(a) * 46, y - Math.sin(a) * 24);
-      ctx.stroke();
-    }
-    introRaf = requestAnimationFrame(frame);
-  };
-  introRaf = requestAnimationFrame(frame);
-}
-function playIntroIfNeeded() {
-  const force = new URLSearchParams(location.search).get('intro') === '1';
-  let seen = false;
-  try { seen = sessionStorage.getItem('star_atlas_intro_seen') === '1'; } catch { /* ignore */ }
-  if (seen && !force) return Promise.resolve();
-  const film = $('introFilm');
-  if (!film) return Promise.resolve();
-  introStartCanvas();
-  return new Promise((resolve) => {
-    film.hidden = false;
-    requestAnimationFrame(() => film.classList.add('on'));
-    let finished = false;
-    const finish = () => {
-      if (finished) return;
-      finished = true;
-      introStopCanvas();
-      clearTimeout(timer);
-      film.classList.remove('on');
-      setTimeout(() => {
-        film.hidden = true;
-        try { sessionStorage.setItem('star_atlas_intro_seen', '1'); } catch { /* ignore */ }
-        resolve();
-      }, 700);
-    };
-    const timer = setTimeout(finish, 5600);
-    $('introSkip')?.addEventListener('click', finish, { once: true });
-  });
-}
 const authUI = {
   polling: null,
   busy: false,
-  verifyMode: false,
-  resendTimer: null,
-  resendRemaining: 0,
 };
-const apiGateUI = { open: false, busy: false, resolver: null };
-
-function isLoopbackApiUrl(raw) {
-  return /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(String(raw || '').trim());
-}
-
-function isApiConfigComplete(cfg) {
-  const baseURL = String(cfg?.baseURL || '').trim();
-  const modelName = String(cfg?.modelName || '').trim();
-  if (!baseURL || !modelName) return false;
-  return Boolean(cfg?.apiKeyConfigured) || isLoopbackApiUrl(baseURL);
-}
-
-async function fetchApiConfigSafe() {
-  try {
-    return await api('/api/settings');
-  } catch {
-    return null;
-  }
-}
-
-function apiGateSetStatus(message, tone = '') {
-  const node = $('apiGateStatus');
-  if (!node) return;
-  node.textContent = message || '';
-  node.className = `api-gate-status${tone ? ` ${tone}` : ''}`;
-}
-
-function apiGateSetBusy(busy) {
-  apiGateUI.busy = Boolean(busy);
-  const submitBtn = $('apiGateSubmitBtn');
-  const testBtn = $('apiGateTestBtn');
-  if (submitBtn) submitBtn.disabled = apiGateUI.busy;
-  if (testBtn) testBtn.disabled = apiGateUI.busy;
-}
-
-function closeApiGateModal(resolvedValue = true) {
-  apiGateUI.open = false;
-  const backdrop = $('apiGateBackdrop');
-  const modal = $('apiGateModal');
-  if (backdrop) backdrop.hidden = true;
-  if (modal) modal.hidden = true;
-  const resolver = apiGateUI.resolver;
-  apiGateUI.resolver = null;
-  if (typeof resolver === 'function') resolver(resolvedValue);
-}
-
-async function ensureApiConfiguredBeforeContinue({ account = null, subtitle = '' } = {}) {
-  const current = await fetchApiConfigSafe();
-  if (isApiConfigComplete(current)) return true;
-
-  const backdrop = $('apiGateBackdrop');
-  const modal = $('apiGateModal');
-  if (!modal || !backdrop) return true;
-
-  const subEl = $('apiGateSub');
-  if (subEl) {
-    subEl.textContent = subtitle || (
-      account?.nickname
-        ? `欢迎，${account.nickname}。首次进入需先配置大模型 API，系统将使用云端模型生成你的星图与星史；后续也可随时在顶部「状态」页修改。`
-        : '登录后需先完成大模型 API 配置，以便用云端模型提炼知识星图、生成星史与启用伴读。后续也可随时在顶部「状态」页修改。'
-    );
-  }
-  if ($('apiGateBaseUrl')) $('apiGateBaseUrl').value = current?.baseURL || '';
-  if ($('apiGateModel')) $('apiGateModel').value = current?.modelName || '';
-  if ($('apiGateKey')) {
-    $('apiGateKey').value = '';
-    $('apiGateKey').placeholder = current?.apiKeyConfigured
-      ? '已保存（留空保持不变）'
-      : '请输入大模型 API Key（本地服务可留空）';
-  }
-  if ($('apiGateZhihuSecret')) {
-    $('apiGateZhihuSecret').value = '';
-    $('apiGateZhihuSecret').placeholder = current?.zhihuAccessSecretConfigured
-      ? '已保存（留空保持不变）'
-      : '可选：配置后优先走知乎官方搜索接口';
-  }
-  apiGateSetStatus('');
-  apiGateSetBusy(false);
-
-  backdrop.hidden = false;
-  modal.hidden = false;
-  apiGateUI.open = true;
-  requestAnimationFrame(() => {
-    const focusTarget = !$('apiGateBaseUrl')?.value
-      ? $('apiGateBaseUrl')
-      : (!$('apiGateModel')?.value ? $('apiGateModel') : $('apiGateKey'));
-    focusTarget?.focus?.();
-  });
-
-  return new Promise((resolve) => {
-    apiGateUI.resolver = resolve;
-  });
-}
-
-function bindApiGate() {
-  const form = $('apiGateForm');
-  const testBtn = $('apiGateTestBtn');
-  form?.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    if (apiGateUI.busy) return;
-    const baseURL = String($('apiGateBaseUrl')?.value || '').trim();
-    const modelName = String($('apiGateModel')?.value || '').trim();
-    const apiKey = String($('apiGateKey')?.value || '').trim();
-    const zhihuAccessSecret = String($('apiGateZhihuSecret')?.value || '').trim();
-
-    if (!baseURL || !modelName) {
-      apiGateSetStatus('请填写 API Base URL 与模型名称（Model）。', 'error');
-      return;
-    }
-    try {
-      const parsed = new URL(baseURL);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        apiGateSetStatus('API Base URL 仅支持 http:// 或 https:// 协议。', 'error');
-        return;
-      }
-    } catch {
-      apiGateSetStatus('API Base URL 格式无效，请填写完整地址（例如 https://api.deepseek.com/v1）。', 'error');
-      return;
-    }
-
-    const existing = await fetchApiConfigSafe();
-    if (!apiKey && !existing?.apiKeyConfigured && !isLoopbackApiUrl(baseURL)) {
-      apiGateSetStatus('云端大模型接口需要填写 API Key 后才能继续。', 'error');
-      $('apiGateKey')?.focus?.();
-      return;
-    }
-
-    apiGateSetBusy(true);
-    apiGateSetStatus('正在保存大模型 API 配置…');
-    try {
-      const saved = await api('/api/settings', {
-        method: 'POST',
-        body: { baseURL, modelName, apiKey, zhihuAccessSecret },
-      });
-      if (!isApiConfigComplete(saved)) {
-        apiGateSetStatus('配置未完整生效，请核对 Base URL、模型名称与 API Key。', 'error');
-        return;
-      }
-      apiGateSetStatus('配置已保存，正在进入下一步…', 'ok');
-      toast(`大模型 API 已配置（${saved.modelName}），正在继续…`);
-      closeApiGateModal(true);
-    } catch (error) {
-      apiGateSetStatus(`保存失败：${authHumanError(error)}`, 'error');
-    } finally {
-      apiGateSetBusy(false);
-    }
-  });
-
-  testBtn?.addEventListener('click', async () => {
-    if (apiGateUI.busy) return;
-    const baseURL = String($('apiGateBaseUrl')?.value || '').trim();
-    const modelName = String($('apiGateModel')?.value || '').trim();
-    const apiKey = String($('apiGateKey')?.value || '').trim();
-    if (!baseURL || !modelName) {
-      apiGateSetStatus('请先填写 API Base URL 与模型名称再测试连通性。', 'error');
-      return;
-    }
-    apiGateSetBusy(true);
-    apiGateSetStatus('正在检测大模型连通性…');
-    try {
-      const res = await api('/api/settings/test', {
-        method: 'POST',
-        body: { baseURL, modelName, apiKey },
-      });
-      apiGateSetStatus(`✓ 连通正常（${res.modelName || modelName}，耗时 ${res.elapsedMs || 0}ms），可点击「保存并继续」。`, 'ok');
-    } catch (error) {
-      apiGateSetStatus(`连通检测失败：${authHumanError(error)}`, 'error');
-    } finally {
-      apiGateSetBusy(false);
-    }
-  });
-
-  // 若用户在顶部「状态」页完成了 API 配置再切回知识星图标签，自动解除弹窗并继续流程
-  const recheckIfOpen = async () => {
-    if (!apiGateUI.open || apiGateUI.busy) return;
-    const cfg = await fetchApiConfigSafe();
-    if (isApiConfigComplete(cfg)) {
-      toast(`检测到 API 配置已就绪（${cfg.modelName}），正在继续…`);
-      closeApiGateModal(true);
-    }
-  };
-  window.addEventListener('focus', () => { void recheckIfOpen(); });
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) void recheckIfOpen();
-  });
-}
-
 function authSetStatus(message, tone = '') {
   const node = $('authStatus');
   if (!node) return;
@@ -1978,40 +1674,54 @@ function authSetStatus(message, tone = '') {
   node.className = `auth-status${tone ? ` ${tone}` : ''}`;
 }
 function authSetBusy(busy) {
-  authUI.busy = Boolean(busy);
-  const qrBtn = $('authQrStart');
-  const submit = $('authPanePassword')?.querySelector('button[type="submit"]');
-  if (qrBtn) qrBtn.disabled = busy;
-  if (submit) submit.disabled = busy;
+  authUI.busy = busy;
+  $('authQrStart').disabled = busy;
+  $('authDemo').disabled = busy;
 }
-function authRenderQr(url) {
+function authRenderQr(url, message) {
   const box = $('authQrBox');
-  if (!box) return;
-  if (!url) { box.innerHTML = '<span>二维码加载失败，请点击下方按钮重试。</span>'; return; }
-  box.innerHTML = `<img src="${url}" alt="知乎登录二维码"><span>请用知乎 App 扫码，并在手机上确认登录</span>`;
+  if (url && box.querySelector('img')?.getAttribute('src') === url) return;
+  const hint = document.createElement('span');
+  hint.textContent = message;
+  if (!url) {
+    box.replaceChildren(hint);
+    return;
+  }
+  const image = document.createElement('img');
+  image.src = url;
+  image.alt = '知乎登录二维码';
+  box.replaceChildren(image, hint);
+}
+function authShowQrRetry(message) {
+  authRenderQr(null, '二维码暂不可用。');
+  $('authQrStart').hidden = false;
+  authSetStatus(message, 'error');
 }
 function showAuthGate() {
   const gate = $('authGate');
-  if (!gate) return;
+  if (!gate?.hidden) return;
   gate.hidden = false;
   document.body.classList.add('auth-locked');
-  authSetStatus('');
+  void authStartQr();
 }
 function hideAuthGate() {
-  authExitVerifyMode();
+  stopAuthPolling();
   const gate = $('authGate');
   if (gate) gate.hidden = true;
   document.body.classList.remove('auth-locked');
 }
 function stopAuthPolling() {
-  if (authUI.polling) { clearInterval(authUI.polling); authUI.polling = null; }
+  if (authUI.polling !== null) {
+    clearTimeout(authUI.polling);
+    authUI.polling = null;
+  }
 }
 function authHumanError(error, fallback = '操作失败，请稍后重试。') {
   let text = String(error?.message || error || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
   if (!text) return fallback;
   if (/Failed to fetch|NetworkError|fetch failed|ECONNREFUSED/i.test(text)) return '无法连接本地服务，请确认服务已启动。';
-  if (/timeout|timed out|超时/i.test(text)) return '请求超时，请重试或改用扫码登录。';
-  if (/验证码|短信|captcha|verify|verification/i.test(text)) return '知乎要求验证码或短信验证，请改用扫码登录。';
+  if (/timeout|timed out|超时/i.test(text)) return '请求超时，请稍后重试。';
+  if (/验证码|安全验证|captcha|verification/i.test(text)) return '知乎触发了安全验证，请稍后重试。';
   if (/browser|浏览器|Edge|Chrome/i.test(text)) return '无法启动本机浏览器，请检查 Edge/Chrome 是否安装。';
   if (/401|unauthorized|未登录|登录态/i.test(text)) return '登录状态未建立，请重新登录。';
   if (/^[\[{]/.test(text) || /at\s+\S+\s+\(/.test(text) || text.length > 160) return fallback;
@@ -2021,13 +1731,8 @@ async function authDemoLogin() {
   if (authUI.busy) return;
   stopAuthPolling();
   authSetBusy(true);
-  authSetStatus('正在检查大模型 API 配置…');
+  authSetStatus('正在载入演示数据…');
   try {
-    const apiOk = await ensureApiConfiguredBeforeContinue({
-      subtitle: '首次进入前请先配置大模型 API，配置提交后将立即载入演示数据并生成星图；后续可在顶部「状态」页修改。',
-    });
-    if (!apiOk) return;
-    authSetStatus('正在载入演示数据…');
     await api('/api/collection/sync-demo', { method: 'POST' });
     authSetStatus('演示数据已载入，正在生成星图…');
     for (let i = 0; i < 30; i += 1) {
@@ -2041,7 +1746,7 @@ async function authDemoLogin() {
     hideAuthGate();
     toast('已进入临时体验，演示星图已生成。点击封面星球进入。');
   } catch (error) {
-    authSetStatus(`临时体验失败：${authHumanError(error)}`, 'error');
+    authShowQrRetry(`临时体验失败：${authHumanError(error)}`);
   } finally {
     authSetBusy(false);
   }
@@ -2049,11 +1754,8 @@ async function authDemoLogin() {
 async function authAfterLogin(account) {
   stopAuthPolling();
   authSetBusy(true);
-  authSetStatus(`已登录${account?.nickname ? `（${account.nickname}）` : ''}，正在检查大模型 API 配置…`, 'ok');
+  authSetStatus(`已登录${account?.nickname ? `（${account.nickname}）` : ''}，正在同步浏览记录…`, 'ok');
   try {
-    const apiOk = await ensureApiConfiguredBeforeContinue({ account });
-    if (!apiOk) return;
-    authSetStatus(`API 已就绪，正在同步${account?.nickname ? ` ${account.nickname} 的` : ''}浏览记录…`, 'ok');
     await api('/api/collection/sync', { method: 'POST' });
     authSetStatus('同步完成，正在生成画像与星图…');
     for (let i = 0; i < 30; i += 1) {
@@ -2067,7 +1769,7 @@ async function authAfterLogin(account) {
     hideAuthGate();
     toast('登录完成，星图已生成。点击封面星球进入。');
   } catch (error) {
-    authSetStatus(`登录后流程失败：${authHumanError(error)}`, 'error');
+    authShowQrRetry(`登录后流程失败：${authHumanError(error)}`);
   } finally {
     authSetBusy(false);
   }
@@ -2076,195 +1778,44 @@ async function authStartQr() {
   if (authUI.busy) return;
   stopAuthPolling();
   authSetBusy(true);
-  authSetStatus('正在打开知乎登录页…');
+  $('authQrStart').hidden = true;
+  authRenderQr(null, '正在加载知乎二维码…');
+  authSetStatus('');
   try {
     const result = await api('/api/collection/qr-login', { method: 'POST' });
     if (result.loggedIn) { await authAfterLogin(result.account); return; }
     if (!result.qrDataUrl) {
-      authSetStatus(authHumanError(result.error, '知乎登录页没有返回二维码，请改用账号密码或稍后重试。'), 'error');
+      authShowQrRetry(authHumanError(result.error, '知乎登录页没有返回二维码，请稍后重试。'));
       return;
     }
-    authRenderQr(result.qrDataUrl);
-    authSetStatus('二维码已加载，请用知乎 App 扫码。');
-    authUI.polling = setInterval(async () => {
+    const renderCode = (url) => authRenderQr(url, '请用知乎 App 扫码，并在手机上确认登录。');
+    renderCode(result.qrDataUrl);
+    const poll = async () => {
+      const currentTimer = authUI.polling;
       try {
         const snap = await api('/api/collection/qr-state');
+        if (authUI.polling !== currentTimer) return;
         if (snap.loggedIn) {
-          stopAuthPolling();
           await authAfterLogin(snap.account);
           return;
         }
-        if (snap.qrDataUrl) authRenderQr(snap.qrDataUrl);
+        if (!snap.waitingLogin) {
+          stopAuthPolling();
+          authShowQrRetry('二维码已失效，请重新获取。');
+          return;
+        }
+        if (snap.qrDataUrl) renderCode(snap.qrDataUrl);
       } catch {
         // 继续轮询
+      } finally {
+        if (authUI.polling === currentTimer) authUI.polling = setTimeout(poll, 2200);
       }
-    }, 2200);
+    };
+    authUI.polling = setTimeout(poll, 2200);
   } catch (error) {
-    authSetStatus(`获取二维码失败：${authHumanError(error)}`, 'error');
+    authShowQrRetry(`获取二维码失败：${authHumanError(error)}`);
   } finally {
     authSetBusy(false);
-  }
-}
-function authStopResendTimer() {
-  if (authUI.resendTimer) {
-    clearInterval(authUI.resendTimer);
-    authUI.resendTimer = null;
-  }
-  authUI.resendRemaining = 0;
-}
-
-function authSyncResendButton() {
-  const btn = $('authResendBtn');
-  if (!btn) return;
-  if (authUI.resendRemaining > 0) {
-    btn.disabled = true;
-    btn.textContent = `重新发送 (${authUI.resendRemaining}s)`;
-  } else {
-    btn.disabled = Boolean(authUI.busy);
-    btn.textContent = '重新发送';
-  }
-}
-
-function authStartResendCountdown(seconds = 60) {
-  authStopResendTimer();
-  const initial = Math.max(0, Math.ceil(Number(seconds) || 0));
-  authUI.resendRemaining = initial;
-  authSyncResendButton();
-  if (initial <= 0) return;
-  authUI.resendTimer = setInterval(() => {
-    authUI.resendRemaining = Math.max(0, authUI.resendRemaining - 1);
-    authSyncResendButton();
-    if (authUI.resendRemaining <= 0) {
-      authStopResendTimer();
-      authSyncResendButton();
-    }
-  }, 1000);
-}
-
-function authEnterVerifyMode({ hint = '', resendCooldownSeconds = 60 } = {}) {
-  authUI.verifyMode = true;
-  if ($('authCredFields')) $('authCredFields').hidden = true;
-  if ($('authVerifyBox')) $('authVerifyBox').hidden = false;
-  if ($('authVerifyHint')) {
-    $('authVerifyHint').textContent = hint || '知乎需要安全验证码，请查看短信或邮箱并输入验证码。';
-  }
-  if ($('authVerifyCode')) {
-    $('authVerifyCode').value = '';
-    requestAnimationFrame(() => $('authVerifyCode')?.focus?.());
-  }
-  const submitBtn = $('authPasswordSubmit') || $('authPanePassword')?.querySelector('button[type="submit"]');
-  if (submitBtn) submitBtn.textContent = '验证并登录';
-  authStartResendCountdown(resendCooldownSeconds);
-}
-
-function authExitVerifyMode({ clearStatus = false } = {}) {
-  authUI.verifyMode = false;
-  authStopResendTimer();
-  if ($('authCredFields')) $('authCredFields').hidden = false;
-  if ($('authVerifyBox')) $('authVerifyBox').hidden = true;
-  if ($('authVerifyCode')) $('authVerifyCode').value = '';
-  const submitBtn = $('authPasswordSubmit') || $('authPanePassword')?.querySelector('button[type="submit"]');
-  if (submitBtn) submitBtn.textContent = '登录';
-  authSyncResendButton();
-  if (clearStatus) authSetStatus('');
-}
-
-async function authResendCode() {
-  if (authUI.busy || authUI.resendRemaining > 0) return;
-  authSetBusy(true);
-  authSyncResendButton();
-  authSetStatus('正在重新发送验证码…');
-  try {
-    const result = await api('/api/collection/password-resend', { method: 'POST' });
-    const cooldown = Number(result?.resendCooldownSeconds || 0);
-    if (cooldown > 0) authStartResendCountdown(cooldown);
-    if (result?.resent) {
-      if (result.verificationHint && $('authVerifyHint')) {
-        $('authVerifyHint').textContent = result.verificationHint;
-      }
-      authSetStatus('验证码已重新发送，请注意查收。', 'ok');
-    } else {
-      authSetStatus(authHumanError(result?.error, cooldown > 0 ? `请 ${cooldown} 秒后再重新发送。` : '暂时无法重新发送验证码。'), 'error');
-    }
-  } catch (error) {
-    authSetStatus(`重发失败：${authHumanError(error)}`, 'error');
-  } finally {
-    authSetBusy(false);
-    authSyncResendButton();
-  }
-}
-
-async function authSubmitPassword(event) {
-  event.preventDefault();
-  if (authUI.busy) return;
-
-  if (authUI.verifyMode) {
-    const code = String($('authVerifyCode')?.value || '').trim();
-    if (!code) {
-      authSetStatus('请输入收到的验证码。', 'error');
-      $('authVerifyCode')?.focus?.();
-      return;
-    }
-    stopAuthPolling();
-    authSetBusy(true);
-    authSyncResendButton();
-    authSetStatus('正在验证登录…');
-    try {
-      const result = await api('/api/collection/password-verify', {
-        method: 'POST',
-        body: { code },
-      });
-      if (result.loggedIn) {
-        authExitVerifyMode();
-        await authAfterLogin(result.account);
-        return;
-      }
-      if (Number(result?.resendCooldownSeconds) > 0) {
-        authStartResendCountdown(result.resendCooldownSeconds);
-      }
-      if (result?.needsVerification === false) {
-        authExitVerifyMode();
-      }
-      authSetStatus(authHumanError(result.error, '验证码校验未通过，请重新核对。'), 'error');
-    } catch (error) {
-      authSetStatus(`验证失败：${authHumanError(error)}`, 'error');
-    } finally {
-      authSetBusy(false);
-      authSyncResendButton();
-    }
-    return;
-  }
-
-  const account = String($('authAccount')?.value || '').trim();
-  const password = String($('authPassword')?.value || '');
-  if (!account || !password) { authSetStatus('请填写知乎账号和密码。', 'error'); return; }
-  stopAuthPolling();
-  authSetBusy(true);
-  authSetStatus('正在登录知乎…');
-  try {
-    const result = await api('/api/collection/password-login', {
-      method: 'POST',
-      body: { account, password },
-    });
-    if (result.loggedIn) {
-      authExitVerifyMode();
-      await authAfterLogin(result.account);
-      return;
-    }
-    if (result.needsVerification) {
-      authEnterVerifyMode({
-        hint: result.verificationHint,
-        resendCooldownSeconds: result.resendCooldownSeconds,
-      });
-      authSetStatus(result.error || '请输入收到的验证码以完成登录。', result.error ? 'error' : 'ok');
-      return;
-    }
-    authSetStatus(authHumanError(result.error, '账号密码登录未完成，请核对或改用扫码登录。'), 'error');
-  } catch (error) {
-    authSetStatus(`登录失败：${authHumanError(error)}`, 'error');
-  } finally {
-    authSetBusy(false);
-    authSyncResendButton();
   }
 }
 function updateAuthChrome() {
@@ -2279,32 +1830,8 @@ function bindAuthGate() {
       location.reload();
     }
   });
-  $('authTabQr')?.addEventListener('click', () => {
-    authExitVerifyMode({ clearStatus: true });
-    $('authTabQr')?.classList.add('on');
-    $('authTabQr')?.setAttribute('aria-selected', 'true');
-    $('authTabPassword')?.classList.remove('on');
-    $('authTabPassword')?.setAttribute('aria-selected', 'false');
-    if ($('authPaneQr')) $('authPaneQr').hidden = false;
-    if ($('authPanePassword')) $('authPanePassword').hidden = true;
-  });
-  $('authTabPassword')?.addEventListener('click', () => {
-    stopAuthPolling();
-    $('authTabPassword')?.classList.add('on');
-    $('authTabPassword')?.setAttribute('aria-selected', 'true');
-    $('authTabQr')?.classList.remove('on');
-    $('authTabQr')?.setAttribute('aria-selected', 'false');
-    if ($('authPanePassword')) $('authPanePassword').hidden = false;
-    if ($('authPaneQr')) $('authPaneQr').hidden = true;
-  });
   $('authQrStart')?.addEventListener('click', authStartQr);
   $('authDemo')?.addEventListener('click', authDemoLogin);
-  $('authResendBtn')?.addEventListener('click', authResendCode);
-  $('authVerifyBack')?.addEventListener('click', () => {
-    authExitVerifyMode({ clearStatus: true });
-    $('authAccount')?.focus?.();
-  });
-  $('authPanePassword')?.addEventListener('submit', authSubmitPassword);
 }
 
 function requireAuthenticatedForGalaxy({ redirect = true } = {}) {
@@ -2318,8 +1845,6 @@ function requireAuthenticatedForGalaxy({ redirect = true } = {}) {
 
 async function openGalaxy({ skipBlackHole = false } = {}) {
   if (!requireAuthenticatedForGalaxy({ redirect: true })) return;
-  const apiReady = await ensureApiConfiguredBeforeContinue({ account: state.activeAccount });
-  if (!apiReady) return;
   if (switching || bhActive || galaxy.classList.contains('on')) return;
   setAbout(false);
   galaxyOpener = document.activeElement;
@@ -4262,21 +3787,13 @@ async function bootstrap() {
   bindGalaxyGlide();
   createNodeCardFx(nodeCard);
   bindAuthGate();
-  bindApiGate();
   connectSse();
   const initialHash = location.hash;
   await refreshStarMap();
-  await playIntroIfNeeded();
   updateAuthChrome();
   if (!state.authenticated) {
     showAuthGate();
   } else {
-    const initialApiCfg = await fetchApiConfigSafe();
-    if (!isApiConfigComplete(initialApiCfg)) {
-      showAuthGate();
-      authSetStatus('已检测到登录状态，请先完成大模型 API 配置后继续进入。');
-      await ensureApiConfiguredBeforeContinue({ account: state.activeAccount });
-    }
     hideAuthGate();
     scheduleIdleGalaxyAssetPrefetch();
   }

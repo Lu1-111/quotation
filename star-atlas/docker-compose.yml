@@ -11,6 +11,7 @@ services:
     environment:
       - STAR_ATLAS_HOST=0.0.0.0
       - STAR_ATLAS_PORT=3300
+      - STAR_ATLAS_MANAGED_MODEL=${STAR_ATLAS_MANAGED_MODEL:-0}
       - COLLECTOR_BROWSER=chromium
       - AGENT_BASE_URL=${AGENT_BASE_URL:-}
       - AGENT_MODEL=${AGENT_MODEL:-}

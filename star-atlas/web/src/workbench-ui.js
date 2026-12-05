@@ -191,17 +191,28 @@ function renderStatus() {
     llmChip.textContent = '模型未配置（规则兜底）';
     llmChip.className = 'status-chip warn';
   }
-  if ($('inBaseUrl') && !$('inBaseUrl').value) $('inBaseUrl').value = s.model?.baseURL || '';
-  if ($('inModelName') && !$('inModelName').value) $('inModelName').value = s.model?.modelName || '';
-  if ($('apiKeyHint')) {
-    $('apiKeyHint').textContent = s.model?.apiKeyConfigured
-      ? '已保存密钥，留空则保持不变'
-      : '尚未配置密钥，请填入 API Key';
-  }
-  if ($('zhihuSecretHint')) {
-    $('zhihuSecretHint').textContent = s.model?.zhihuAccessSecretConfigured
-      ? '已保存密钥，留空保持不变'
-      : '未配置时自动使用已登录知乎会话检索';
+  const managed = s.model?.managed === true;
+  $('llmSettingsTab').textContent = managed ? '模型状态' : 'API 与模型统一设置';
+  $('llmEditableConfig').hidden = managed;
+  const managedStatus = $('llmManagedStatus');
+  managedStatus.hidden = !managed;
+  if (managed) {
+    managedStatus.textContent = s.model.ready
+      ? `当前模型：${s.model.modelName}，由服务端统一配置。`
+      : '默认模型暂不可用，请联系维护者。';
+  } else {
+    if ($('inBaseUrl') && !$('inBaseUrl').value) $('inBaseUrl').value = s.model?.baseURL || '';
+    if ($('inModelName') && !$('inModelName').value) $('inModelName').value = s.model?.modelName || '';
+    if ($('apiKeyHint')) {
+      $('apiKeyHint').textContent = s.model?.apiKeyConfigured
+        ? '已保存密钥，留空则保持不变'
+        : '尚未配置密钥，请填入 API Key';
+    }
+    if ($('zhihuSecretHint')) {
+      $('zhihuSecretHint').textContent = s.model?.zhihuAccessSecretConfigured
+        ? '已保存密钥，留空保持不变'
+        : '未配置时自动使用已登录知乎会话检索';
+    }
   }
 
   // 5. 四大 Agent 管线状态与日志

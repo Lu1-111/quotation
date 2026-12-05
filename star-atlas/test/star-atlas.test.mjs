@@ -273,6 +273,67 @@ test('星图写入 Agent：语义领域归并（AI=人工智能）、动态新�
   });
 });
 
+test('服务端统一模型模式：访客使用默认 DeepSeek，无法读取密钥或更改模型', async (t) => {
+  const managedEnv = {
+    STAR_ATLAS_MANAGED_MODEL: '1',
+    AGENT_BASE_URL: '',
+    AGENT_MODEL: '',
+    AGENT_API_KEY: 'synthetic-managed-key',
+  };
+  const previousEnv = Object.fromEntries(Object.keys(managedEnv).map((key) => [key, process.env[key]]));
+  t.after(() => {
+    for (const [key, value] of Object.entries(previousEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  Object.assign(process.env, managedEnv);
+
+  await withTempDir(async (dir) => {
+    const oldConfig = { baseURL: 'http://127.0.0.1:1/v1', modelName: 'local-model' };
+    const oldKey = 'synthetic-local-key';
+    await Promise.all([
+      writeFile(path.join(dir, 'settings.json'), JSON.stringify(oldConfig)),
+      writeFile(path.join(dir, 'secrets.json'), JSON.stringify({ apiKey: oldKey })),
+    ]);
+    const app = await createStarAtlasApp({
+      dataDir: path.join(dir, 'data'),
+      secretsDir: dir,
+      autoWatch: false,
+    });
+
+    try {
+      await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+      const base = `http://127.0.0.1:${app.server.address().port}`;
+      const current = await fetch(`${base}/api/settings`);
+      assert.equal(current.status, 200);
+      const raw = await current.text();
+      const config = JSON.parse(raw);
+      assert.equal(config.managed, true);
+      assert.equal(config.baseURL, 'https://api.deepseek.com/v1');
+      assert.equal(config.modelName, 'deepseek-flash');
+      assert.equal(config.ready, true);
+      assert.equal(config.apiKeyConfigured, true);
+      assert.ok(!raw.includes(managedEnv.AGENT_API_KEY));
+      assert.ok(!raw.includes(oldKey));
+
+      for (const route of ['/api/settings', '/api/settings/test']) {
+        const response = await fetch(`${base}${route}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(oldConfig),
+        });
+        assert.equal(response.status, 403, route);
+        await response.text();
+      }
+      const unchanged = await fetch(`${base}/api/settings`).then((response) => response.json());
+      assert.deepEqual(unchanged, config);
+    } finally {
+      await app.close();
+    }
+  });
+});
+
 test('端到端 HTTP 服务：演示采集 -> 用户库 -> 画像 Agent + 数据转换 Agent -> 星球库 -> 星图写入 Agent 全链路闭环', async () => {
   await withTempDir(async (dir) => {
     const app = await createStarAtlasApp({

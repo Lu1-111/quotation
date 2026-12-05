@@ -1,6 +1,6 @@
 {
   "name": "star-atlas-desktop-client",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "author": "Star Atlas",
   "description": "可知星域（Star Atlas）Windows 桌面客户端：Electron 壳 + 本机服务进程监督器",

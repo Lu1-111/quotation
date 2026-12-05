@@ -744,6 +744,7 @@ export function createCollectorService({
   let settings = { ...DEFAULT_SETTINGS };
   let activeJob = null;
   let openingLogin = false;
+  let qrLoginRequest = null;
   let waitingLogin = false;
   let pendingVerification = false;
   let verificationResendUntil = 0;
@@ -1219,7 +1220,14 @@ export function createCollectorService({
     }
   }
 
-  async function startQrLogin() {
+  function startQrLogin() {
+    if (!qrLoginRequest) {
+      qrLoginRequest = loadQrLogin().finally(() => { qrLoginRequest = null; });
+    }
+    return qrLoginRequest;
+  }
+
+  async function loadQrLogin() {
     if (activeJob) throw new HistoryError('正在同步中，请稍后再发起扫码登录。', 409);
     openingLogin = true;
     lastError = null;
@@ -1242,8 +1250,8 @@ export function createCollectorService({
         const meta = await gateway.getPageMeta?.().catch(() => null);
         const blocked = /unhuman|安全验证|anticrawl/i.test(`${meta?.url || ''} ${meta?.title || ''}`);
         lastError = blocked
-          ? '知乎触发了安全验证（当前网络/IP 被风控），扫码页无法加载。可以在服务器本机打开登录窗口完成验证，或使用账号密码。'
-          : '知乎登录页没有返回二维码，请稍后重试，或使用账号密码登录。';
+            ? '知乎触发了安全验证，扫码页暂时无法加载。请稍后重试。'
+            : '知乎登录页没有返回二维码，请稍后重试。';
         return { loggedIn: false, waitingLogin: false, qrDataUrl: null, error: lastError };
       }
       startLoginPoller();

@@ -529,6 +529,7 @@ async function atomicWriteJson(filePath, data) {
 export function createLlmConfigStore(secretsDir) {
   const settingsPath = path.join(secretsDir, 'settings.json');
   const secretsPath = path.join(secretsDir, 'secrets.json');
+  const managed = process.env.STAR_ATLAS_MANAGED_MODEL === '1';
   let cachedZhihuAccessSecret = null;
 
   async function readJsonSafe(filePath) {
@@ -543,10 +544,20 @@ export function createLlmConfigStore(secretsDir) {
     const savedSettings = await readJsonSafe(settingsPath);
     const savedSecrets = await readJsonSafe(secretsPath);
 
-    // 统一优先读取数据工作台保存的 API 配置（settings.json / secrets.json），未填时再回退环境变量
-    const baseURL = normalizeBaseURL(savedSettings.baseURL || process.env.AGENT_BASE_URL || '');
-    const modelName = String(savedSettings.modelName || process.env.AGENT_MODEL || '').trim();
-    const apiKey = String(savedSecrets.apiKey || process.env.AGENT_API_KEY || '').trim();
+    const provider = managed
+      ? {
+          baseURL: process.env.AGENT_BASE_URL || 'https://api.deepseek.com/v1',
+          modelName: process.env.AGENT_MODEL || 'deepseek-flash',
+          apiKey: process.env.AGENT_API_KEY,
+        }
+      : {
+          baseURL: savedSettings.baseURL || process.env.AGENT_BASE_URL,
+          modelName: savedSettings.modelName || process.env.AGENT_MODEL,
+          apiKey: savedSecrets.apiKey || process.env.AGENT_API_KEY,
+        };
+    const baseURL = normalizeBaseURL(provider.baseURL || '');
+    const modelName = String(provider.modelName || '').trim();
+    const apiKey = String(provider.apiKey || '').trim();
     const zhihuAccessSecret = String(savedSecrets.zhihuAccessSecret || process.env.ZHIHU_ACCESS_SECRET || '').trim();
     cachedZhihuAccessSecret = zhihuAccessSecret;
 
@@ -555,7 +566,7 @@ export function createLlmConfigStore(secretsDir) {
       modelName,
       apiKey,
       zhihuAccessSecret,
-      ready: Boolean(baseURL && modelName),
+      ready: Boolean(baseURL && modelName && (!managed || apiKey)),
     };
   }
 
@@ -578,6 +589,7 @@ export function createLlmConfigStore(secretsDir) {
       apiKeyConfigured: Boolean(cfg.apiKey),
       zhihuAccessSecretConfigured: Boolean(cfg.zhihuAccessSecret),
       ready: cfg.ready,
+      managed,
     };
   }
 
@@ -619,6 +631,7 @@ export function createLlmConfigStore(secretsDir) {
   }
 
   return {
+    managed,
     initialize,
     getConfig,
     getPublicConfig,

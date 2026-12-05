@@ -1,0 +1,14 @@
+{
+  "name": "fake-agent",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "serve:workbench:starfield": "node --env-file-if-exists=.env web.mjs --with-starfield",
+    "serve": "node --env-file-if-exists=.env serve-cli.mjs",
+    "start": "node --env-file-if-exists=../.env --env-file-if-exists=.env src/server.mjs",
+    "broken": "node web.mjs && node serve-cli.mjs",
+    "quoted": "node --env-file-if-exists=.env 'q app.mjs' --a",
+    "ghost": "node --env-file-if-exists=.env no-such.mjs",
+    "not-node": "npm run serve"
+  }
+}

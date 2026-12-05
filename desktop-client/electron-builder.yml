@@ -1,0 +1,41 @@
+# Windows 安装包配置：按用户安装版 + zip 便携包（不需要管理员权限）。
+# 打包态运行数据通过 STAR_ATLAS_DATA_DIR / STAR_ATLAS_SECRETS_DIR 持久化在 %APPDATA% 用户数据目录，
+# 避免升级覆盖或只读安装目录导致用户星图、星史缓存与密钥丢失。
+appId: dev.noosphere.star-atlas.desktop
+# 产品名保持 ASCII：NSIS 的安装目录 / 可执行文件名 / 运行检测都基于它拼路径，
+# 中文名会让「路径以安装目录开头」的运行检测误判到无关进程（实测踩过）。
+# 用户看到的中文名由快捷方式名称与客户端窗口标题提供。
+productName: star-atlas-desktop
+directories:
+  output: dist
+  buildResources: build
+files:
+  - package.json
+  - src/**
+  - shell/**
+  - build/icon.ico
+  - build/icon.png
+  - client.config.json
+extraResources:
+  - from: staging/repo
+    to: repo
+# asar 关闭：后端用 node:sqlite / 文件存储与 Playwright 启动浏览器，都需要真实文件路径。
+asar: false
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: zip
+      arch: [x64]
+  artifactName: star-atlas-desktop-${version}-${arch}.${ext}
+nsis:
+  script: build/installer.nsi
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 可知星域桌面客户端
+  artifactName: star-atlas-desktop-setup-${version}.${ext}

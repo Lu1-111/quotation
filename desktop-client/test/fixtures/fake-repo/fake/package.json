@@ -1,0 +1,10 @@
+{
+  "name": "fake-module",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env fake-service.mjs",
+    "nohandler": "node fake-service.mjs --no-handler",
+    "crash": "node fake-service.mjs --crash"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "star-atlas-desktop-client",
+  "version": "0.1.0",
+  "private": true,
+  "author": "Star Atlas",
+  "description": "可知星域（Star Atlas）Windows 桌面客户端：Electron 壳 + 本机服务进程监督器",
+  "main": "src/main.cjs",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "electron .",
+    "smoke": "electron . --smoke",
+    "test": "node --test test/*.test.cjs",
+    "stage": "node scripts/stage.mjs",
+    "dist": "node scripts/stage.mjs && electron-builder --win",
+    "dist:zip": "node scripts/stage.mjs && electron-builder --win zip"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
+  }
+}

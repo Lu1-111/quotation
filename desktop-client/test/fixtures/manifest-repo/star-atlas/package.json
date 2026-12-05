@@ -1,0 +1,11 @@
+{
+  "name": "fake-star-atlas",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file-if-exists=../.env --env-file-if-exists=.env src/server.mjs"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  }
+}

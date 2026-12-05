@@ -1,0 +1,38 @@
+{
+  "services": [
+    {
+      "id": "star-atlas",
+      "title": "可知星域 · 知识星图",
+      "module": "star-atlas",
+      "script": "start",
+      "primaryPort": 3300,
+      "ports": [3300],
+      "required": true,
+      "enabled": true,
+      "envDefaults": {
+        "STAR_ATLAS_HOST": "127.0.0.1"
+      }
+    }
+  ],
+  "installModules": ["star-atlas"],
+  "tabs": [
+    {
+      "id": "atlas",
+      "title": "知识星图",
+      "url": "http://127.0.0.1:3300/",
+      "service": "star-atlas",
+      "keepAlive": true
+    }
+  ],
+  "inAppExternalOrigins": ["https://openapi.zhihu.com"],
+  "extraManagedOrigins": ["http://127.0.0.1:3000"],
+  "loopbackDefaults": true,
+  "startup": {
+    "healthTimeoutMs": 60000,
+    "pollMs": 200,
+    "graceMs": 10000,
+    "maxRestarts": 3,
+    "stableMs": 30000,
+    "restartDelayMs": 1500
+  }
+}

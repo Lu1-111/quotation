@@ -1,9 +1,6 @@
 # 可知星域
 
-<picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="star-atlas/shots/noosphere-flight-cover.png">
-  <img src="star-atlas/shots/noosphere-orbit.webp" width="1280" height="540" alt="读过的世界，有了坐标。网页实拍的熔岩星球浮在蓝紫星云中，微光沿轨道绕行。">
-</picture>
+<img src="star-atlas/shots/noosphere-reading-cover.png" width="1280" height="540" alt="可知星域。读过的世界，有了坐标。半透明观测底片上的星点由手绘线相连。">
 
 **把知乎阅读足迹变成一张能飞进去的三维星图。**
 

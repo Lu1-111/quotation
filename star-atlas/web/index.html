@@ -18,12 +18,12 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap">
 <link rel="stylesheet" href="./src/fonts.css?v=1">
 <link rel="stylesheet" href="./src/theme.css?v=15">
-<link rel="stylesheet" href="./src/cover.css?v=75">
+<link rel="stylesheet" href="./src/cover.css?v=76">
 <link rel="stylesheet" href="./src/atlas.css?v=16">
 <link rel="stylesheet" href="./src/companion.css?v=2">
 <link rel="stylesheet" href="./src/glass.css?v=29">
 <link rel="stylesheet" href="./src/node-card-fx.css?v=17">
-<link rel="stylesheet" href="./src/starport-theme.css?v=9">
+<link rel="stylesheet" href="./src/starport-theme.css?v=11">
 </head>
 <body class="page-cover" data-view="cover">
 <svg class="lg-defs" aria-hidden="true" focusable="false">
@@ -69,6 +69,7 @@
       <button class="auth-tab on" id="authTabQr" type="button" role="tab" aria-selected="true">扫码登录</button>
       <button class="auth-tab" id="authTabPassword" type="button" role="tab" aria-selected="false">账号密码</button>
     </div>
+    <button class="auth-oauth" id="authOAuth" type="button" hidden>使用知乎官方授权登录</button>
     <div class="auth-pane" id="authPaneQr">
       <div class="auth-qr-box" id="authQrBox"><span>点击下方获取知乎二维码</span></div>
       <button class="auth-primary lg" id="authQrStart" type="button">获取二维码</button>

@@ -1205,3 +1205,105 @@
   width: 32px;
   background: #ffffff;
 }
+
+/* 移动端收口：顶栏单行、登录面板紧凑、触摸目标与安全区 */
+.auth-oauth {
+  width: 100%;
+  margin: 10px 0 2px;
+  padding: 12px 14px;
+  border: 1px solid var(--line, rgba(255,255,255,.18));
+  border-radius: 12px;
+  background: rgba(255,255,255,.045);
+  color: var(--text-2, #a6b0c1);
+  font: inherit;
+  font-size: 13px;
+  letter-spacing: .04em;
+  cursor: pointer;
+  transition: border-color .2s, color .2s, background .2s;
+}
+.auth-oauth:hover { color: var(--accent, #ffd27a); border-color: rgba(255,210,122,.45); }
+
+@media (max-width: 560px) {
+  .topbar {
+    padding: 12px 14px calc(12px + env(safe-area-inset-top, 0px));
+    gap: 8px;
+  }
+  .topbar-left { min-width: 0; }
+  .brand { gap: 7px; min-width: 0; }
+  .brand-cn {
+    font-size: 17px;
+    letter-spacing: .07em;
+    white-space: nowrap;
+  }
+  .brand-en { display: none; }
+  .topbar-right { gap: 6px; flex-shrink: 0; }
+  .topbar-right .theme-toggle,
+  .topbar-right .info-btn { width: 40px; height: 40px; }
+  .topbar-workbench-btn {
+    width: auto !important;
+    min-width: 0;
+    padding: 8px 10px;
+    font-size: 11.5px;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+  .auth-gate { padding: 72px 14px 24px; align-content: start; }
+  .auth-panel {
+    width: 100%;
+    max-width: none;
+    padding: 26px 20px 20px;
+    border-radius: 18px;
+  }
+  .auth-head { margin-bottom: 16px; }
+  .auth-title { font-size: 22px; }
+  .auth-sub { font-size: 12.5px; line-height: 1.6; }
+  .auth-tabs { margin-bottom: 10px; }
+  .auth-tab { min-height: 42px; font-size: 13px; }
+  .auth-qr-box {
+    height: 196px;
+    min-height: 196px;
+    margin-bottom: 12px;
+  }
+  .auth-qr-box img { width: 154px; height: 154px; }
+  .auth-pane .auth-primary { min-height: 44px; }
+  .auth-status { min-height: 18px; font-size: 12px; }
+  .auth-foot { margin-top: 12px; }
+  .auth-temp { min-height: 40px; font-size: 12.5px; }
+  .cover { padding-top: 84px; }
+  .intro h1 { font-size: clamp(30px, 9.2vw, 38px); }
+  .lede { font-size: 13px; }
+  .api-gate-modal {
+    width: calc(100% - 24px);
+    max-height: calc(100dvh - 32px);
+    overflow: auto;
+    padding: 24px 18px;
+  }
+  .toast { bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+}
+
+/* 星图移动端：底部署名让位给操作提示 */
+@media (max-width: 560px) {
+  .galaxy-hud { left: 14px; right: 14px; top: 14px; }
+  .galaxy-eyebrow { font-size: clamp(20px, 6.2vw, 26px); }
+  .galaxy-count { font-size: 12px; }
+  .galaxy-hud-actions { gap: 6px; }
+  .galaxy-hud-actions .galaxy-reset { font-size: 11.5px; padding: 8px 9px; }
+  .galaxy-motion { font-size: 11px; padding: 6px 8px; }
+  .galaxy-hint {
+    right: 12px;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    max-width: 58%;
+    text-align: right;
+    line-height: 1.5;
+    font-size: 10.5px;
+  }
+  .galaxy-back {
+    left: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    font-size: 12px;
+    padding: 9px 12px;
+  }
+  .sky-credits { display: none; }
+  .story-dock { left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+  .story-text { font-size: clamp(18px, 5.4vw, 24px); line-height: 1.55; }
+}

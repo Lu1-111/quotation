@@ -15,3 +15,8 @@ history-profiles/
 *.log
 zhihu-data-*.json
 zhihu-history-*.json
+
+# 本地 SSH 私钥与证书（AppID/Key 不放这里，放 .env）
+*.pem
+*_ed25519
+*.ed25519

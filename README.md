@@ -1,6 +1,6 @@
 # 可知星域
 
-<img src="star-atlas/shots/noosphere-monochrome-wordmark.png" width="1280" height="540" alt="可知星域 NOOSPHERE。黑白画面中，宇航员背对镜头，弧形光轨绕过黑色圆心，通往远处的星球。">
+<img src="star-atlas/shots/noosphere-monochrome-wordmark.png" width="1280" height="720" alt="可知星域 NOOSPHERE。黑白画面中，宇航员背对镜头，弧形光轨绕过黑色圆心，通往远处的星球。">
 
 **把知乎阅读足迹变成一张能飞进去的三维星图。**
 

@@ -8,6 +8,11 @@
 import { EventEmitter } from 'node:events';
 import { generateStructuredJson } from './llm.mjs';
 import {
+  MIN_PLANETS_PER_SECTOR,
+  consolidateSectors,
+  needsConsolidation,
+} from './sector-consolidator.mjs';
+import {
   DEFAULT_MAIN_STAR_ZONE,
   buildDynamicSubMapName,
   buildFilterRuleText,
@@ -50,15 +55,13 @@ export const STAR_WRITER_INSTRUCTIONS = [
   '你是「星图写入 Agent」，负责将星球数据库中新增的知识点逐一写入 3D 知识星图中的最合理星域与位置，并维护动态星域、星系、分支、色彩一致性与知识点连线。',
   '',
   '【必须严格遵守的动态星域与领域位置决策规则】',
-  '1. 全动态星域归类（重要）：',
-  '   - 星域（subMap）完全动态演化，没有任何固定预设大类！',
+  '1. 全动态精准分域（准确分类优先 · 无星球数下限）：',
+  '   - 星域（subMap）完全动态演化，没有任何固定预设大类，也没有单星域最低星球数下限！',
   '   - 每个已有星域都携带「内置筛选原则（filterDomains / filterRule）」。你必须依据 filterDomains / filterRule 判断新知识点是否应归入该星域，绝不能被用户自定义改名后的显示名（name）误导！',
-  '   - 若新知识点与某个已有非探索星域的 filterDomains 属于同一学科或高度紧密相关领域，设置 createNewSubMap=false 并填入该 subMapId。',
-  '   - 若新知识点属于与当前全部已有星域差异明显的新独立知识领域，设置 createNewSubMap=true，并动态命名 newSubMapName（如“量子物理星域”“游戏与交互设计星域”）、给出简洁 newSubMapDescription 和内置领域词表 newSubMapFilterDomains（1-4 个领域名）。',
-  '   - 保持星域数量克制且有凝聚力，不要每颗星球都单独建一个星域，也不要把毫无关系的学科硬塞在一起。',
-  '2. 语义归类星系，严禁死板字面匹配：',
-  '   - 例如“AI”“人工智能”“大模型”“强化学习”“多模态”在语义上同属“人工智能”，必须归入同一星系。',
-  '   - 仅在目标星域内确实不存在对应细分野星系时，才设 createNewGalaxy=true。',
+  '   - 准确分类是第一原则：仅当知识点在真实学科/知识体系上确实与某个已有星域紧密同源时，才设 createNewSubMap=false 并归入该已有星域 subMapId（同时避免因微小同义词差异重复拆域）。',
+  '   - 凡是明显属于不同独立学科大类的新知识点（例如「人工智能」「经济与金融」「生命与医学」「人文与历史」「游戏开发与设计」「影视与艺术」「生活美学」「物理与天文」等），哪怕本批只有 1~3 颗星球，也必须设 createNewSubMap=true 独立开辟对应星域，并动态命名 newSubMapName（4-12 字、以“星域”结尾）、给出 newSubMapDescription 和 newSubMapFilterDomains（1-4 个领域名）。严禁为了凑数量而把跨学科、不相关的星球硬塞进同一个星域！',
+  '2. 单星系规则（每个星域只保留 1 个星系，细分方向只用 branchName 表达）：',
+  '   - 每个星域只包含 1 个主星系，createNewGalaxy 恒设为 false！若目标星域已存在星系，直接填入该 galaxyId（禁止在同一个星域内额外创建第二个星系）；细分子方向全部通过 branchName（分支名称）来表达与配色。',
   '3. 分支划分（branchName）：',
   '   - 能契合已有分支的优先归入已有分支（同分支星球共享完全相同颜色）；新细分方向给出 2-10 字简洁分支名。',
   '4. 关联连线（links）：',
@@ -367,10 +370,11 @@ function inferLinksFallback(entry, existingPlanets, { allowCrossDomainFallback =
 
 function buildWriterPrompt(starMap, pendingBatch) {
   const atlasSubMaps = (starMap.subMaps || [])
-    .filter((m) => !m.fogEnabled && m.mode !== 'exploration')
+    .filter((m) => m.mode !== 'exploration')
     .map((m) => ({
       subMapId: m.id,
       displayName: m.name,
+      planetCount: (starMap.planets || []).filter((p) => p.subMapId === m.id).length,
       filterDomains: m.filterDomains || [],
       filterRule: m.filterRule || '',
       galaxies: (starMap.galaxies || []).filter((g) => g.subMapId === m.id).map((g) => ({
@@ -465,7 +469,13 @@ function buildMovePlanetPrompt(planet, targetSubMap, targetGalaxies, targetPlane
   ].join('\n');
 }
 
-export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onStarMapUpdated }) {
+export function createStarWriterAgent({
+  planetsDb,
+  starMapStore,
+  getModel,
+  onStarMapUpdated,
+  minPlanetsPerSector = 0,
+}) {
   const events = new EventEmitter();
   let queue = Promise.resolve();
   let activeDeadlineAt = null;
@@ -477,13 +487,13 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
   function ensureDynamicSubMap(starMap, { explicitSubMapId, decisionSubMapId, createNewSubMap, newSubMapName, newSubMapDescription, newSubMapFilterDomains, domainName }) {
     starMap.subMaps = Array.isArray(starMap.subMaps) ? starMap.subMaps : [];
 
-    // 1. 显式指定目标星域（例如开拓迷雾星图）
+    // 1. 显式指定目标星域（例如开拓探索星图）
     if (explicitSubMapId) {
       const explicit = starMap.subMaps.find((m) => m.id === explicitSubMapId);
       if (explicit) return explicit;
     }
 
-    const atlasSubMaps = starMap.subMaps.filter((m) => !m.fogEnabled && m.mode !== 'exploration');
+    const atlasSubMaps = starMap.subMaps.filter((m) => m.mode !== 'exploration');
 
     // 2. Agent 明确指定归入某已有非探索星域
     if (!createNewSubMap && decisionSubMapId) {
@@ -513,8 +523,6 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
       filterDomains,
       filterRule: buildFilterRuleText(filterDomains),
       mode: 'atlas',
-      fogEnabled: false,
-      fogCleared: true,
       mainStarZone: {
         center: { ...DEFAULT_MAIN_STAR_ZONE.center },
         radius: DEFAULT_MAIN_STAR_ZONE.radius,
@@ -535,6 +543,19 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
     const scopedGalaxies = targetSubMapId
       ? starMap.galaxies.filter((g) => g.subMapId === targetSubMapId)
       : starMap.galaxies;
+
+    // 0. 单星系铁律：每个星域只保留 1 个星系，细分领域由分支承载
+    if (ownerSubMap && scopedGalaxies.length >= 1) {
+      const primary = scopedGalaxies[0];
+      primary.aliases = Array.isArray(primary.aliases) ? primary.aliases : [];
+      for (const alias of [rawDomain, newGalaxyName]) {
+        const clean = String(alias || '').trim();
+        if (clean && !primary.aliases.includes(clean) && primary.name !== clean) {
+          primary.aliases.push(clean);
+        }
+      }
+      return { galaxy: primary, created: false };
+    }
 
     // 1. 优先按显式 galaxyId 查找（需落在同一星域内）
     if (!createNewGalaxy && galaxyId) {
@@ -890,14 +911,14 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
       const starMap = await starMapStore.read();
       const { model } = await getModel();
       const mode = model ? 'llm_fast_parallel' : 'fallback_rules';
-      const batchSize = 24;
+      const batchSize = 30;
       let placedCount = 0;
       let newGalaxies = 0;
       let addedLinks = 0;
       const placedIds = [];
       const newlyPlacedPlanets = [];
 
-      // 将全部待写入星球按 24 颗/批并行请求极速档 LLM（避免旧版串行 8 颗/批耗去 25-35s）
+      // 按 30 颗/批整体请求云端大模型做全局一致的精准分域与连线，给予充足思考与生成时间（最多 20s/批）
       const batches = [];
       for (let i = 0; i < pending.length; i += batchSize) {
         batches.push(pending.slice(i, i + batchSize));
@@ -905,9 +926,9 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
 
       const placementsById = new Map();
       const effectiveDeadline = Number.isFinite(deadlineAt) ? deadlineAt : activeDeadlineAt;
-      const remainingForWriter = Number.isFinite(effectiveDeadline) ? effectiveDeadline - Date.now() : 3_200;
-      if (model && remainingForWriter > 950) {
-        const batchTimeoutMs = Math.min(2_100, Math.max(900, remainingForWriter - 150));
+      const remainingForWriter = Number.isFinite(effectiveDeadline) ? effectiveDeadline - Date.now() : 22_000;
+      if (model && remainingForWriter > 1_500) {
+        const batchTimeoutMs = Math.min(20_000, Math.max(6_000, remainingForWriter - 500));
         await Promise.all(
           batches.map(async (batch) => {
             try {
@@ -926,7 +947,7 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
                 if (item?.planetDbId) placementsById.set(String(item.planetDbId), item);
               }
             } catch {
-              // 单批超时时自动由语义规则接管落位，保证全链路 < 10s
+              // 极端网络超时时自动由语义规则接管落位
             }
           }),
         );
@@ -966,6 +987,18 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
         addedLinks += links.length;
       }
 
+      const deps = {
+        positionPlanet: computePlanetPosition,
+        ensureBranch: (galaxy, name) => ensureBranch(starMap, galaxy, name),
+      };
+      const remainingForConsolidation = Number.isFinite(effectiveDeadline) ? effectiveDeadline - Date.now() : 4_000;
+      const consolidation = await consolidateSectors(starMap, {
+        minPlanets: minPlanetsPerSector,
+        model,
+        timeoutMs: Math.min(6_000, Math.max(2_500, remainingForConsolidation)),
+        deps,
+      });
+
       const savedMap = await starMapStore.save(starMap);
       await planetsDb.markPlaced(placedIds);
 
@@ -974,6 +1007,7 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
         placedCount,
         newGalaxies,
         addedLinks,
+        consolidation,
         totalGalaxies: savedMap.galaxies.length,
         totalPlanets: savedMap.planets.length,
         totalLinks: savedMap.links.length,
@@ -1028,11 +1062,53 @@ export function createStarWriterAgent({ planetsDb, starMapStore, getModel, onSta
     planetsDb.stopWatching();
   }
 
+  function consolidateExisting() {
+    const task = queue.then(async () => {
+      const starMap = await starMapStore.read();
+      if (!needsConsolidation(starMap, minPlanetsPerSector)) {
+        return { changed: false, starMap };
+      }
+      const { model } = await getModel();
+      const deps = {
+        positionPlanet: computePlanetPosition,
+        ensureBranch: (galaxy, name) => ensureBranch(starMap, galaxy, name),
+      };
+      const consolidation = await consolidateSectors(starMap, {
+        minPlanets: minPlanetsPerSector,
+        model,
+        timeoutMs: 8_000,
+        deps,
+      });
+      if (!consolidation.changed) {
+        return { ...consolidation, starMap };
+      }
+      const saved = await starMapStore.save(starMap);
+      const stats = {
+        mode: model ? 'llm_consolidation' : 'rules_consolidation',
+        placedCount: 0,
+        newGalaxies: 0,
+        addedLinks: 0,
+        consolidation,
+        totalGalaxies: saved.galaxies.length,
+        totalPlanets: saved.planets.length,
+        totalLinks: saved.links.length,
+        updatedAt: saved.updatedAt,
+      };
+      lastRunStats = stats;
+      events.emit('placed', { stats, newlyPlacedPlanets: [], starMap: saved });
+      onStarMapUpdated?.({ stats, newlyPlacedPlanets: [], starMap: saved });
+      return { ...consolidation, starMap: saved };
+    });
+    queue = task.catch(() => {});
+    return task;
+  }
+
   return {
     events,
     startWatching,
     stopWatching,
     processPending,
+    consolidateExisting,
     setPipelineDeadline(ts) {
       activeDeadlineAt = Number.isFinite(ts) ? ts : null;
     },

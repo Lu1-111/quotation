@@ -5,6 +5,8 @@
 //    - 进度转满 100 时      ：状态栏停止闪烁并保持稳定常亮 (.hud-stabilized)，随后中央进度条渐暗 (.loader-dim)
 //    - 舱门运动时           ：以沉稳慢速 (1.28s) 打开或合拢关闭，状态栏随舱门一同移出/淡出消失
 
+import { playHyperWarpPrelude } from './hyper-warp.js?v=3';
+
 const STORAGE_KEY = 'sa-cosmic-transition';
 const REDUCE_MOTION = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
 const RING_R = 66;
@@ -29,9 +31,15 @@ const STAGE_COPY = {
     ['锁定目标坐标', 'LOCKING TARGET SECTOR'],
   ],
   frontier: [
-    ['探测暗雾边疆', 'PROBING DARK FRONTIER'],
+    ['探测未知边疆', 'PROBING NEW FRONTIER'],
     ['检索高维信标', 'INDEXING ZHIHU BEACONS'],
     ['构筑初始星域', 'SEEDING NEW SECTOR'],
+  ],
+  sync: [
+    ['接收知乎信标', 'RECEIVING ZHIHU BEACONS'],
+    ['提炼知识星核', 'DISTILLING KNOWLEDGE CORES'],
+    ['编织星域轨道', 'WEAVING SECTOR ORBITS'],
+    ['汇聚星河', 'CONVERGING STAR RIVERS'],
   ],
   default: [
     ['同步星港档案', 'SYNCING STARPORT ARCHIVE'],
@@ -151,6 +159,7 @@ class CosmicTransitionDirector {
     this.airlockEl = null;
     this.progress = 0;
     this.rafId = 0;
+    this._animateResolve = null;
     this.rampTimer = 0;
     this.hatch = 'open';
     this.stageSteps = STAGE_COPY.default;
@@ -247,11 +256,20 @@ class CosmicTransitionDirector {
     }
   }
 
-  animateTo(target, durationMs = 260) {
+  cancelAnimation() {
     cancelAnimationFrame(this.rafId);
+    this.rafId = 0;
+    const prevResolve = this._animateResolve;
+    this._animateResolve = null;
+    if (typeof prevResolve === 'function') prevResolve();
+  }
+
+  animateTo(target, durationMs = 260) {
+    this.cancelAnimation();
     const from = this.progress;
     const start = performance.now();
     return new Promise((resolve) => {
+      this._animateResolve = resolve;
       const tick = (now) => {
         const k = durationMs <= 0 ? 1 : Math.min(1, (now - start) / durationMs);
         const eased = 1 - Math.pow(1 - k, 2.2);
@@ -259,6 +277,10 @@ class CosmicTransitionDirector {
         if (k < 1) {
           this.rafId = requestAnimationFrame(tick);
         } else {
+          this.rafId = 0;
+          if (this._animateResolve === resolve) {
+            this._animateResolve = null;
+          }
           resolve();
         }
       };
@@ -278,6 +300,15 @@ class CosmicTransitionDirector {
     }, 115);
   }
 
+  reportProgress(pct, sub = null) {
+    clearInterval(this.rampTimer);
+    const target = Math.max(this.progress, Math.min(99, Number(pct) || 0));
+    this.animateTo(target, 320);
+    if (sub != null) {
+      this.setCopy({ sub });
+    }
+  }
+
   show({
     mode = 'portal',
     hatch = 'open',
@@ -285,10 +316,11 @@ class CosmicTransitionDirector {
     title,
     sub = '',
     telemetry = null,
+    manualProgress = false,
   } = {}) {
     this.mount();
     clearInterval(this.rampTimer);
-    cancelAnimationFrame(this.rafId);
+    this.cancelAnimation();
 
     this.hatch = hatch === 'close' ? 'close' : 'open';
     const copyKey = this.hatch === 'close'
@@ -329,7 +361,11 @@ class CosmicTransitionDirector {
       this.setCopy({ title, kicker: kicker || firstEn, sub });
     }
 
-    this.startRamp();
+    if (manualProgress) {
+      this.renderProgress(0);
+    } else {
+      this.startRamp();
+    }
     void this.el.offsetWidth;
     this.el.classList.add('on');
   }
@@ -339,7 +375,7 @@ class CosmicTransitionDirector {
     clearInterval(this.rampTimer);
 
     if (REDUCE_MOTION.matches) {
-      cancelAnimationFrame(this.rafId);
+      this.cancelAnimation();
       if (typeof onSealed === 'function') await onSealed();
       this.el.className = 'cosmic-transition';
       this.el.hidden = true;
@@ -389,8 +425,40 @@ class CosmicTransitionDirector {
   async run(options, asyncTask) {
     const hatch = options?.hatch === 'close' ? 'close' : 'open';
     const minDurationMs = REDUCE_MOTION.matches ? 60 : (options?.minDurationMs ?? 960);
+    const useHyperWarp = Boolean(options?.hyperWarp) && hatch === 'open' && !REDUCE_MOTION.matches;
+    const runParallelWithPrelude = useHyperWarp && options?.hyperWarpParallel !== false;
+
+    const callbacks = {
+      setStatus: (sub) => {
+        if (sub && this.titleEl) {
+          this.customCopyLocked = true;
+          this.titleEl.textContent = String(sub).replace(/[…\.]+$/u, '');
+        }
+      },
+      setProgress: (pct, sub) => this.reportProgress(pct, sub),
+    };
+
+    let prelude = null;
+    let parallelTaskPromise = null;
+    if (useHyperWarp) {
+      if (runParallelWithPrelude) {
+        // 纯网络请求任务在高速穿梭启动瞬间并行出发，零额外等待损耗
+        parallelTaskPromise = Promise.resolve().then(() => asyncTask(callbacks));
+        parallelTaskPromise.catch(() => {});
+      }
+      prelude = await playHyperWarpPrelude({
+        durationMs: options?.hyperWarpDurationMs ?? 1550,
+        kickerLeft: options?.hyperWarpKicker || 'HYPERDRIVE ENGAGED // WARP TRANSIT',
+        targetLabel: options?.hyperWarpTarget || 'TARGET: UNKNOWN SECTOR',
+        caption: options?.hyperWarpCaption || '正在突破曲率航道 · 跃迁穿梭中',
+      });
+    }
+
     const started = performance.now();
-    this.show({ ...options, hatch });
+    this.show({ ...options, hatch, manualProgress: Boolean(options?.manualProgress) });
+    if (prelude) {
+      prelude.revealLoadingScreen();
+    }
 
     if (hatch === 'close') {
       const elapsed = performance.now() - started;
@@ -402,6 +470,7 @@ class CosmicTransitionDirector {
         onSealed: async () => {
           result = await asyncTask({
             setStatus: () => {},
+            setProgress: () => {},
           });
         },
       });
@@ -409,14 +478,9 @@ class CosmicTransitionDirector {
     }
 
     try {
-      const result = await asyncTask({
-        setStatus: (sub) => {
-          if (sub && this.titleEl) {
-            this.customCopyLocked = true;
-            this.titleEl.textContent = String(sub).replace(/[…\.]+$/u, '');
-          }
-        },
-      });
+      const result = parallelTaskPromise
+        ? await parallelTaskPromise
+        : await asyncTask(callbacks);
       const elapsed = performance.now() - started;
       if (elapsed < minDurationMs) {
         await wait(minDurationMs - elapsed);
@@ -424,8 +488,9 @@ class CosmicTransitionDirector {
       await this.hide();
       return result;
     } catch (err) {
+      prelude?.cleanup?.();
       clearInterval(this.rampTimer);
-      cancelAnimationFrame(this.rafId);
+      this.cancelAnimation();
       if (this.el) {
         this.el.className = 'cosmic-transition';
         this.el.hidden = true;

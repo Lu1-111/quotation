@@ -519,9 +519,11 @@ export async function streamChatText({
   throw new Error('流式模型调用失败。');
 }
 
+let llmTmpSeq = 0;
+
 async function atomicWriteJson(filePath, data) {
   await mkdir(path.dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.${++llmTmpSeq}.${Math.random().toString(36).slice(2, 8)}.tmp`;
   await writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
   await rename(tmp, filePath);
 }

@@ -15,6 +15,7 @@ export function createPlanetExplorationModule({
   getModel,
   getAccessSecret,
   getActiveAccountKey = null,
+  getActiveAccount = null,
   searchToolOverride = null,
   wikiFetchImpl = fetch,
   enableWikiFallback = true,
@@ -35,7 +36,7 @@ export function createPlanetExplorationModule({
     getModel,
   });
 
-  const readerService = createInAppReaderService({ collector, getActiveAccountKey });
+  const readerService = createInAppReaderService({ collector, getActiveAccountKey, getActiveAccount });
 
   const frontierAgent = createFrontierAgent({
     searchTool,
@@ -92,7 +93,7 @@ export function createPlanetExplorationModule({
     // 1. 使用与采集模块一体化的知乎登录会话在站内拉取完整帖子内容
     const loaded = await readerService.loadPost(target);
 
-    // 若起点星球位于「开拓」迷雾探索子星图内，则将新帖绑定到同一子星图与起点星球，跃迁后直接在同一迷雾星图内点亮新星球并驱散迷雾！
+    // 若起点星球位于「开拓」探索子星图内，则将新帖绑定到同一子星图与起点星球，跃迁后直接在同一探索星图内点亮新星球！
     if (originPlanet?.id) {
       const sm = await starMapStore.read();
       const originNode = sm.planets.find((p) => p.id === originPlanet.id);

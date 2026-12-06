@@ -3,6 +3,7 @@
 //   user-db.json / planets-db.json / star-map.json / profile.json / detail-cache.json
 // - 退出登录后 activeAccount 置为 null：所有读取均返回空态，所有星图/数据写入均拒绝，绝不暴露原账号数据
 // - 通过统一代理对象暴露 userDb / planetsDb / starMapStore / profileStore，切换账号时自动重绑文件监听
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
@@ -31,9 +32,12 @@ function authRequiredError(message = '当前未登录账号，请先登录知乎
   return Object.assign(new Error(message), { status: 401, code: 'AUTH_REQUIRED' });
 }
 
+let tmpFileSeq = 0;
+
 async function atomicWriteJson(filePath, data) {
   await mkdir(path.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  const unique = `${++tmpFileSeq}.${Math.random().toString(36).slice(2, 8)}`;
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${unique}.tmp`;
   await writeFile(tmpPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
   await rename(tmpPath, filePath);
 }
@@ -62,9 +66,26 @@ export function createAccountDatabaseManager({ dataDir }) {
   let watchingPlanets = false;
   const planetsEvents = new EventEmitter();
   let detachPlanetsListener = null;
+  const requestScope = new AsyncLocalStorage();
+  const storesByKey = new Map();
+  const storeInitPromises = new Map();
+  let registryWriteChain = Promise.resolve();
 
-  async function saveRegistry() {
-    await atomicWriteJson(registryPath, registry);
+  function getEffectiveAccount() {
+    const scope = requestScope.getStore();
+    return scope ? scope.account : registry.activeAccount;
+  }
+
+  function getEffectiveStores() {
+    const scope = requestScope.getStore();
+    return scope ? scope.stores : activeStores;
+  }
+
+  function saveRegistry() {
+    const snapshot = structuredClone(registry);
+    const task = registryWriteChain.then(() => atomicWriteJson(registryPath, snapshot));
+    registryWriteChain = task.catch(() => {});
+    return task;
   }
 
   function resolveAccountDir(accountKey) {
@@ -119,37 +140,57 @@ export function createAccountDatabaseManager({ dataDir }) {
     }
   }
 
+  async function getOrCreateAccountStores(account) {
+    if (!account?.key) return null;
+    if (storesByKey.has(account.key)) {
+      return storesByKey.get(account.key);
+    }
+    if (storeInitPromises.has(account.key)) {
+      return storeInitPromises.get(account.key);
+    }
+    const initTask = (async () => {
+      const accountDir = resolveAccountDir(account.key);
+      await mkdir(accountDir, { recursive: true });
+      const uDb = createUserDatabase(path.join(accountDir, 'user-db.json'));
+      const pDb = createPlanetsDatabase(path.join(accountDir, 'planets-db.json'));
+      const sMap = createStarMapStore(path.join(accountDir, 'star-map.json'));
+      const prof = createProfileStore(path.join(accountDir, 'profile.json'));
+      await Promise.all([uDb.ensureInitialized(), pDb.ensureInitialized(), sMap.ensureInitialized()]);
+      const stores = {
+        accountDir,
+        detailCachePath: path.join(accountDir, 'detail-cache.json'),
+        userDb: uDb,
+        planetsDb: pDb,
+        starMapStore: sMap,
+        profileStore: prof,
+      };
+      storesByKey.set(account.key, stores);
+      return stores;
+    })().finally(() => {
+      storeInitPromises.delete(account.key);
+    });
+    storeInitPromises.set(account.key, initTask);
+    return initTask;
+  }
+
   async function mountAccountStores(account) {
     detachCurrentPlanetsWatcher();
-    if (!account?.key) {
+    const stores = await getOrCreateAccountStores(account);
+    if (!stores) {
       activeStores = null;
       return null;
     }
-    const accountDir = resolveAccountDir(account.key);
-    await mkdir(accountDir, { recursive: true });
-    const uDb = createUserDatabase(path.join(accountDir, 'user-db.json'));
-    const pDb = createPlanetsDatabase(path.join(accountDir, 'planets-db.json'));
-    const sMap = createStarMapStore(path.join(accountDir, 'star-map.json'));
-    const prof = createProfileStore(path.join(accountDir, 'profile.json'));
-    await Promise.all([uDb.ensureInitialized(), pDb.ensureInitialized(), sMap.ensureInitialized()]);
 
     const onPlanetsChange = (payload) => {
       planetsEvents.emit('change', payload);
     };
-    pDb.events.on('change', onPlanetsChange);
-    detachPlanetsListener = () => pDb.events.off('change', onPlanetsChange);
+    stores.planetsDb.events.on('change', onPlanetsChange);
+    detachPlanetsListener = () => stores.planetsDb.events.off('change', onPlanetsChange);
     if (watchingPlanets) {
-      pDb.startWatching();
+      stores.planetsDb.startWatching();
     }
 
-    activeStores = {
-      accountDir,
-      detailCachePath: path.join(accountDir, 'detail-cache.json'),
-      userDb: uDb,
-      planetsDb: pDb,
-      starMapStore: sMap,
-      profileStore: prof,
-    };
+    activeStores = stores;
     return activeStores;
   }
 
@@ -212,7 +253,8 @@ export function createAccountDatabaseManager({ dataDir }) {
     if (saved && typeof saved === 'object') {
       registry = {
         schemaVersion: 1,
-        activeAccount: saved.activeAccount || null,
+        // OAuth 会话只存在于服务进程中，重启后需重新授权。
+        activeAccount: saved.activeAccount?.provider === 'oauth' ? null : saved.activeAccount || null,
         knownAccounts: Array.isArray(saved.knownAccounts) ? saved.knownAccounts : [],
         nicknameAliases: saved.nicknameAliases && typeof saved.nicknameAliases === 'object' ? saved.nicknameAliases : {},
       };
@@ -223,35 +265,72 @@ export function createAccountDatabaseManager({ dataDir }) {
     return registry.activeAccount;
   }
 
-  async function switchAccount({ id, slug = '', nickname = '', provider = 'zhihu' } = {}) {
+  async function registerAccountRecord({ id, slug = '', nickname = '', provider = 'zhihu' } = {}) {
     const key = resolveAccountKey({ id, slug, nickname, provider });
-    const prevKey = registry.activeAccount?.key || null;
-    const now = new Date().toISOString();
     const cleanId = String(id || slug || (provider === 'demo' ? 'demo' : '')).trim() || key;
+    const cleanSlug = String(slug || '').trim();
     const cleanNick = String(nickname || '').trim() || (provider === 'demo' ? '演示账号' : '知乎用户');
 
+    const idx = registry.knownAccounts.findIndex((a) => a.key === key);
+    const prev = idx >= 0 ? registry.knownAccounts[idx] : null;
+    const aliasChanged = provider !== 'demo' && cleanNick && registry.nicknameAliases[cleanNick] !== key;
+    const recordChanged =
+      !prev ||
+      prev.id !== cleanId ||
+      (prev.slug || '') !== cleanSlug ||
+      prev.nickname !== cleanNick ||
+      prev.provider !== provider ||
+      Boolean(aliasChanged);
+
+    if (!recordChanged) {
+      return { account: prev, changed: false };
+    }
+
+    const now = new Date().toISOString();
     const account = {
+      ...(prev || {}),
       key,
       id: cleanId,
-      slug: String(slug || '').trim(),
+      slug: cleanSlug,
       nickname: cleanNick,
       provider,
       updatedAt: now,
     };
 
-    const idx = registry.knownAccounts.findIndex((a) => a.key === key);
     if (idx >= 0) {
-      registry.knownAccounts[idx] = { ...registry.knownAccounts[idx], ...account };
+      registry.knownAccounts[idx] = account;
     } else {
       registry.knownAccounts.push(account);
     }
     if (provider !== 'demo' && cleanNick) {
       registry.nicknameAliases[cleanNick] = key;
     }
+    return { account, changed: true };
+  }
+
+  async function ensureAccountStores(accountInfo = {}) {
+    const { account, changed } = await registerAccountRecord(accountInfo);
+    if (changed) {
+      await saveRegistry();
+    }
+    const stores = await getOrCreateAccountStores(account);
+    return { account, stores };
+  }
+
+  function runWithAccount(ctxOrNull, fn) {
+    const scope = ctxOrNull
+      ? { account: ctxOrNull.account, stores: ctxOrNull.stores }
+      : { account: null, stores: null };
+    return requestScope.run(scope, fn);
+  }
+
+  async function switchAccount(accountInfo = {}) {
+    const prevKey = registry.activeAccount?.key || null;
+    const { account } = await registerAccountRecord(accountInfo);
     registry.activeAccount = account;
     await saveRegistry();
 
-    const switched = prevKey !== key || !activeStores;
+    const switched = prevKey !== account.key || !activeStores;
     if (switched) {
       await mountAccountStores(account);
     }
@@ -268,25 +347,29 @@ export function createAccountDatabaseManager({ dataDir }) {
   }
 
   function requireStores(label) {
-    if (!activeStores || !registry.activeAccount) {
+    const stores = getEffectiveStores();
+    const account = getEffectiveAccount();
+    if (!stores || !account) {
       throw authRequiredError(`请先登录知乎账号后再操作${label || '个人数据'}。`);
     }
-    return activeStores;
+    return stores;
   }
 
   // ---------- 账号隔离代理：userDb ----------
   const userDbProxy = {
     get filePath() {
-      return activeStores?.userDb?.filePath || path.join(dataDir, 'user-db.json');
+      return getEffectiveStores()?.userDb?.filePath || path.join(dataDir, 'user-db.json');
     },
     formatDeclaration: USER_DB_FORMAT_DECLARATION,
     async ensureInitialized() {
-      if (!activeStores) return createEmptyUserDb();
-      return activeStores.userDb.ensureInitialized();
+      const stores = getEffectiveStores();
+      if (!stores) return createEmptyUserDb();
+      return stores.userDb.ensureInitialized();
     },
     async read() {
-      if (!activeStores) return createEmptyUserDb();
-      return activeStores.userDb.read();
+      const stores = getEffectiveStores();
+      if (!stores) return createEmptyUserDb();
+      return stores.userDb.read();
     },
     async saveSnapshot(snapshot, meta) {
       return requireStores('用户数据库').userDb.saveSnapshot(snapshot, meta);
@@ -305,24 +388,27 @@ export function createAccountDatabaseManager({ dataDir }) {
   // ---------- 账号隔离代理：planetsDb ----------
   const planetsDbProxy = {
     get filePath() {
-      return activeStores?.planetsDb?.filePath || path.join(dataDir, 'planets-db.json');
+      return getEffectiveStores()?.planetsDb?.filePath || path.join(dataDir, 'planets-db.json');
     },
     formatDeclaration: PLANETS_DB_FORMAT_DECLARATION,
     events: planetsEvents,
     async ensureInitialized() {
-      if (!activeStores) return createEmptyPlanetsDb();
-      return activeStores.planetsDb.ensureInitialized();
+      const stores = getEffectiveStores();
+      if (!stores) return createEmptyPlanetsDb();
+      return stores.planetsDb.ensureInitialized();
     },
     async read() {
-      if (!activeStores) return createEmptyPlanetsDb();
-      return activeStores.planetsDb.read();
+      const stores = getEffectiveStores();
+      if (!stores) return createEmptyPlanetsDb();
+      return stores.planetsDb.read();
     },
     async addPlanets(list) {
       return requireStores('星球数据库').planetsDb.addPlanets(list);
     },
     async backfillSources(recordByKey) {
-      if (!activeStores) return createEmptyPlanetsDb();
-      return activeStores.planetsDb.backfillSources(recordByKey);
+      const stores = getEffectiveStores();
+      if (!stores) return createEmptyPlanetsDb();
+      return stores.planetsDb.backfillSources(recordByKey);
     },
     async markPlaced(ids) {
       return requireStores('星球数据库').planetsDb.markPlaced(ids);
@@ -334,8 +420,9 @@ export function createAccountDatabaseManager({ dataDir }) {
       return requireStores('星球数据库').planetsDb.clear();
     },
     async getPending() {
-      if (!activeStores) return [];
-      return activeStores.planetsDb.getPending();
+      const stores = getEffectiveStores();
+      if (!stores) return [];
+      return stores.planetsDb.getPending();
     },
     startWatching() {
       watchingPlanets = true;
@@ -354,15 +441,17 @@ export function createAccountDatabaseManager({ dataDir }) {
   // ---------- 账号隔离代理：starMapStore ----------
   const starMapStoreProxy = {
     get filePath() {
-      return activeStores?.starMapStore?.filePath || path.join(dataDir, 'star-map.json');
+      return getEffectiveStores()?.starMapStore?.filePath || path.join(dataDir, 'star-map.json');
     },
     async ensureInitialized() {
-      if (!activeStores) return createEmptyStarMap();
-      return activeStores.starMapStore.ensureInitialized();
+      const stores = getEffectiveStores();
+      if (!stores) return createEmptyStarMap();
+      return stores.starMapStore.ensureInitialized();
     },
     async read() {
-      if (!activeStores) return createEmptyStarMap();
-      return activeStores.starMapStore.read();
+      const stores = getEffectiveStores();
+      if (!stores) return createEmptyStarMap();
+      return stores.starMapStore.read();
     },
     async save(map) {
       return requireStores('知识星图').starMapStore.save(map);
@@ -387,11 +476,12 @@ export function createAccountDatabaseManager({ dataDir }) {
   // ---------- 账号隔离代理：profileStore ----------
   const profileStoreProxy = {
     get filePath() {
-      return activeStores?.profileStore?.filePath || path.join(dataDir, 'profile.json');
+      return getEffectiveStores()?.profileStore?.filePath || path.join(dataDir, 'profile.json');
     },
     async read() {
-      if (!activeStores) return null;
-      return activeStores.profileStore.read();
+      const stores = getEffectiveStores();
+      if (!stores) return null;
+      return stores.profileStore.read();
     },
     async save(profile) {
       return requireStores('用户画像').profileStore.save(profile);
@@ -404,19 +494,37 @@ export function createAccountDatabaseManager({ dataDir }) {
   return {
     initialize,
     switchAccount,
+    ensureAccountStores,
+    runWithAccount,
     clearActiveAccount,
-    isAuthenticated: () => Boolean(registry.activeAccount && activeStores),
-    getActiveAccount: () => (registry.activeAccount ? { ...registry.activeAccount } : null),
-    getAccountDir: () => activeStores?.accountDir || null,
-    getDetailCachePath: () => activeStores?.detailCachePath || path.join(dataDir, 'detail-cache.json'),
-    listAccounts: () =>
-      (registry.knownAccounts || []).map((a) => ({
+    isAuthenticated: () => Boolean(getEffectiveAccount() && getEffectiveStores()),
+    getActiveAccount: () => {
+      const acc = getEffectiveAccount();
+      return acc ? { ...acc } : null;
+    },
+    getAccountDir: () => getEffectiveStores()?.accountDir || null,
+    getDetailCachePath: () => getEffectiveStores()?.detailCachePath || path.join(dataDir, 'detail-cache.json'),
+    listAccounts: () => {
+      if (requestScope.getStore()) {
+        const eff = getEffectiveAccount();
+        return eff
+          ? [{
+              key: eff.key,
+              nickname: eff.nickname,
+              provider: eff.provider,
+              updatedAt: eff.updatedAt,
+              active: true,
+            }]
+          : [];
+      }
+      return (registry.knownAccounts || []).map((a) => ({
         key: a.key,
         nickname: a.nickname,
         provider: a.provider,
         updatedAt: a.updatedAt,
         active: registry.activeAccount?.key === a.key,
-      })),
+      }));
+    },
     userDb: userDbProxy,
     planetsDb: planetsDbProxy,
     starMapStore: starMapStoreProxy,

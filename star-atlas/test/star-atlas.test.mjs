@@ -168,6 +168,7 @@ test('星图写入 Agent：语义领域归并（AI=人工智能）、动态新�
       planetsDb,
       starMapStore,
       getModel: async () => ({ model: null, modelName: null }),
+      minPlanetsPerSector: 1,
     });
     writer.startWatching();
 
@@ -279,6 +280,7 @@ test('端到端 HTTP 服务：演示采集 -> 用户库 -> 画像 Agent + 数据
       dataDir: path.join(dir, 'data'),
       secretsDir: path.join(dir, '.data'),
       getModelOverride: async () => ({ model: null, modelName: null }),
+      minPlanetsPerSector: 1,
     });
 
     await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
@@ -419,6 +421,7 @@ test('星球探索 · 跃迁子模块：联想检索 3 个高互动知识帖 -> 
       secretsDir: path.join(dir, '.data'),
       getModelOverride: async () => ({ model: null, modelName: null }),
       searchToolOverride: mockSearchTool,
+      minPlanetsPerSector: 1,
     });
 
     await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
@@ -474,7 +477,7 @@ test('星球探索 · 跃迁子模块：联想检索 3 个高互动知识帖 -> 
   });
 });
 
-test('星球探索 · 开拓子模块与多子星图切换：热点话题+换一批 / 自选主题 / 同步新领域触发 / 迷雾星图内持续跃迁驱散迷雾', async () => {
+test('星球探索 · 开拓子模块与多子星图切换：热点话题+换一批 / 自选主题 / 同步新领域触发 / 探索星图内持续跃迁', async () => {
   await withTempDir(async (dir) => {
     let searchCall = 0;
     const mockSearchTool = {
@@ -544,6 +547,7 @@ test('星球探索 · 开拓子模块与多子星图切换：热点话题+换一
       secretsDir: path.join(dir, '.data'),
       getModelOverride: async () => ({ model: null, modelName: null }),
       searchToolOverride: mockSearchTool,
+      minPlanetsPerSector: 1,
     });
 
     await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
@@ -564,7 +568,7 @@ test('星球探索 · 开拓子模块与多子星图切换：热点话题+换一
       }).then((r) => r.json());
       assert.equal(switched.activeSubMapId, secondSubMap.id, '切换星图接口应更新当前激活子星图');
 
-      // 2. 第二轮演示同步 -> 新增全新「生物医学」领域，验证系统自动弹出开拓探索建议并支持一键开启迷雾星图
+      // 2. 第二轮演示同步 -> 新增全新「生物医学」领域，验证系统自动弹出开拓探索建议并支持一键开启探索星图
       await fetch(`${base}/api/collection/sync-demo`, { method: 'POST' });
       const sugRes = await (await fetch(`${base}/api/exploration/frontier/suggestions`)).json();
       assert.ok(sugRes.suggestions.length >= 1, '同步出现不属于既有任一领域的新内容后，系统应给出开拓建议');
@@ -579,7 +583,7 @@ test('星球探索 · 开拓子模块与多子星图切换：热点话题+换一
         body: JSON.stringify({ suggestionId: sugRes.suggestions[0].suggestionId }),
       }).then((r) => r.json());
       assert.equal(accepted.subMap.mode, 'exploration');
-      assert.equal(accepted.subMap.fogEnabled, true);
+      assert.equal('fogEnabled' in accepted.subMap, false);
       assert.ok(accepted.seedPlanet, '接受系统开拓建议后应立即点亮第一颗种子星球');
 
       // 3. [主动发起 · 路线 1] 获取有知识启发性的热点话题 + 验证过滤娱乐八卦 + 验证「换一批」
@@ -609,29 +613,29 @@ test('星球探索 · 开拓子模块与多子星图切换：热点话题+换一
         '点击「换一批」必须返回不同的一批知识话题',
       );
 
-      // 选择热点话题开启开拓迷雾星图
+      // 选择热点话题开启开拓探索星图
       const hotStart = await fetch(`${base}/api/exploration/frontier/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ route: 'hot_topic', topicId: batch2.topics[0].topicId }),
       }).then((r) => r.json());
       assert.equal(hotStart.subMap.mode, 'exploration');
-      assert.equal(hotStart.subMap.fogEnabled, true);
+      assert.equal('fogEnabled' in hotStart.subMap, false);
       assert.ok(hotStart.seedPlanet?.id);
 
-      // 4. [主动发起 · 路线 2] 用户输入自定义兴趣主题 -> 创建专属迷雾星图并点亮第一颗种子星球
+      // 4. [主动发起 · 路线 2] 用户输入自定义兴趣主题 -> 创建专属探索星图并点亮第一颗种子星球
       const customStart = await fetch(`${base}/api/exploration/frontier/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ route: 'custom_topic', customTopic: '可控核聚变托卡马克' }),
       }).then((r) => r.json());
       assert.equal(customStart.subMap.mode, 'exploration');
-      assert.equal(customStart.subMap.fogEnabled, true);
+      assert.equal('fogEnabled' in customStart.subMap, false);
       const exploreSubMapId = customStart.subMap.id;
       const seedPlanet = customStart.seedPlanet;
-      assert.equal(seedPlanet.subMapId, exploreSubMapId, '种子星球必须落位在刚创建的迷雾探索子星图中');
+      assert.equal(seedPlanet.subMapId, exploreSubMapId, '种子星球必须落位在刚创建的探索子星图中');
 
-      // 5. 在探索迷雾星图中从种子星球发起「跃迁」-> 新解锁的星球必须归属同一张迷雾星图，点亮星球数从 1 增至 2 以驱散迷雾
+      // 5. 在探索星图中从种子星球发起「跃迁」-> 新解锁的星球必须归属同一张探索星图，点亮星球数从 1 增至 2
       const warpInExplore = await fetch(`${base}/api/exploration/warp/propose`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -653,12 +657,12 @@ test('星球探索 · 开拓子模块与多子星图切换：热点话题+换一
       const litInExplore = finalMap.planets.filter((p) => p.subMapId === exploreSubMapId);
       assert.ok(
         litInExplore.length >= 2,
-        `在迷雾探索星图中跃迁后，该迷雾星图点亮星球数应增加（>=2）以驱散迷雾，实际 ${litInExplore.length}`,
+        `在探索星图中跃迁后，该星图点亮星球数应增加（>=2），实际 ${litInExplore.length}`,
       );
       const hasLinkFromSeed = finalMap.links.some(
         (l) => (l.from === seedPlanet.id || l.to === seedPlanet.id) && litInExplore.some((p) => p.id !== seedPlanet.id && (p.id === l.from || p.id === l.to)),
       );
-      assert.ok(hasLinkFromSeed, '迷雾星图中由跃迁点亮的新星球应与起点星球自动建立星链连线');
+      assert.ok(hasLinkFromSeed, '探索星图中由跃迁点亮的新星球应与起点星球自动建立星链连线');
 
       // 6. 校验知乎官方搜索返回的 api.zhihu.com 接口地址自动转换为可浏览网页地址
       assert.equal(
@@ -732,6 +736,7 @@ test('星球探索 · 拓星阅读引导子模块：四阶段闭环（前置背�
       secretsDir: path.join(dir, '.data'),
       getModelOverride: async () => ({ model: null, modelName: null }),
       searchToolOverride: mockSearchTool,
+      minPlanetsPerSector: 1,
     });
 
     await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
@@ -783,7 +788,7 @@ test('星球探索 · 拓星阅读引导子模块：四阶段闭环（前置背�
         '每颗知识卫星应包含清晰讲解与规范化后的知乎来源链接',
       );
 
-      // 3. 阶段 4：完成阅读后点击「星球开拓」-> 正式创建迷雾子星图并点亮对应星球
+      // 3. 阶段 4：完成阅读后点击「星球开拓」-> 正式创建探索子星图并点亮对应星球
       const completeRes = await fetch(`${base}/api/exploration/pioneer/complete`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -802,12 +807,13 @@ test('星球探索 · 拓星阅读引导子模块：四阶段闭环（前置背�
   });
 });
 
-test('主星预留禁区、迷雾完全驱散自动生成主星与同大领域「星域折叠」互斥侦测及合流更新主星', async () => {
+test('主星预留禁区、创建即生主星与同大领域「星域折叠」互斥侦测及合流更新主星', async () => {
   await withTempDir(async (dir) => {
     const app = await createStarAtlasApp({
       dataDir: path.join(dir, 'data'),
       secretsDir: path.join(dir, '.data'),
       getModelOverride: async () => ({ model: null, modelName: null }),
+      minPlanetsPerSector: 1,
     });
 
     await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
@@ -829,7 +835,7 @@ test('主星预留禁区、迷雾完全驱散自动生成主星与同大领域�
         '所有星球均不得落入星域预留的主星禁区内',
       );
 
-      // 2. 创建迷雾探索星图：验证星域一经创建即生成恒星主星，但未驱散迷雾前不触发折叠
+      // 2. 创建探索星图：验证星域一经创建即生成恒星主星，点亮星球后可直接侦测到与同领域星域的「星域折叠」
       const { subMap: ex1 } = await app.starMapStore.createExplorationSubMap({
         name: '世界模型探索域',
         topic: '世界模型',
@@ -851,15 +857,15 @@ test('主星预留禁区、迷雾完全驱散自动生成主星与同大领域�
       }
       sm = await (await fetch(`${base}/api/starmap`)).json();
       const ex1Mid = sm.subMaps.find((m) => m.id === ex1.id);
-      assert.equal(ex1Mid.fogEnabled, true, '未满额驱散前应维持迷雾状态');
-      assert.ok(ex1Mid.mainStar?.id, '迷雾开拓星域在探索阶段也应保持恒星主星存在');
+      assert.equal('fogEnabled' in ex1Mid, false, '探索星域不应包含任何旧迷雾字段');
+      assert.ok(ex1Mid.mainStar?.id, '开拓星域应保持恒星主星存在');
       assert.equal(
         sm.foldProposals.some((fp) => fp.baseSubMapId === ex1.id || fp.mergeSubMapId === ex1.id),
-        false,
-        '处于迷雾开拓状态的星域不得触发星域折叠',
+        true,
+        '同大领域的探索星域点亮星球后应直接触发星域折叠侦测',
       );
 
-      // 3. 继续点亮至 8 颗星 -> 迷雾 100% 完全驱散 -> 自动生成主星，且侦测到与 submap-tech 属于同一大领域触发「星域折叠」
+      // 3. 继续点亮至 8 颗星 -> 保持主星存在
       for (let i = 4; i <= 8; i += 1) {
         await fetch(`${base}/api/planets`, {
           method: 'POST',
@@ -874,9 +880,8 @@ test('主星预留禁区、迷雾完全驱散自动生成主星与同大领域�
         });
       }
       sm = await (await fetch(`${base}/api/starmap`)).json();
-      const ex1Cleared = sm.subMaps.find((m) => m.id === ex1.id);
-      assert.equal(ex1Cleared.fogEnabled, false, '达到阈值后迷雾应完全驱散');
-      assert.ok(ex1Cleared.mainStar?.id, '迷雾完全驱散后必须自动诞生主星');
+      const ex1Full = sm.subMaps.find((m) => m.id === ex1.id);
+      assert.ok(ex1Full.mainStar?.id, '探索星域应持续保留中心恒星主星');
 
       // 4. 再点亮第 3 张同属人工智能的已点亮星图 -> 验证同一星域绝不同时出现在多个折叠请求中
       const { subMap: ex2 } = await app.starMapStore.createExplorationSubMap({
@@ -947,6 +952,7 @@ test('全动态星域划分、自定义星域改名（筛选原则不变）、�
       dataDir: path.join(dir, 'data'),
       secretsDir: path.join(dir, '.data'),
       getModelOverride: async () => ({ model: null, modelName: null }),
+      minPlanetsPerSector: 1,
     });
 
     await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
@@ -1113,6 +1119,7 @@ test('多账号独立本地数据库隔离：退出登录后禁止访问原账�
       secretsDir: path.join(dir, '.data'),
       getModelOverride: async () => ({ model: null, modelName: null }),
       gatewayFactory: () => mockGw,
+      minPlanetsPerSector: 1,
     });
 
     await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));

@@ -9,11 +9,13 @@ import path from 'node:path';
 import { BrowserSetupError, loadBrowser } from './browser-runtime.mjs';
 import { DATA_KINDS, POLICY_VERSION, hasSelectedKinds, policyAllows, reviewRecord } from './content-policy.mjs';
 import { HistoryError, createDetailCache, parseHistoryJson, resolveReadDateInfo } from './history-data.mjs';
-import { DEFAULT_SETTINGS, rankRecords, trimToLimit, validateSettings } from './record-ranking.mjs';
+import { DEFAULT_SETTINGS, PART_LIMIT, rankRecords, trimToLimit, validateSettings } from './record-ranking.mjs';
 import { collectSelectedData } from './zhihu-sources.mjs';
 
-export const INITIAL_BUDGET_MS = 10_000;
-export const INCREMENTAL_BUDGET_MS = 8_000;
+export const INITIAL_BUDGET_MS = 30_000;
+export const INCREMENTAL_BUDGET_MS = 18_000;
+export const OAUTH_KIND_LIMIT = 300;
+export const OAUTH_PIPELINE_BUDGET_MS = 60_000;
 
 export function createBrowserGateway(profileDirectory, channel = 'auto') {
   let context = null;
@@ -754,13 +756,13 @@ export function createCollectorService({
   let fetched = 0;
   let lastError = null;
   let demoRound = 0;
-  let cachedDatasets = { history: [], likes: [], collections: [] };
+  let cachedDatasets = { history: [], creations: [], likes: [], collections: [] };
 
   async function notifyAccountResolved(account, provider = 'zhihu') {
     if (!account) return;
     const keyHint = `${provider}:${account.id || account.accountId || account.slug || account.nickname || ''}`;
     if (lastAccountKey && lastAccountKey !== keyHint) {
-      cachedDatasets = { history: [], likes: [], collections: [] };
+      cachedDatasets = { history: [], creations: [], likes: [], collections: [] };
     }
     lastAccountKey = keyHint;
     if (onAccountResolved) {
@@ -821,10 +823,14 @@ export function createCollectorService({
     return { id, slug: profile.url_token || id, nickname: typeof profile.name === 'string' ? profile.name : '' };
   }
 
-  function buildSnapshot({ account, items, source, syncedAt }) {
+  function buildSnapshot({ account, items, source, syncedAt, followees = null, kindLimit = PART_LIMIT }) {
     const selected = settings;
     const nextDatasets = { ...cachedDatasets };
-    for (const kind of DATA_KINDS.filter((k) => selected[k])) {
+    const activeKinds = [
+      ...DATA_KINDS.filter((k) => selected[k]),
+      ...(selected.creations ? ['creations'] : []),
+    ];
+    for (const kind of activeKinds) {
       const current = items
         .filter((item) => (item.kind || 'history') === kind)
         .map((item) => {
@@ -838,14 +844,14 @@ export function createCollectorService({
             readDate: item.readDate || readInfo.readDate,
           };
         });
-      nextDatasets[kind] = trimToLimit(current);
+      nextDatasets[kind] = trimToLimit(current, { limit: kindLimit });
     }
     cachedDatasets = nextDatasets;
 
-    const raw = DATA_KINDS.flatMap((k) => nextDatasets[k] || []);
+    const raw = [...DATA_KINDS, 'creations'].flatMap((k) => nextDatasets[k] || []);
     const ranked = rankRecords(raw, selected);
     const excluded = new Map();
-    for (const record of raw.filter((r) => selected[r.kind || 'history'])) {
+    for (const record of raw.filter((r) => selected[r.kind || 'history'] || (r.kind === 'creations' && selected.creations))) {
       const reviewed = reviewRecord(record, selected);
       if (!policyAllows(reviewed, selected)) excluded.set(`${record.contentType}:${record.contentId}`, reviewed);
     }
@@ -865,8 +871,9 @@ export function createCollectorService({
       syncedAt,
       revision,
       ...body,
+      ...(Array.isArray(followees) ? { followees } : {}),
       counts: Object.fromEntries(
-        DATA_KINDS.map((kind) => [kind, ranked.filter((r) => (r.kinds || ['history']).includes(kind)).length]),
+        [...DATA_KINDS, 'creations'].map((kind) => [kind, ranked.filter((r) => (r.kinds || ['history']).includes(kind)).length]),
       ),
     };
   }
@@ -1051,7 +1058,7 @@ export function createCollectorService({
     lastAccountKey = null;
     lastError = null;
     demoRound = 0;
-    cachedDatasets = { history: [], likes: [], collections: [] };
+    cachedDatasets = { history: [], creations: [], likes: [], collections: [] };
     if (typeof gateway.clearSession === 'function') {
       await gateway.clearSession().catch(() => {});
     } else {
@@ -1079,7 +1086,7 @@ export function createCollectorService({
 
   function resetDemoRound() {
     demoRound = 0;
-    cachedDatasets = { history: [], likes: [], collections: [] };
+    cachedDatasets = { history: [], creations: [], likes: [], collections: [] };
   }
 
   function remainingResendSeconds(detectedSeconds = 0) {
@@ -1278,15 +1285,16 @@ export function createCollectorService({
   }
 
   // 直接从知乎官方 OAuth 数据接口同步创作与收藏到用户数据库（无需浏览历史会话也可独立完成全链路）
-  async function syncFromOAuthRecords({ account, oauthRecords = [] }) {
-    const startedAt = Date.now();
-    await notifyAccountResolved(account, 'oauth');
+  async function syncFromOAuthRecords({ account, oauthRecords = [], followees = [], fetchDurationMs = 0 }) {
+    const fetchMs = Math.max(0, Number(fetchDurationMs) || 0);
+    const startedAt = Date.now() - fetchMs;
+    await notifyAccountResolved(account, account?.provider || 'oauth');
     const existingDb = await userDb.read();
     const isIncremental = existingDb.records.length > 0;
     const syncedAt = new Date().toISOString();
     const prevSettings = { ...settings };
-    // 官方 OAuth 返回创作/收藏，临时确保这两类参与快照合并
-    settings = { ...settings, likes: true, collections: true };
+    // 官方 OAuth 返回创作/收藏，临时确保这两类参与快照合并且不过滤收藏/创作条目
+    settings = { ...settings, creations: true, collections: true, knowledgeFilter: false };
     let snapshot;
     try {
       snapshot = buildSnapshot({
@@ -1294,16 +1302,35 @@ export function createCollectorService({
         items: oauthRecords,
         source: 'zhihu_oauth_official',
         syncedAt,
+        followees,
+        kindLimit: OAUTH_KIND_LIMIT,
       });
     } finally {
       settings = prevSettings;
     }
 
+    // 保留用户此前通过「跃迁 / 开拓」主动探索落库的记录，避免重同步 OAuth 时丢失
+    const existingKeys = new Set(snapshot.records.map((r) => r.key));
+    const preservedExploration = (existingDb.records || []).filter(
+      (r) => r?.key && !existingKeys.has(r.key) && Array.isArray(r.kinds) && r.kinds.some((k) => k === 'warp' || k === 'frontier'),
+    );
+    if (preservedExploration.length > 0) {
+      snapshot.records = [...snapshot.records, ...preservedExploration];
+      snapshot.counts = {
+        history: snapshot.records.filter((r) => (r.kinds || ['history']).includes('history')).length,
+        creations: snapshot.records.filter((r) => (r.kinds || []).includes('creations')).length,
+        likes: snapshot.records.filter((r) => (r.kinds || []).includes('likes')).length,
+        collections: snapshot.records.filter((r) => (r.kinds || []).includes('collections')).length,
+      };
+    }
+
     const durationMs = Date.now() - startedAt;
-    const budgetMs = isIncremental ? INCREMENTAL_BUDGET_MS : INITIAL_BUDGET_MS;
+    const budgetMs = OAUTH_PIPELINE_BUDGET_MS;
     const syncStats = {
       mode: isIncremental ? 'incremental' : 'initial',
       source: 'zhihu_oauth_official',
+      startedAt,
+      fetchDurationMs: fetchMs,
       durationMs,
       budgetMs,
       withinBudget: durationMs <= budgetMs,
@@ -1312,9 +1339,13 @@ export function createCollectorService({
       excludedCount: snapshot.excluded.length,
       completedAt: syncedAt,
     };
-    const savedDb = await userDb.saveSnapshot(snapshot, { syncStats });
+    let savedDb = await userDb.saveSnapshot(snapshot, { syncStats });
     if (onSyncComplete) {
-      await onSyncComplete({ userDbData: savedDb, syncStats });
+      const finalStats = await onSyncComplete({ userDbData: savedDb, syncStats });
+      if (finalStats && typeof finalStats === 'object') {
+        Object.assign(syncStats, finalStats);
+        savedDb = await userDb.saveSnapshot(snapshot, { syncStats });
+      }
     }
     return { userDbData: savedDb, syncStats };
   }

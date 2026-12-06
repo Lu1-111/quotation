@@ -2,9 +2,11 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+let profileTmpSeq = 0;
+
 async function atomicWriteJson(filePath, data) {
   await mkdir(path.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${++profileTmpSeq}.${Math.random().toString(36).slice(2, 8)}.tmp`;
   await writeFile(tmpPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
   await rename(tmpPath, filePath);
 }

@@ -70,17 +70,20 @@ export function createEmptyUserDb() {
       fetchFullText: false,
       aiReview: false,
     },
-    counts: { history: 0, likes: 0, collections: 0 },
+    counts: { history: 0, creations: 0, likes: 0, collections: 0 },
     syncStats: null,
+    followees: [],
     records: [],
     excluded: [],
     convertedKeys: [],
   };
 }
 
+let userDbTmpSeq = 0;
+
 async function atomicWriteJson(filePath, data) {
   await mkdir(path.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${++userDbTmpSeq}.${Math.random().toString(36).slice(2, 8)}.tmp`;
   await writeFile(tmpPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
   await rename(tmpPath, filePath);
 }
@@ -102,6 +105,7 @@ export function createUserDatabase(filePath) {
         ...createEmptyUserDb(),
         ...parsed,
         $formatDeclaration: USER_DB_FORMAT_DECLARATION,
+        followees: Array.isArray(parsed.followees) ? parsed.followees : [],
         records: Array.isArray(parsed.records) ? parsed.records : [],
         excluded: Array.isArray(parsed.excluded) ? parsed.excluded : [],
         convertedKeys: Array.isArray(parsed.convertedKeys) ? parsed.convertedKeys : [],
@@ -149,10 +153,12 @@ export function createUserDatabase(filePath) {
         settings: { ...prev.settings, ...(snapshot.settings || {}) },
         counts: snapshot.counts || {
           history: records.filter((r) => (r.kinds || ['history']).includes('history')).length,
+          creations: records.filter((r) => (r.kinds || []).includes('creations')).length,
           likes: records.filter((r) => (r.kinds || []).includes('likes')).length,
           collections: records.filter((r) => (r.kinds || []).includes('collections')).length,
         },
         syncStats: syncStats ?? prev.syncStats ?? null,
+        followees: Array.isArray(snapshot.followees) ? snapshot.followees : (prev.followees || []),
         records,
         excluded,
         convertedKeys: resetConverted ? [] : prev.convertedKeys,
@@ -221,6 +227,7 @@ export function createUserDatabase(filePath) {
         revision,
         counts: {
           history: records.filter((r) => (r.kinds || ['history']).includes('history')).length,
+          creations: records.filter((r) => (r.kinds || []).includes('creations')).length,
           likes: records.filter((r) => (r.kinds || []).includes('likes')).length,
           collections: records.filter((r) => (r.kinds || []).includes('collections')).length,
         },

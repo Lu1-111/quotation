@@ -1275,37 +1275,13 @@ body.galaxy-open .atlas-form textarea {
   }
 }
 
-/* ========== 星球探索 · 开拓（黑暗迷雾叠加层、子星图缩略图切换器、热点/自选开拓面板） ========== */
-.fog-canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 1;
-}
+/* ========== 星球探索 · 开拓（子星图缩略图切换器、热点/自选开拓面板） ========== */
 .galaxy-hud,
 .galaxy-back,
 .galaxy-hint,
 .galaxy-empty-overlay,
 .node-card {
   z-index: 4;
-}
-
-.galaxy-fog-badge {
-  margin: 0 0 8px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 210, 122, 0.45);
-  background: rgba(255, 210, 122, 0.12);
-  color: #ffe2a4;
-  font-size: 11.5px;
-  max-width: min(560px, calc(100vw - 140px));
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
 }
 
 /* 同步后发现全新领域的系统探索建议横幅 */
@@ -1835,22 +1811,6 @@ body.galaxy-open .atlas-form textarea {
 #galaxyFrontierBtn:hover {
   background: linear-gradient(180deg, rgba(255, 210, 122, 0.28) 0%, rgba(255, 210, 122, 0.12) 100%);
   border-color: rgba(255, 210, 122, 0.85);
-}
-
-.galaxy-fog-badge {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 230, 184, 0.2),
-    0 10px 26px rgba(0, 0, 0, 0.38);
-}
-.galaxy-fog-badge::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  background: #ffd27a;
-  box-shadow: 0 0 10px #ffd27a;
-  animation: cosmic-core-pulse 2.2s ease-in-out infinite;
 }
 
 /* 弹窗顶部的微弱暖金星云折射层（镜像 cover.css 夜晚质感） */
@@ -3012,7 +2972,7 @@ body:has(.pioneer-view:not([hidden]), .reader-modal:not([hidden])) .toast {
   right: var(--atlas-gutter);
   margin: 0;
   color: #adb6c5;
-  font: 11px/1.5 system-ui, sans-serif;
+  font: 300 11px/1.5 var(--font-default);
   text-shadow: 0 1px 5px #03060c;
 }
 .sky-credits a { color: inherit; text-underline-offset: .2em; }

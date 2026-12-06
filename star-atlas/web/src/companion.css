@@ -135,6 +135,237 @@
   transition: filter 0.35s var(--ease);
 }
 
+/* ==========================================================================
+   高密度赛博全息三圈向内凹陷「璇玑 · 星冕」图标样式与动效
+   - 无眼球式晃动，保持正面同心轴对称
+   - 通过三层阶梯凹槽阴影（外圈最凸 -> 中圈凹陷 -> 内圈最深井底）呈现由外向内凹陷的强立体感
+   - 外圈（顺时针）/ 中圈（逆时针）/ 内圈（顺时针）三圈异向同心旋转，发言时核心脉冲与声波剧烈反馈
+   ========================================================================== */
+.bot-cyber-stage {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  isolation: isolate;
+  overflow: visible;
+}
+
+.bot-cyber-ambient {
+  position: absolute;
+  inset: -14%;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(64, 212, 255, 0.24) 0%,
+    rgba(28, 96, 198, 0.12) 44%,
+    rgba(0, 0, 0, 0) 72%
+  );
+  pointer-events: none;
+  transition: opacity 0.3s var(--ease), transform 0.3s var(--ease);
+}
+
+.bot-depth-well,
+.bot-ring-layer,
+.bot-core-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  transform-origin: center center;
+}
+
+.bot-depth-well {
+  z-index: 1;
+}
+
+/* 三层同心旋转圈：由外向内逐层缩小景深、加深阴影对比，形成强烈凹陷立体感 */
+.bot-ring-1 {
+  z-index: 4;
+  filter: drop-shadow(0 0 8px rgba(75, 226, 255, 0.36)) drop-shadow(0 2px 5px rgba(0, 0, 0, 0.85));
+  animation: bot-cyber-cw 38s linear infinite;
+  will-change: transform;
+}
+
+.bot-ring-2 {
+  z-index: 3;
+  filter: drop-shadow(0 0 6px rgba(124, 232, 255, 0.3)) drop-shadow(0 2px 6px rgba(0, 0, 0, 0.9));
+  animation: bot-cyber-ccw 24s linear infinite;
+  will-change: transform;
+}
+
+.bot-ring-3 {
+  z-index: 2;
+  filter: drop-shadow(0 0 7px rgba(216, 54, 76, 0.42));
+  animation: bot-cyber-cw 18s linear infinite;
+  will-change: transform;
+}
+
+.bot-core-layer {
+  z-index: 5;
+  filter: drop-shadow(0 0 11px rgba(122, 234, 255, 0.72));
+}
+
+.bot-core-nucleus,
+.bot-core-halo,
+.bot-voice-wave,
+.bot-voice-spoke,
+.bot-crimson-prism {
+  transform-box: view-box;
+  transform-origin: 120px 120px;
+}
+
+.bot-voice-wave {
+  opacity: 0;
+}
+
+.bot-voice-spoke {
+  opacity: 0.2;
+  transition: opacity 0.22s ease, stroke 0.22s ease;
+}
+
+/* 待机态（idle）：平缓三圈同心反旋 + 核心稳定呼吸 */
+.rc-bridge-shell[data-bot-state="idle"] .bot-core-nucleus {
+  animation: bot-nucleus-idle 3.4s ease-in-out infinite;
+}
+
+/* 发言态（streaming）：三圈协同提速 + 核心律动脉动 + 24 根高频声波光栅起伏 + 双层脉冲波纹扩散 + 红棱镜锁频呼吸 */
+.rc-bridge-shell[data-bot-state="streaming"] .bot-cyber-ambient {
+  opacity: 1;
+  transform: scale(1.12);
+  background: radial-gradient(
+    circle,
+    rgba(78, 224, 255, 0.32) 0%,
+    rgba(24, 98, 206, 0.12) 42%,
+    rgba(0, 0, 0, 0) 72%
+  );
+}
+.rc-bridge-shell[data-bot-state="streaming"] .bot-ring-1 {
+  animation: bot-cyber-cw 16s linear infinite;
+  filter: drop-shadow(0 0 12px rgba(75, 226, 255, 0.62)) drop-shadow(0 2px 6px rgba(0, 0, 0, 0.9));
+}
+.rc-bridge-shell[data-bot-state="streaming"] .bot-ring-2 {
+  animation: bot-cyber-ccw 10s linear infinite;
+  filter: drop-shadow(0 0 10px rgba(212, 246, 255, 0.52)) drop-shadow(0 2px 6px rgba(0, 0, 0, 0.92));
+}
+.rc-bridge-shell[data-bot-state="streaming"] .bot-ring-3 {
+  animation: bot-cyber-cw 7.5s linear infinite;
+  filter: drop-shadow(0 0 11px rgba(242, 68, 92, 0.68));
+}
+.rc-bridge-shell[data-bot-state="streaming"] .bot-crimson-prism {
+  animation: bot-prism-speak 0.62s ease-in-out infinite;
+}
+.rc-bridge-shell[data-bot-state="streaming"] .bot-core-nucleus {
+  animation: bot-nucleus-speak 0.5s ease-in-out infinite;
+}
+.rc-bridge-shell[data-bot-state="streaming"] .bot-core-halo {
+  animation: bot-halo-speak 0.58s ease-in-out infinite;
+}
+.rc-bridge-shell[data-bot-state="streaming"] .bot-voice-wave.w1 {
+  animation: bot-speak-ripple 1.15s cubic-bezier(0.16, 0.84, 0.44, 1) infinite;
+}
+.rc-bridge-shell[data-bot-state="streaming"] .bot-voice-wave.w2 {
+  animation: bot-speak-ripple 1.15s cubic-bezier(0.16, 0.84, 0.44, 1) 0.56s infinite;
+}
+.rc-bridge-shell[data-bot-state="streaming"] .bot-voice-spoke {
+  opacity: 0.96;
+  stroke: #aef2ff;
+}
+.rc-bridge-shell[data-bot-state="streaming"] .bot-voice-spoke.s1 {
+  animation: bot-spoke-beat 0.38s ease-in-out infinite;
+}
+.rc-bridge-shell[data-bot-state="streaming"] .bot-voice-spoke.s2 {
+  animation: bot-spoke-beat 0.46s ease-in-out 0.1s infinite;
+}
+.rc-bridge-shell[data-bot-state="streaming"] .bot-voice-spoke.s3 {
+  animation: bot-spoke-beat 0.42s ease-in-out 0.19s infinite;
+}
+.rc-bridge-shell[data-bot-state="streaming"] .bot-voice-spoke.s4 {
+  animation: bot-spoke-beat 0.5s ease-in-out 0.28s infinite;
+}
+
+/* 思考态（thinking）：三圈精密高速反旋 */
+.rc-bridge-shell[data-bot-state="thinking"] .bot-ring-1 {
+  animation: bot-cyber-cw 11s linear infinite;
+}
+.rc-bridge-shell[data-bot-state="thinking"] .bot-ring-2 {
+  animation: bot-cyber-ccw 7s linear infinite;
+}
+.rc-bridge-shell[data-bot-state="thinking"] .bot-ring-3 {
+  animation: bot-cyber-cw 5s linear infinite;
+}
+.rc-bridge-shell[data-bot-state="thinking"] .bot-core-nucleus {
+  animation: bot-nucleus-speak 0.95s ease-in-out infinite;
+}
+
+/* 检索态（searching）：高频扫频 + 声呐波扩散 */
+.rc-bridge-shell[data-bot-state="searching"] .bot-ring-1 {
+  animation: bot-cyber-cw 7s linear infinite;
+  filter: drop-shadow(0 0 14px rgba(75, 226, 255, 0.78));
+}
+.rc-bridge-shell[data-bot-state="searching"] .bot-ring-2 {
+  animation: bot-cyber-ccw 4.8s linear infinite;
+}
+.rc-bridge-shell[data-bot-state="searching"] .bot-ring-3 {
+  animation: bot-cyber-cw 3.6s linear infinite;
+}
+.rc-bridge-shell[data-bot-state="searching"] .bot-voice-wave.w1 {
+  animation: bot-speak-ripple 1.35s ease-out infinite;
+}
+.rc-bridge-shell[data-bot-state="searching"] .bot-voice-wave.w2 {
+  animation: bot-speak-ripple 1.35s ease-out 0.68s infinite;
+}
+
+/* 异常态（error） */
+.rc-bridge-shell[data-bot-state="error"] .bot-cyber-ambient {
+  background: radial-gradient(circle, rgba(255, 76, 98, 0.36) 0%, rgba(0, 0, 0, 0) 70%);
+}
+.rc-bridge-shell[data-bot-state="error"] .bot-core-layer {
+  filter: drop-shadow(0 0 14px rgba(255, 96, 114, 0.85));
+}
+
+@keyframes bot-cyber-cw {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes bot-cyber-ccw {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes bot-nucleus-idle {
+  0%, 100% { transform: scale(0.94); opacity: 0.92; }
+  50% { transform: scale(1.09); opacity: 1; }
+}
+
+@keyframes bot-nucleus-speak {
+  0%, 100% { transform: scale(0.86); opacity: 0.88; }
+  45% { transform: scale(1.26); opacity: 1; }
+  75% { transform: scale(1.03); opacity: 0.96; }
+}
+
+@keyframes bot-halo-speak {
+  0%, 100% { transform: scale(0.92); opacity: 0.56; }
+  50% { transform: scale(1.34); opacity: 1; }
+}
+
+@keyframes bot-prism-speak {
+  0%, 100% { transform: scale(1); opacity: 0.82; }
+  50% { transform: scale(0.91); opacity: 1; }
+}
+
+@keyframes bot-spoke-beat {
+  0%, 100% { transform: scale(0.82); opacity: 0.42; }
+  50% { transform: scale(1.32); opacity: 1; }
+}
+
+@keyframes bot-speak-ripple {
+  0% { transform: scale(0.85); opacity: 0.9; stroke-width: 2; }
+  100% { transform: scale(4.2); opacity: 0; stroke-width: 0.35; }
+}
+
 /* SVG 变换原点锁定中心 */
 .bot-ring-outer,
 .bot-radar-arcs,

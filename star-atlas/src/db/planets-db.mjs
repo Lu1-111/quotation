@@ -139,9 +139,11 @@ function formatPlanetId(seq) {
   return `PL-${String(seq).padStart(4, '0')}`;
 }
 
+let planetsTmpSeq = 0;
+
 async function atomicWriteJson(filePath, data) {
   await mkdir(path.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${++planetsTmpSeq}.${Math.random().toString(36).slice(2, 8)}.tmp`;
   await writeFile(tmpPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
   await rename(tmpPath, filePath);
 }

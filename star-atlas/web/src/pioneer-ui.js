@@ -3,10 +3,10 @@
 // 阶段 2: 卫星扩展（搜索生成细分前置知识卫星，环绕在可拖拽 3D 星球周围，点击即可展开阅览）
 // 阶段 3: 星球探索（主文章完整站内阅读页 + 右侧「卫星检视」页签，随时点击展开卫星小窗）
 // 阶段 4: 星球开拓（回到 3D 星球检视页，点击「开拓」点亮星图中的对应星球）
-import { cosmicTransition } from './cosmic-transition.js?v=6';
+import { cosmicTransition } from './cosmic-transition.js?v=12';
 import { pickCosmicCopy } from './cosmic-copy.js?v=2';
-import { createPioneerPlanetViewer } from './pioneer-planet.js';
-import { createReaderChatPanel } from './reader-chat.js?v=2';
+import { createPioneerPlanetViewer } from './pioneer-planet.js?v=3';
+import { createReaderChatPanel } from './reader-chat.js?v=6';
 
 const $ = (id) => document.getElementById(id);
 
@@ -63,8 +63,7 @@ export function createPioneerController({
     stage: 'survey', // survey | satellites | reading | pioneer
     answers: new Map(), // questionId -> 'none' | 'partial' | 'solid'
     activeSatId: null,
-    qrTimer: null,
-    readSideTab: 'satellites', // satellites | chat
+    readSideTab: 'chat', // chat | satellites
     sideDrawerOpen: false,
   };
 
@@ -101,12 +100,6 @@ export function createPioneerController({
     return Boolean(view && !view.hidden);
   }
 
-  function stopQrPoll() {
-    if (state.qrTimer) {
-      clearInterval(state.qrTimer);
-      state.qrTimer = null;
-    }
-  }
 
   function closeInspectSatellitePopup() {
     if (satPopup) satPopup.hidden = true;
@@ -163,7 +156,6 @@ export function createPioneerController({
     if (scroller) selectionPopover?.detach?.(scroller);
     closeReadSatellitePopup();
     setReadSideDrawerOpen(false);
-    stopQrPoll();
   }
 
   function close() {
@@ -411,7 +403,7 @@ export function createPioneerController({
       const readCount = sats.filter((x) => x.read).length;
       const destNote =
         s.sourceMode === 'frontier'
-          ? '点击下方「开拓」后，将创建专属迷雾探索子星图并点亮第一颗种子星球。'
+          ? '点击下方「开拓」后，将创建专属探索子星图并点亮第一颗种子星球。'
           : '点击下方「开拓」后，将把本帖写入用户数据库并立刻在星图中点亮这颗新星球。';
 
       stageBody.innerHTML = `
@@ -505,17 +497,12 @@ export function createPioneerController({
     const { viewer: acc, article, fullContentLoaded, requiresLogin } = s;
 
     const accChip = $('pioneerReadAccChip');
-    const loginBtn = $('pioneerReadLoginBtn');
     if (acc?.loggedIn) {
       accChip.textContent = `已用知乎账号「${acc.nickname || '已认证'}」阅读`;
       accChip.className = 'reader-account-chip ok';
-      loginBtn.hidden = true;
-      $('pioneerReadQrBar').hidden = true;
-      stopQrPoll();
     } else {
-      accChip.textContent = '未登录预览态（扫码与采集模块共用账号）';
+      accChip.textContent = '知乎内容预览';
       accChip.className = 'reader-account-chip warn';
-      loginBtn.hidden = false;
     }
 
     $('pioneerReadMeta').textContent = `${CONTENT_TYPE_LABELS[article.contentType] || '知乎内容'} · ${formatMetrics(article)}`;
@@ -532,7 +519,12 @@ export function createPioneerController({
 
     $('pioneerReadBody').innerHTML = article.contentHtml || `<p>${escapeHtml(article.briefSummary || '暂无正文')}</p>`;
 
-    const statusNote = fullContentLoaded ? '已加载站内完整正文' : requiresLogin ? '扫码登录后可自动加载完整正文' : '已展示帖子节选';
+    const statusNote = fullContentLoaded ? '已加载站内完整正文' : requiresLogin ? '可在知乎原文查看完整内容' : '已展示帖子节选';
+    const originLink = $('pioneerReadOriginLink');
+    if (originLink) {
+      if (article.url) { originLink.href = article.url; originLink.hidden = false; }
+      else { originLink.removeAttribute('href'); originLink.hidden = true; }
+    }
     $('pioneerReadFoot').innerHTML = `
       <span>${escapeHtml(statusNote)}</span>
       ${article.url ? `<a href="${escapeHtml(article.url)}" target="_blank" rel="noopener noreferrer">知乎原网页 ↗</a>` : ''}
@@ -558,8 +550,8 @@ export function createPioneerController({
         if (scroller) scroller.scrollTop = 0;
       }
       setReadSideDrawerOpen(false);
-      // 若无卫星则默认切 'chat' Tab，有卫星默认 'satellites'
-      setReadSideTab(sats.length > 0 ? 'satellites' : 'chat');
+      // 进入阅读页默认打开璇玑伴航
+      setReadSideTab('chat');
       pioneerChat?.setContext?.({
         mode: 'pioneer',
         pioneerSessionId: s.sessionId,
@@ -609,51 +601,6 @@ export function createPioneerController({
         renderStagePanel();
       },
     );
-  }
-
-  async function startInlineQrLogin() {
-    const qrBar = $('pioneerReadQrBar');
-    const qrBox = $('pioneerReadQrBox');
-    qrBar.hidden = false;
-    qrBox.innerHTML = '<p class="ks-empty">正在提取知乎实时扫码二维码（与数据工作台共用登录态）...</p>';
-
-    const renderQr = (url) => {
-      qrBox.innerHTML = `
-        <img src="${url}" alt="知乎登录二维码" class="reader-qr-img">
-        <div>
-          <p style="margin:0 0 6px;font-size:13px;color:#ffd27a">请用手机知乎 App 扫码登录</p>
-          <p class="ks-empty">登录成功后自动以你的知乎账号重载完整正文。</p>
-        </div>
-      `;
-    };
-
-    try {
-      const res = await api('/api/collection/qr-login', { method: 'POST' });
-      if (res.loggedIn) {
-        qrBar.hidden = true;
-        await reloadArticle();
-        return;
-      }
-      if (res.qrDataUrl) renderQr(res.qrDataUrl);
-      stopQrPoll();
-      state.qrTimer = setInterval(async () => {
-        try {
-          const snap = await api('/api/collection/qr-state');
-          if (snap.loggedIn) {
-            stopQrPoll();
-            qrBar.hidden = true;
-            toast(`已登录知乎（${snap.account?.nickname || '已认证'}），正在加载完整正文...`);
-            await reloadArticle();
-            return;
-          }
-          if (snap.qrDataUrl) renderQr(snap.qrDataUrl);
-        } catch {
-          // ignore
-        }
-      }, 2200);
-    } catch (err) {
-      qrBox.innerHTML = `<p class="ks-empty" style="color:#ff8f8f">${escapeHtml(err.message)}</p>`;
-    }
   }
 
   async function reloadArticle() {
@@ -711,7 +658,7 @@ export function createPioneerController({
     }
   }
 
-  // 对外入口：从「跃迁」或「开拓新星域」启动四阶段拓星引导
+  // 对外入口：从「跃迁」或「开拓新星域」启动四阶段拓星引导（仅使用星港加载页面，不再播放穿梭过场）
   async function launch(payload, transitionCopy = {}) {
     const baseCopy = pickCosmicCopy(payload.sourceMode === 'frontier' ? 'frontier' : 'pioneer');
     const session = await cosmicTransition.run(
@@ -758,7 +705,6 @@ export function createPioneerController({
   });
   $('pioneerFinishReadBtn')?.addEventListener('click', returnToInspectForPioneer);
   $('pioneerFinishReadBottomBtn')?.addEventListener('click', returnToInspectForPioneer);
-  $('pioneerReadLoginBtn')?.addEventListener('click', startInlineQrLogin);
   $('pioneerReadBackInspectBtn')?.addEventListener('click', () => {
     teardownReadingSession();
     if (readOverlay) readOverlay.hidden = true;
@@ -858,8 +804,6 @@ export function createPioneerController({
 
   function handleLoggedInEvent() {
     if (isOpen() && readOverlay && !readOverlay.hidden) {
-      stopQrPoll();
-      $('pioneerReadQrBar').hidden = true;
       reloadArticle();
     }
   }

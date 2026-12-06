@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { createConverterAgent } from './agents/converter-agent.mjs';
 import {
   createLlmConfigStore,
@@ -13,6 +14,7 @@ import {
   normalizeBaseURL,
 } from './agents/llm.mjs';
 import { createProfileAgent } from './agents/profile-agent.mjs';
+import { createOnboardingAgent } from './agents/onboarding-agent.mjs';
 import { createStarWriterAgent } from './agents/star-writer-agent.mjs';
 import {
   MIN_STORY_PLANETS,
@@ -81,6 +83,11 @@ export async function createStarAtlasApp({
   enableWikiFallback = true,
   autoWatch = true,
   autoPrewarmStories = autoWatch,
+  oauthLoopbackOrigin = null,
+  // 取消单星域最小星球数下限（默认 0），优先保证按真实学科准确分域；如显式设置环境变量仍支持自定义
+  minPlanetsPerSector = process.env.STAR_ATLAS_MIN_SECTOR_PLANETS != null
+    ? Number(process.env.STAR_ATLAS_MIN_SECTOR_PLANETS)
+    : 0,
 } = {}) {
   const accountManager = createAccountDatabaseManager({ dataDir });
   await accountManager.initialize();
@@ -109,7 +116,7 @@ export async function createStarAtlasApp({
     if (!subMapId) return;
     const target = storyCachePathFor(subMapId, acctKey);
     await mkdir(path.dirname(target), { recursive: true });
-    const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+    const tmp = `${target}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
     await writeFile(tmp, JSON.stringify({ ...payload, subMapId, cachedAt: new Date().toISOString() }, null, 2), 'utf8');
     await rename(tmp, target);
   }
@@ -417,7 +424,29 @@ export async function createStarAtlasApp({
     }
     return run;
   }
-  const zhihuOAuth = createZhihuOAuthService();
+  const zhihuOAuth = createZhihuOAuthService({
+    loopbackOrigin: oauthLoopbackOrigin,
+    getAccessSecret: llmConfigStore.getZhihuAccessSecretSync,
+    sessionFilePath: path.join(secretsDir, 'oauth-sessions.json'),
+  });
+  const multiUserOAuth = Boolean(zhihuOAuth.configured && !oauthLoopbackOrigin);
+  const oauthHost = zhihuOAuth.publicOrigin && new URL(zhihuOAuth.publicOrigin).host;
+  const oauthLoginHost = zhihuOAuth.loginOrigin && new URL(zhihuOAuth.loginOrigin).host;
+
+  async function onOAuthAuthenticated(session) {
+    if (multiUserOAuth) {
+      await accountManager.ensureAccountStores({ id: session.accountId, nickname: session.nickname, provider: 'oauth' });
+      pushLog('知乎 OAuth', '知乎官方授权登录成功');
+      return;
+    }
+    await activateAccount({ id: session.accountId, nickname: session.nickname, provider: 'oauth' });
+    pushLog('知乎 OAuth', '知乎官方授权登录成功');
+    broadcast('oauth.authenticated', { accountId: session.accountId, nickname: session.nickname });
+  }
+
+  function handleOAuthCallback(req, res, url) {
+    return zhihuOAuth.handleCallback(req, res, url, onOAuthAuthenticated);
+  }
 
   function ensureAuthenticatedAccount() {
     if (!accountManager.isAuthenticated()) {
@@ -454,7 +483,7 @@ export async function createStarAtlasApp({
   }
   await syncBackfilledSources().catch(() => {});
 
-  const sseClients = new Set();
+  const sseClients = new Map(); // res -> accountKey | null
   const MAX_CONCURRENT_CHATS_PER_ACCOUNT = 2;
   const activeChatStreams = new Set();
   const pipelineLog = [];
@@ -488,6 +517,7 @@ export async function createStarAtlasApp({
     }
   }
 
+  const runningSyncAccounts = new Set();
   const pipelineState = {
     collection: { status: 'idle', stage: null, fetched: 0, lastStats: null, error: null },
     profile: { status: 'idle', lastUpdatedAt: null, error: null },
@@ -510,7 +540,10 @@ export async function createStarAtlasApp({
 
   function broadcast(event, data) {
     const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-    for (const res of sseClients) {
+    const targetKey = multiUserOAuth ? accountManager.getActiveAccount()?.key || null : null;
+    if (multiUserOAuth && !targetKey) return;
+    for (const [res, clientKey] of sseClients.entries()) {
+      if (multiUserOAuth && clientKey !== targetKey) continue;
       try {
         res.write(frame);
       } catch {
@@ -531,6 +564,14 @@ export async function createStarAtlasApp({
     onProgress(info) {
       pipelineState.converter.status = info.stage === 'converted' ? 'idle' : 'running';
       broadcast('converter.progress', info);
+      const processed = Number(info?.processed) || 0;
+      const total = Math.max(1, Number(info?.total) || 1);
+      const pct = 25 + Math.round((24 * processed) / total);
+      broadcast('sync.progress', {
+        phase: 'convert',
+        pct,
+        sub: `已提炼 ${processed}/${total} 条`,
+      });
     },
   });
 
@@ -538,6 +579,7 @@ export async function createStarAtlasApp({
     planetsDb,
     starMapStore,
     getModel,
+    minPlanetsPerSector,
     onStarMapUpdated({ stats, newlyPlacedPlanets, starMap }) {
       pipelineState.starWriter.status = 'watching';
       pipelineState.starWriter.lastStats = stats;
@@ -589,9 +631,9 @@ export async function createStarAtlasApp({
     const pipelineStartedAt = Number.isFinite(syncStats?.startedAt)
       ? syncStats.startedAt
       : Date.now() - (syncStats?.fetchDurationMs || syncStats?.durationMs || 0);
-    const totalBudgetMs = Number.isFinite(syncStats?.budgetMs) ? syncStats.budgetMs : 10_000;
-    const hardDeadlineAt = pipelineStartedAt + Math.max(4_000, totalBudgetMs - 450);
-    const converterDeadlineAt = hardDeadlineAt - 1_750;
+    const totalBudgetMs = Number.isFinite(syncStats?.budgetMs) ? Math.max(45_000, syncStats.budgetMs) : 60_000;
+    const hardDeadlineAt = pipelineStartedAt + Math.max(30_000, totalBudgetMs - 1_000);
+    const converterDeadlineAt = hardDeadlineAt - 22_000;
 
     pipelineState.collection.status = 'idle';
     pipelineState.collection.lastStats = syncStats;
@@ -680,11 +722,21 @@ export async function createStarAtlasApp({
 
     // 紧接并行运行星图写入 Agent（受剩余总预算约束）
     const writeStartedAt = Date.now();
+    broadcast('sync.progress', {
+      phase: 'write',
+      pct: 50,
+      sub: `正在为 ${syncStats.fetchedCount} 颗知识星规划星域与轨道`,
+    });
     try {
       await starWriterAgent.processPending({ deadlineAt: hardDeadlineAt });
     } finally {
       starWriterAgent.setPipelineDeadline?.(null);
     }
+    broadcast('sync.progress', {
+      phase: 'converge',
+      pct: 76,
+      sub: '星河汇聚完成，正在点亮星图',
+    });
     const writeDurationMs = Date.now() - writeStartedAt;
 
     // 若剩余时间充裕则等待画像完成，否则允许画像在后台继续完成并由 SSE 刷新
@@ -756,6 +808,10 @@ export async function createStarAtlasApp({
     gatewayFactory,
     getDetailCachePath: () => accountManager.getDetailCachePath(),
     async onAccountResolved(accountInfo) {
+      if (multiUserOAuth) {
+        await accountManager.ensureAccountStores(accountInfo);
+        return;
+      }
       await activateAccount(accountInfo);
     },
     onProgress(info) {
@@ -803,6 +859,7 @@ export async function createStarAtlasApp({
       if (autoPrewarmStories) {
         prewarmMissingStories({ prioritySubMapId: latestMap?.activeSubMapId || null, reason: 'account_activated' }).catch(() => {});
       }
+      starWriterAgent.consolidateExisting().catch(() => {});
     }
     return res;
   }
@@ -842,6 +899,7 @@ export async function createStarAtlasApp({
     getModel,
     getAccessSecret: () => llmConfigStore.getZhihuAccessSecretSync(),
     getActiveAccountKey: () => accountManager.getActiveAccount()?.key || null,
+    getActiveAccount: () => accountManager.getActiveAccount(),
     searchToolOverride,
     wikiFetchImpl,
     enableWikiFallback,
@@ -853,7 +911,7 @@ export async function createStarAtlasApp({
         authenticated: accountManager.isAuthenticated(),
         activeAccount: accountManager.getActiveAccount(),
       };
-      pushLog('星球探索·开拓', `已开辟新迷雾星图「${subMap.name}」，第一颗种子星球已点亮`);
+      pushLog('星球探索·开拓', `已开辟新探索星图「${subMap.name}」，第一颗种子星球已点亮`);
       broadcast('starmap.updated', { stats: null, newlyPlacedIds: [], starMap: mapPayload });
       broadcast('frontier.created', { subMap, starMap: mapPayload });
     },
@@ -903,6 +961,107 @@ export async function createStarAtlasApp({
     },
   });
 
+  const onboardingAgent = createOnboardingAgent({
+    accountManager,
+    starMapStore,
+    searchTool: exploration.searchTool,
+    getModel,
+    pushLog,
+  });
+  const onboardingPrefetchInFlight = new Map();
+
+  async function fetchOAuthMergedBundle(session, { onProgress = null } = {}) {
+    const fetchStart = Date.now();
+    const { creations, collections, followees, summary } = await zhihuOAuth.fetchOfficialUserData(
+      session.accessToken,
+      { onProgress },
+    );
+    const fetchDurationMs = Date.now() - fetchStart;
+    pushLog(
+      '知乎 OAuth',
+      `官方接口拉取完成（创作 ${creations.length} 条、收藏 ${collections.length} 条、关注 ${followees.length} 人）`,
+    );
+    const merged = [...creations, ...collections];
+    if (!merged.length && Array.isArray(followees) && followees.length > 0) {
+      for (let i = 0; i < Math.min(followees.length, 15); i += 1) {
+        const f = followees[i];
+        const name = String(f?.fullname || f?.name || '').trim();
+        if (!name) continue;
+        const fid = String(f?.urlToken || f?.id || i).trim();
+        const headline = String(f?.headline || '').trim();
+        merged.push({
+          key: `pin:followee_${fid}`,
+          contentId: `followee_${fid}`,
+          contentType: 'pin',
+          kinds: ['collections'],
+          title: headline ? `关注知乎创作者「${name}」：${headline}` : `关注知乎创作者「${name}」`,
+          summary: headline || `知乎关注创作者 ${name}，代表用户持续关注的知识领域。`,
+          author: name,
+          url: f?.url || null,
+          topics: [{ id: null, name: '知乎关注领域' }],
+          voteCount: null,
+          commentCount: null,
+          sourceReadTime: null,
+        });
+      }
+    }
+    return { creations, collections, followees, summary, merged, fetchDurationMs };
+  }
+
+  async function runOnboardingOAuthPrefetch(req, { force = false } = {}) {
+    ensureAuthenticatedAccount();
+    const account = accountManager.getActiveAccount();
+    const session = zhihuOAuth.getSession(req);
+    if (!session || account?.provider !== 'oauth' || account.id !== session.accountId) {
+      return { ok: true, prefetched: false, reason: 'not_oauth' };
+    }
+    if (!zhihuOAuth.syncAvailable) {
+      return { ok: true, prefetched: false, reason: 'sync_unavailable' };
+    }
+    const existing = await onboardingAgent.readState();
+    if (!force && existing.oauthCache?.fetched) {
+      return {
+        ok: true,
+        prefetched: true,
+        cached: true,
+        summary: existing.oauthCache.summary || null,
+        recordCount: existing.oauthCache.records?.length || 0,
+      };
+    }
+    if (onboardingPrefetchInFlight.has(account.key)) {
+      return onboardingPrefetchInFlight.get(account.key);
+    }
+    const task = (async () => {
+      try {
+        const bundle = await fetchOAuthMergedBundle(session);
+        await onboardingAgent.saveOAuthPrefetch({
+          records: bundle.merged,
+          followees: bundle.followees,
+          summary: bundle.summary,
+          fetchDurationMs: bundle.fetchDurationMs,
+        });
+        return {
+          ok: true,
+          prefetched: true,
+          cached: false,
+          summary: bundle.summary,
+          recordCount: bundle.merged.length,
+        };
+      } catch (err) {
+        pushLog('远地点计划·引导', `预拉取知乎官方收藏失败（将在完成后仅基于已选星域构图）：${err?.message || '未知错误'}`);
+        return {
+          ok: false,
+          prefetched: false,
+          error: err?.message || '预拉取知乎收藏失败',
+        };
+      } finally {
+        onboardingPrefetchInFlight.delete(account.key);
+      }
+    })();
+    onboardingPrefetchInFlight.set(account.key, task);
+    return task;
+  }
+
   if (autoWatch) {
     starWriterAgent.startWatching();
   }
@@ -921,7 +1080,7 @@ export async function createStarAtlasApp({
       planetsDb.read(),
       profileStore.read(),
     ]);
-    const oauthSess = req ? zhihuOAuth.getSession(req) : zhihuOAuth.getLatestSession();
+    const oauthSess = req ? zhihuOAuth.getSession(req) : null;
     const authenticated = accountManager.isAuthenticated();
     const activeAccount = accountManager.getActiveAccount();
     return {
@@ -931,10 +1090,11 @@ export async function createStarAtlasApp({
       accounts: accountManager.listAccounts(),
       model: modelConfig,
       oauth: {
-        configured: zhihuOAuth.configured,
+        configured: zhihuOAuth.configured && req?.headers.host === oauthLoginHost,
         redirectUri: zhihuOAuth.redirectUri,
-        callbackBridge: zhihuOAuth.callbackOrigin,
+        syncAvailable: zhihuOAuth.syncAvailable,
         authenticated: Boolean(oauthSess),
+        stateVerified: oauthSess?.stateVerified ?? null,
         account: oauthSess ? { accountId: oauthSess.accountId, nickname: oauthSess.nickname } : null,
       },
       collection: collectionState,
@@ -954,7 +1114,10 @@ export async function createStarAtlasApp({
     };
   }
 
-  async function serveStatic(reqPath, res) {
+const COMPRESSIBLE_EXTS = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg']);
+const staticGzipCache = new Map();
+
+  async function serveStatic(reqPath, res, req = null) {
     const cleanPath = reqPath === '/' ? '/index.html' : reqPath;
     const normalized = path.normalize(cleanPath).replace(/^(\.\.[/\\])+/, '');
     const fullPath = path.resolve(webDir, `.${path.sep}${normalized}`);
@@ -966,11 +1129,30 @@ export async function createStarAtlasApp({
     try {
       const info = await stat(fullPath);
       if (!info.isFile()) throw Object.assign(new Error('Not a file'), { code: 'ENOENT' });
-      const content = await readFile(fullPath);
       const ext = path.extname(fullPath).toLowerCase();
+      const cacheControl = ext === '.html' ? 'no-cache' : 'public, max-age=3600';
+      const acceptsGzip = /\bgzip\b/i.test(String(req?.headers?.['accept-encoding'] || ''));
+      if (acceptsGzip && COMPRESSIBLE_EXTS.has(ext)) {
+        const cacheKey = `${fullPath}:${info.mtimeMs}:${info.size}`;
+        let compressed = staticGzipCache.get(cacheKey);
+        if (!compressed) {
+          compressed = gzipSync(await readFile(fullPath));
+          if (staticGzipCache.size > 128) staticGzipCache.clear();
+          staticGzipCache.set(cacheKey, compressed);
+        }
+        res.writeHead(200, {
+          'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+          'Content-Encoding': 'gzip',
+          Vary: 'Accept-Encoding',
+          'Cache-Control': cacheControl,
+        });
+        res.end(compressed);
+        return;
+      }
+      const content = await readFile(fullPath);
       res.writeHead(200, {
         'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-        'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=60',
+        'Cache-Control': cacheControl,
       });
       res.end(content);
     } catch {
@@ -979,13 +1161,8 @@ export async function createStarAtlasApp({
     }
   }
 
-  const server = createServer(async (req, res) => {
-    const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
-    const pathname = url.pathname;
-
+  async function handleRequest(req, res, { host, origin, url, pathname }) {
     try {
-      const origin = `http://${req.headers.host || '127.0.0.1:3300'}`;
-
       if (req.method === 'GET' && pathname === '/health') {
         return sendJson(res, 200, {
           ok: true,
@@ -995,8 +1172,8 @@ export async function createStarAtlasApp({
         });
       }
 
-      if (pathname === '/workbench' || pathname === '/workbench.html') {
-        res.writeHead(302, { Location: '/' });
+      if (req.method === 'GET' && (pathname === '/workbench' || pathname === '/workbench/' || pathname === '/workbench.html')) {
+        res.writeHead(302, { Location: `/${url.search || ''}`, 'Cache-Control': 'no-store' });
         res.end();
         return;
       }
@@ -1011,40 +1188,36 @@ export async function createStarAtlasApp({
       if (req.method === 'GET' && pathname === '/auth/zhihu/status') {
         const sess = zhihuOAuth.getSession(req);
         return sendJson(res, 200, {
-          configured: zhihuOAuth.configured,
+          configured: zhihuOAuth.configured && host === oauthLoginHost,
           authenticated: Boolean(sess),
+          stateVerified: sess?.stateVerified ?? null,
           account: sess ? { accountId: sess.accountId, nickname: sess.nickname } : null,
           redirectUri: zhihuOAuth.redirectUri,
-          callbackBridge: zhihuOAuth.callbackOrigin,
+          syncAvailable: zhihuOAuth.syncAvailable,
           loginUrl: '/auth/zhihu/start',
         });
       }
 
       if (pathname === '/auth/zhihu/start' && ['GET', 'POST'].includes(req.method)) {
-        const returnPath = '/';
-        return zhihuOAuth.handleStart(req, res, origin, returnPath);
+        return zhihuOAuth.handleStart(req, res, origin);
       }
 
       if (req.method === 'GET' && pathname === '/auth/zhihu/callback') {
-        return await zhihuOAuth.handleCallback(req, res, url, origin, async (sess) => {
-          await activateAccount({ id: sess.accountId, nickname: sess.nickname, provider: 'oauth' });
-          pushLog('知乎 OAuth', `官方授权登录成功（${sess.nickname} / ${sess.accountId}）`);
-          broadcast('oauth.authenticated', { accountId: sess.accountId, nickname: sess.nickname });
-        });
+        if (oauthLoopbackOrigin) return sendJson(res, 404, { error: '页面不存在。' });
+        return await handleOAuthCallback(req, res, url);
       }
 
       if (req.method === 'GET' && pathname === '/auth/zhihu/finish') {
-        return await zhihuOAuth.handleFinish(req, res, url, async (sess) => {
-          await activateAccount({ id: sess.accountId, nickname: sess.nickname, provider: 'oauth' });
-          pushLog('知乎 OAuth', `官方授权登录成功（${sess.nickname} / ${sess.accountId}）`);
-          broadcast('oauth.authenticated', { accountId: sess.accountId, nickname: sess.nickname });
-        });
+        return await zhihuOAuth.handleFinish(req, res, url, onOAuthAuthenticated);
       }
 
       if (req.method === 'POST' && pathname === '/auth/zhihu/logout') {
-        const cur = accountManager.getActiveAccount();
-        if (cur?.provider === 'oauth' || !collector.getGateway()?.active) {
-          await deactivateAccount('oauth_logout');
+        const session = zhihuOAuth.getSession(req);
+        if (!multiUserOAuth) {
+          const account = accountManager.getActiveAccount();
+          if (account?.provider === 'oauth' && (!session || account.id === session.accountId)) {
+            await deactivateAccount('oauth_logout');
+          }
         }
         pushLog('知乎 OAuth', '已退出官方授权登录会话');
         return zhihuOAuth.handleLogout(req, res);
@@ -1057,7 +1230,7 @@ export async function createStarAtlasApp({
           Connection: 'keep-alive',
         });
         res.write(`event: connected\ndata: ${JSON.stringify({ at: new Date().toISOString() })}\n\n`);
-        sseClients.add(res);
+        sseClients.set(res, accountManager.getActiveAccount()?.key || null);
         req.on('close', () => sseClients.delete(res));
         return;
       }
@@ -1429,24 +1602,181 @@ export async function createStarAtlasApp({
       }
 
       if (req.method === 'POST' && pathname === '/api/collection/sync-oauth') {
-        const sess = zhihuOAuth.getSession(req) || zhihuOAuth.getLatestSession();
-        if (!sess) {
-          return sendJson(res, 401, { error: '请先在工作台完成「知乎官方 OAuth 授权登录」。' });
+        const session = zhihuOAuth.getSession(req);
+        const account = accountManager.getActiveAccount();
+        if (!session || account?.provider !== 'oauth' || account.id !== session.accountId) {
+          return sendJson(res, 401, { error: '请先在工作台授权当前知乎账号。' });
         }
+        if (!zhihuOAuth.syncAvailable) {
+          return sendJson(res, 503, { error: '尚未配置知乎开放平台 Access Secret。' });
+        }
+        if (multiUserOAuth ? runningSyncAccounts.has(account.key) : pipelineState.collection.status === 'running') {
+          return sendJson(res, 409, { error: '正在同步，请稍候。' });
+        }
+        runningSyncAccounts.add(account.key);
         pipelineState.collection.status = 'running';
+        pipelineState.collection.error = null;
         broadcast('pipeline.state', pipelineState);
-        const { creations, collections } = await zhihuOAuth.fetchOfficialUserData(sess.accessToken);
-        const merged = [...creations, ...collections];
-        if (merged.length === 0) {
-          pipelineState.collection.status = 'idle';
-          return sendJson(res, 400, {
-            error: '当前知乎账号的官方 OAuth 创作/收藏列表为空；请使用页面内「知乎扫码登录」采集近 100 条浏览历史。',
+        try {
+          const bundle = await fetchOAuthMergedBundle(session, {
+            onProgress(info) {
+              const expected = Math.max(1, Number(info?.expected) || 1);
+              const done = Math.max(0, Number(info?.done) || 0);
+              const pct = 2 + Math.round(22 * Math.min(1, done / expected));
+              broadcast('sync.progress', {
+                phase: 'fetch',
+                pct,
+                sub: `已接收收藏 ${info?.collections ?? 0} 条 · 收藏夹 ${info?.favlistsDone ?? 0}/${info?.favlistsTotal ?? 0}`,
+              });
+            },
           });
+          const { followees, summary, merged, fetchDurationMs } = bundle;
+          if (accountManager.getActiveAccount()?.key !== account.key || zhihuOAuth.getSession(req) !== session) {
+            return sendJson(res, 409, { error: '知乎账号已切换，请重新同步。' });
+          }
+          if (!merged.length) {
+            return sendJson(res, 200, { empty: true, summary });
+          }
+          const result = await collector.syncFromOAuthRecords({
+            account: session,
+            oauthRecords: merged,
+            followees,
+            fetchDurationMs,
+          });
+          return sendJson(res, 200, { syncStats: result.syncStats, summary });
+        } catch (err) {
+          pipelineState.collection.error = err?.message || '同步失败';
+          throw err;
+        } finally {
+          runningSyncAccounts.delete(account.key);
+          if (!multiUserOAuth || runningSyncAccounts.size === 0) {
+            pipelineState.collection.status = 'idle';
+          }
+          broadcast('pipeline.state', pipelineState);
         }
-        const result = await collector.syncFromOAuthRecords({ account: sess, oauthRecords: merged });
+      }
+
+      // ===== 首次登录初始兴趣引导（远地点计划 2091） =====
+      if (req.method === 'GET' && pathname === '/api/onboarding/state') {
+        ensureAuthenticatedAccount();
+        const payload = await onboardingAgent.getPublicState();
+        const oauthSess = zhihuOAuth.getSession(req);
         return sendJson(res, 200, {
-          syncStats: result.syncStats,
-          status: await buildStatusPayload(req),
+          ...payload,
+          activeAccount: accountManager.getActiveAccount(),
+          oauthSyncAvailable: Boolean(oauthSess && zhihuOAuth.syncAvailable),
+        });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/onboarding/prefetch-oauth') {
+        ensureAuthenticatedAccount();
+        const body = await readJsonBody(req);
+        const result = await runOnboardingOAuthPrefetch(req, { force: Boolean(body?.force) });
+        return sendJson(res, 200, result);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/onboarding/round') {
+        ensureAuthenticatedAccount();
+        const body = await readJsonBody(req);
+        const result = await onboardingAgent.submitRound({
+          round: body?.round,
+          selectedDomainIds: Array.isArray(body?.selectedDomainIds) ? body.selectedDomainIds : [],
+          customDomains: Array.isArray(body?.customDomains) ? body.customDomains : [],
+        });
+        return sendJson(res, 200, result);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/onboarding/finalize') {
+        ensureAuthenticatedAccount();
+        const account = accountManager.getActiveAccount();
+        const session = zhihuOAuth.getSession(req);
+        if (multiUserOAuth ? runningSyncAccounts.has(account.key) : pipelineState.collection.status === 'running') {
+          return sendJson(res, 409, { error: '正在生成初始星图，请稍候。' });
+        }
+        runningSyncAccounts.add(account.key);
+        pipelineState.collection.status = 'running';
+        pipelineState.collection.error = null;
+        broadcast('pipeline.state', pipelineState);
+        try {
+          broadcast('sync.progress', {
+            phase: 'fetch',
+            pct: 4,
+            sub: '正在汇总三轮星域数据与知乎收藏档案',
+          });
+          if (onboardingPrefetchInFlight.has(account.key)) {
+            await onboardingPrefetchInFlight.get(account.key).catch(() => null);
+          } else if (session && account?.provider === 'oauth' && account.id === session.accountId && zhihuOAuth.syncAvailable) {
+            const st = await onboardingAgent.readState();
+            if (!st.oauthCache?.fetched) {
+              await runOnboardingOAuthPrefetch(req).catch(() => null);
+            }
+          }
+
+          const mergedPack = await onboardingAgent.collectMergedRecordsForFinalize();
+          if (!mergedPack.mergedRecords.length) {
+            return sendJson(res, 400, { error: '请至少完成一轮兴趣领域选择后再生成星图。' });
+          }
+
+          pushLog(
+            '远地点计划·构图',
+            `已整合知乎收藏/创作 ${mergedPack.oauthCount} 条 + 三轮兴趣初始数据 ${mergedPack.onboardingRecordCount} 条（共 ${mergedPack.mergedRecords.length} 条），开始构建初始星图...`,
+          );
+          broadcast('sync.progress', {
+            phase: 'fetch',
+            pct: 18,
+            sub: `已汇聚 ${mergedPack.mergedRecords.length} 条初始知识信标，正在编织星域`,
+          });
+
+          // 初始引导构图前先清理旧星图残留（如重放 ?reset=1 时），避免新旧星球叠加超标
+          await Promise.all([
+            userDb.clear(),
+            planetsDb.clear(),
+            starMapStore.clear(),
+            profileStore.clear(),
+            clearAccountStoryCache(),
+          ]);
+
+          const targetAccount = session && account?.provider === 'oauth' && account.id === session.accountId
+            ? { ...session, provider: 'oauth' }
+            : account;
+          const result = await collector.syncFromOAuthRecords({
+            account: targetAccount,
+            oauthRecords: mergedPack.mergedRecords,
+            followees: mergedPack.followees,
+            fetchDurationMs: mergedPack.fetchDurationMs,
+          });
+          await onboardingAgent.markCompleted();
+          const finalMap = await starMapStore.read();
+          return sendJson(res, 200, {
+            ok: true,
+            syncStats: result.syncStats,
+            summary: {
+              oauthCount: mergedPack.oauthCount,
+              onboardingRecordCount: mergedPack.onboardingRecordCount,
+              totalMergedCount: mergedPack.mergedRecords.length,
+              oauthSummary: mergedPack.oauthSummary,
+              planetsCount: finalMap.planets?.length || 0,
+              galaxiesCount: finalMap.galaxies?.length || 0,
+            },
+          });
+        } catch (err) {
+          pipelineState.collection.error = err?.message || '初始星图构建失败';
+          throw err;
+        } finally {
+          runningSyncAccounts.delete(account.key);
+          if (!multiUserOAuth || runningSyncAccounts.size === 0) {
+            pipelineState.collection.status = 'idle';
+          }
+          broadcast('pipeline.state', pipelineState);
+        }
+      }
+
+      if (req.method === 'POST' && pathname === '/api/onboarding/reset') {
+        ensureAuthenticatedAccount();
+        await onboardingAgent.resetState();
+        return sendJson(res, 200, {
+          ok: true,
+          state: await onboardingAgent.getPublicState(),
         });
       }
 
@@ -1788,6 +2118,7 @@ export async function createStarAtlasApp({
           planetsDb.clear(),
           starMapStore.clear(),
           profileStore.clear(),
+          onboardingAgent.resetState(),
           clearAccountStoryCache(),
         ]);
         pipelineState.collection.lastStats = null;
@@ -1804,11 +2135,47 @@ export async function createStarAtlasApp({
         return sendJson(res, 200, { ok: true, status: await buildStatusPayload() });
       }
 
+      if (req.method === 'GET' && (pathname === '/onboarding' || pathname === '/onboarding/')) {
+        return await serveStatic('/onboarding.html', res, req);
+      }
+
       if (req.method === 'GET') {
-        return await serveStatic(pathname, res);
+        return await serveStatic(pathname, res, req);
       }
 
       return sendJson(res, 404, { error: '接口不存在。' });
+    } catch (error) {
+      if (res.headersSent) {
+        if (!res.writableEnded) res.end();
+        return;
+      }
+      const status = Number.isInteger(error?.status) ? error.status : 500;
+      return sendJson(res, status, {
+        error: error?.message || '服务器内部错误。',
+        ...(error?.code ? { code: error.code } : {}),
+      });
+    }
+  }
+
+  const server = createServer(async (req, res) => {
+    try {
+      const host = req.headers.host || '127.0.0.1:3300';
+      const origin = host === oauthHost ? zhihuOAuth.publicOrigin : `http://${host}`;
+      const url = new URL(req.url || '/', origin);
+      const pathname = url.pathname;
+      if (multiUserOAuth) {
+        const needsAccountScope = pathname.startsWith('/api/') || pathname.startsWith('/auth/');
+        const oauthSess = needsAccountScope ? zhihuOAuth.getSession(req) : null;
+        const scopeCtx = oauthSess
+          ? await accountManager.ensureAccountStores({
+              id: oauthSess.accountId,
+              nickname: oauthSess.nickname,
+              provider: 'oauth',
+            })
+          : null;
+        return await accountManager.runWithAccount(scopeCtx, () => handleRequest(req, res, { host, origin, url, pathname }));
+      }
+      return await handleRequest(req, res, { host, origin, url, pathname });
     } catch (error) {
       if (res.headersSent) {
         if (!res.writableEnded) res.end();
@@ -1826,7 +2193,7 @@ export async function createStarAtlasApp({
 
   // 心跳保活 SSE 连接
   const heartbeat = setInterval(() => {
-    for (const res of sseClients) {
+    for (const res of sseClients.keys()) {
       try {
         res.write(': keepalive\n\n');
       } catch {
@@ -1835,14 +2202,6 @@ export async function createStarAtlasApp({
     }
   }, 25_000);
   heartbeat.unref?.();
-
-  async function startOAuthBridge(publicOrigin) {
-    return zhihuOAuth.startCallbackBridge(publicOrigin, async (sess) => {
-      await activateAccount({ id: sess.accountId, nickname: sess.nickname, provider: 'oauth' });
-      pushLog('知乎 OAuth', `官方授权登录成功（${sess.nickname} / ${sess.accountId}）`);
-      broadcast('oauth.authenticated', { accountId: sess.accountId, nickname: sess.nickname });
-    });
-  }
 
   async function close() {
     appClosed = true;
@@ -1854,7 +2213,7 @@ export async function createStarAtlasApp({
     clearInterval(heartbeat);
     abortActiveChatStreams();
     starWriterAgent.stopWatching();
-    for (const res of sseClients) {
+    for (const res of sseClients.keys()) {
       try {
         res.end();
       } catch {
@@ -1862,7 +2221,6 @@ export async function createStarAtlasApp({
       }
     }
     sseClients.clear();
-    await zhihuOAuth.close();
     await collector.close();
     await new Promise((resolve) => server.close(() => resolve()));
   }
@@ -1871,7 +2229,7 @@ export async function createStarAtlasApp({
     server,
     accountManager,
     zhihuOAuth,
-    startOAuthBridge,
+    handleOAuthCallback,
     userDb,
     planetsDb,
     starMapStore,
@@ -1879,6 +2237,7 @@ export async function createStarAtlasApp({
     llmConfigStore,
     collector,
     exploration,
+    onboardingAgent,
     profileAgent,
     converterAgent,
     starWriterAgent,

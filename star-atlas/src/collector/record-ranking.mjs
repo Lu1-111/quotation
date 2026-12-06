@@ -11,7 +11,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   aiReview: false,
 });
 
-export const BASE_WEIGHTS = Object.freeze({ pin: 1, article: 2, answer: 3 });
+export const BASE_WEIGHTS = Object.freeze({ pin: 1, article: 2, answer: 3, question: 2, zvideo: 1 });
 export const ANSWER_MIN_VOTES = 5;
 export const ANSWER_MIN_COMMENTS = 2;
 export const HISTORY_LIMIT = 100;
@@ -22,7 +22,7 @@ export const FRESHNESS_DAYS = 30;
 export function keepScore(record, now = Date.now()) {
   const base = BASE_WEIGHTS[record.contentType] ?? 0;
   const kinds = record.kinds ?? (record.kind ? [record.kind] : ['history']);
-  const action = kinds.some((kind) => kind === 'likes' || kind === 'collections') ? 4 / 3 : 1;
+  const action = kinds.some((kind) => kind === 'likes' || kind === 'collections' || kind === 'creations') ? 4 / 3 : 1;
   const engagement = Math.min(
     1,
     Math.log1p((record.voteCount || 0) + 2 * (record.commentCount || 0)) / Math.log1p(1000),
@@ -184,7 +184,13 @@ function mergeRecord(left, right) {
 
 export function rankRecords(records, settings = DEFAULT_SETTINGS, now = Date.now()) {
   const selected = records
-    .filter((record) => settings[record.kind || 'history'])
+    .filter((record) => {
+      const k = record.kind || 'history';
+      if (k === 'creations') {
+        return settings.creations !== false && (settings.creations || settings.likes || settings.collections);
+      }
+      return Boolean(settings[k]);
+    })
     .map((record) => reviewRecord(record, settings))
     .filter((record) => policyAllows(record, settings));
 
@@ -200,7 +206,7 @@ export function rankRecords(records, settings = DEFAULT_SETTINGS, now = Date.now
   return unique
     .map((record, index) => {
       const base = BASE_WEIGHTS[record.contentType] ?? null;
-      const actionMultiplier = record.kinds.some((kind) => ['likes', 'collections'].includes(kind)) ? 4 / 3 : 1;
+      const actionMultiplier = record.kinds.some((kind) => ['likes', 'collections', 'creations'].includes(kind)) ? 4 / 3 : 1;
       const engagementBonus = Math.min(
         1,
         Math.log1p((record.voteCount || 0) + 2 * (record.commentCount || 0)) / Math.log1p(1000),

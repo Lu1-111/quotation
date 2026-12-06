@@ -8,7 +8,7 @@ export const PROFILE_PROMPT_VERSION = 3;
 export const PROFILE_RECORD_LIMIT = 50;
 export const PROFILE_SUMMARY_CHARS = 180;
 
-const KIND_LABEL = { history: '浏览', likes: '点赞', collections: '收藏' };
+const KIND_LABEL = { history: '浏览', creations: '创作', likes: '点赞', collections: '收藏' };
 
 export const PROFILE_AGENT_INSTRUCTIONS = [
   '你是「用户知识面貌与偏好画像 Agent」。你会读取用户数据库（包含数据库格式声明与用户近期采集的阅读/互动记录），归纳用户的知识结构、核心偏好领域与关注演变。',
@@ -58,7 +58,13 @@ export function buildProfilePromptFromUserDb(userDbData) {
       .filter(Boolean)
       .join('\n');
   });
-  return `${header}\n以下是用户数据库中的 ${records.length} 条记录：\n\n${lines.join('\n')}`;
+  const followees = Array.isArray(userDbData?.followees) ? userDbData.followees.slice(0, 15) : [];
+  const followeeSection = followees.length
+    ? `\n\n以下是用户近期关注的知乎创作者（辅助领域兴趣参考）：\n${followees
+        .map((f, idx) => `${idx + 1}. ${f.fullname || '知乎用户'}${f.headline ? ` — ${String(f.headline).slice(0, 80)}` : ''}`)
+        .join('\n')}`
+    : '';
+  return `${header}\n以下是用户数据库中的 ${records.length} 条记录：\n\n${lines.join('\n')}${followeeSection}`;
 }
 
 export function normalizeProfileOutput(raw) {

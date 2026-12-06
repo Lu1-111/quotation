@@ -1,0 +1,304 @@
+/* 移动端适配与背景亮度自适应反差层（仅增量覆盖，不改原有桌面暗背景视觉） */
+
+#galaxy {
+  --ac-card: 0;
+  --ac-hud: 0;
+  --ac-bottom: 0;
+}
+
+/* ── 1. 自适应反差（--ac-* 为 0 时与原版完全一致） ── */
+
+#galaxy .node-card {
+  background-image: radial-gradient(
+    120% 100% at 50% 48%,
+    rgba(3, 6, 14, calc(var(--ac-card, 0) * 0.86)) 0%,
+    rgba(3, 6, 14, calc(var(--ac-card, 0) * 0.68)) 58%,
+    rgba(3, 6, 14, 0) 100%
+  );
+}
+
+#galaxy.ac-card-bright .node-card {
+  text-shadow: 0 1px 4px rgba(2, 4, 10, 0.92), 0 0 14px rgba(2, 4, 10, 0.72);
+}
+
+#galaxy.ac-card-bright .node-card .node-card-text,
+#galaxy.ac-card-bright .node-card .node-card-evidence {
+  color: rgba(246, 249, 255, 0.96);
+}
+
+#galaxy.ac-card-bright .node-card .node-card-meta,
+#galaxy.ac-card-bright .node-card .node-card-cluster {
+  color: rgba(226, 232, 244, 0.92);
+}
+
+#galaxy.ac-card-bright .node-card-close {
+  background: rgba(7, 10, 18, calc(0.42 + var(--ac-card, 0) * 0.44));
+  border-color: rgba(235, 200, 130, 0.42);
+  color: #f6e7c8;
+}
+
+#galaxy .galaxy-hud {
+  background: linear-gradient(
+    180deg,
+    rgba(3, 6, 14, calc(var(--ac-hud, 0) * 0.82)) 0%,
+    rgba(3, 6, 14, calc(var(--ac-hud, 0) * 0.44)) 68%,
+    rgba(3, 6, 14, 0) 100%
+  );
+  padding-bottom: 10px;
+}
+
+#galaxy.ac-hud-bright .galaxy-hud-title,
+#galaxy.ac-hud-bright .galaxy-hud-meta,
+#galaxy.ac-hud-bright .galaxy-hud-sub {
+  text-shadow: 0 1px 4px rgba(2, 4, 10, 0.92), 0 0 10px rgba(2, 4, 10, 0.68);
+}
+
+#galaxy.ac-hud-bright .galaxy-hud-actions .pill-btn,
+#galaxy.ac-hud-bright .galaxy-hud-actions button,
+#galaxy.ac-hud-bright .galaxy-hud-edit {
+  background: rgba(7, 10, 18, 0.82) !important;
+  border-color: rgba(235, 200, 130, 0.38) !important;
+  color: #f2f5fb !important;
+}
+
+#galaxy.ac-bottom-bright .galaxy-hint,
+#galaxy.ac-bottom-bright .sky-credits,
+#galaxy.ac-bottom-bright .sky-credits a {
+  color: rgba(238, 242, 250, 0.9);
+  text-shadow: 0 1px 4px rgba(2, 4, 10, 0.95), 0 0 10px rgba(2, 4, 10, 0.78);
+}
+
+#galaxy.ac-bottom-bright .galaxy-back {
+  background: rgba(7, 10, 18, 0.84) !important;
+  border-color: rgba(235, 200, 130, 0.42) !important;
+  color: #f2f5fb !important;
+}
+
+/* ── 2. 移动端全量优化（<= 760px） ── */
+
+@media (max-width: 760px) {
+  button,
+  a,
+  .pill-btn {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* 防止 iOS / 移动端浏览器聚焦输入框时自动放大页面 */
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+
+  /* 顶部 HUD 单行横向滑动操作栏，避免两行折行遮挡星域视野 */
+  #galaxy .galaxy-hud {
+    top: calc(env(safe-area-inset-top, 0px) + 10px);
+    left: 14px;
+    right: 14px;
+    max-width: calc(100vw - 28px);
+    padding-bottom: 6px;
+  }
+
+  #galaxy .galaxy-hud-actions {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    gap: 8px !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-right: 28px;
+    -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 88%, transparent 100%);
+    mask-image: linear-gradient(90deg, #000 0%, #000 88%, transparent 100%);
+  }
+
+  #galaxy .galaxy-hud-actions::-webkit-scrollbar {
+    display: none;
+  }
+
+  #galaxy .galaxy-hud-actions > * {
+    flex: 0 0 auto !important;
+    white-space: nowrap !important;
+  }
+
+  /* 星球详情浮层：Starport 硬朗方角底部停靠抽屉 + 可读暗底 */
+  #galaxy .node-card {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    top: auto;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 58px);
+    width: auto;
+    max-width: none;
+    max-height: min(56dvh, 460px);
+    transform: none !important;
+    border-radius: 0 !important;
+    border: 1px solid rgba(235, 200, 130, calc(0.24 + var(--ac-card, 0) * 0.24));
+    background: rgba(6, 9, 17, calc(0.76 + var(--ac-card, 0) * 0.16));
+    background-image: none;
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    box-shadow: 0 -10px 32px rgba(2, 4, 10, 0.7), inset 0 1px 0 rgba(255, 210, 122, 0.18);
+    overflow: hidden;
+    z-index: 18;
+  }
+
+  #galaxy .node-card-content {
+    max-height: calc(min(56dvh, 460px) - 8px);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 14px 48px 16px 16px;
+  }
+
+  #galaxy .node-card-close {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 40px;
+    height: 40px;
+    border-radius: 0 !important;
+    background: rgba(8, 12, 22, 0.82);
+    border: 1px solid rgba(235, 200, 130, 0.32);
+    color: #f6e7c8;
+    font-size: 18px;
+    line-height: 1;
+    display: grid;
+    place-items: center;
+    z-index: 3;
+  }
+
+  #galaxy .node-card-collapse {
+    width: 100%;
+    text-align: center;
+  }
+
+  /* 底部操作与署名防重叠 */
+  #galaxy .galaxy-back {
+    left: 12px;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+    background: rgba(7, 10, 18, calc(0.62 + var(--ac-bottom, 0) * 0.24));
+  }
+
+  #galaxy .galaxy-hint {
+    left: auto;
+    right: 12px;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 28px);
+    max-width: calc(100vw - 124px);
+    text-align: right;
+    transition: opacity 0.18s ease;
+  }
+
+  #galaxy .sky-credits {
+    left: auto;
+    right: 12px;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+    text-align: right;
+    transition: opacity 0.18s ease;
+  }
+
+  #galaxy.has-open-card .galaxy-hint,
+  #galaxy.has-open-card .sky-credits,
+  #galaxy:has(#nodeCard:not([hidden])) .galaxy-hint,
+  #galaxy:has(#nodeCard:not([hidden])) .sky-credits {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* 阅读器顶栏移动端横向防挤占 */
+  .reader-topbar,
+  .pioneer-read-topbar {
+    gap: 8px;
+    padding: calc(env(safe-area-inset-top, 0px) + 8px) 12px 8px;
+  }
+
+  .reader-topbar-left,
+  .reader-topbar-right {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .reader-topbar-left::-webkit-scrollbar,
+  .reader-topbar-right::-webkit-scrollbar {
+    display: none;
+  }
+
+  .reader-topbar-left > *,
+  .reader-topbar-right > * {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  /* Toast 避让安全区 */
+  .toast {
+    max-width: calc(100vw - 24px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+  }
+}
+
+/* ── 3. 窄屏阅读器简化（<= 480px）：隐藏次要徽标，保留“知乎原文 ↗” ── */
+
+@media (max-width: 480px) {
+  .reader-account-chip,
+  .pioneer-read-stage-pill {
+    display: none !important;
+  }
+}
+
+/* ── 4. 窄屏封面顶栏（<= 480px） ── */
+
+@media (max-width: 480px) {
+  .topbar {
+    padding-left: 12px;
+    padding-right: 12px;
+    gap: 6px;
+  }
+
+  .topbar .brand {
+    gap: 6px;
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+
+  .topbar .brand-cn {
+    font-size: 15px;
+    white-space: nowrap;
+  }
+
+  .topbar .brand-en {
+    font-size: 9px;
+    letter-spacing: 0.08em;
+    white-space: nowrap;
+  }
+
+  .topbar-right {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .topbar-right .icon-btn,
+  .topbar-right button.lg:not(#topLogoutBtn) {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    padding: 0;
+  }
+
+  .topbar #topLogoutBtn {
+    height: 34px;
+    padding: 0 10px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 430px) {
+  .topbar .brand-en {
+    display: none;
+  }
+}

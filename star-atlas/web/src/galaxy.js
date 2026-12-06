@@ -17,6 +17,26 @@ import { createPlanetSurface, drawPlanetPhase, getPlanetAtmosphereTint, getPlane
 const TAU = Math.PI * 2;
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
+/** 为画布文字叠加深色描边，防止在明亮星云与主星光晕上发虚难读 */
+function fillOutlinedText(ctx, text, x, y, maxWidth) {
+  ctx.save();
+  ctx.shadowBlur = 0;
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = "rgba(3,6,14,.78)";
+  if (maxWidth !== undefined) {
+    ctx.strokeText(text, x, y, maxWidth);
+  } else {
+    ctx.strokeText(text, x, y);
+  }
+  ctx.restore();
+  if (maxWidth !== undefined) {
+    ctx.fillText(text, x, y, maxWidth);
+  } else {
+    ctx.fillText(text, x, y);
+  }
+}
+
 const CLUSTERS = {
   1: { name: "推荐确实拓宽过我", color: [255, 210, 122] },
   2: { name: "选择权", color: [150, 190, 255] },
@@ -1259,7 +1279,7 @@ export function createGalaxy({
         ctx.font = '12px "PingFang SC","Microsoft YaHei",sans-serif';
         ctx.textAlign = "center";
         ctx.fillStyle = `rgba(${color.join(",")},.72)`;
-        ctx.fillText(c.domain, p.x, p.y - 22, 120);
+        fillOutlinedText(ctx, c.domain, p.x, p.y - 22, 120);
       }
     }
 
@@ -2061,7 +2081,7 @@ export function createGalaxy({
             ctx.fillStyle = "rgba(230,186,255,.92)";
             ctx.font = '11px "PingFang SC","Microsoft YaHei",sans-serif';
             ctx.textAlign = "center";
-            ctx.fillText(`${n.name} · 已坍缩`, item.x, item.y + r + 14);
+            fillOutlinedText(ctx, `${n.name} · 已坍缩`, item.x, item.y + r + 14);
           }
           continue;
         }
@@ -2090,7 +2110,7 @@ export function createGalaxy({
           ctx.fillStyle = "rgba(230,186,255,.92)";
           ctx.font = '11px "PingFang SC","Microsoft YaHei",sans-serif';
           ctx.textAlign = "center";
-          ctx.fillText(`${n.name} · 已坍缩`, item.x, item.y + r + 14);
+          fillOutlinedText(ctx, `${n.name} · 已坍缩`, item.x, item.y + r + 14);
         }
         continue;
       }
@@ -2233,7 +2253,7 @@ export function createGalaxy({
           ? (n.author ? `${n.author} · ${n.relationLabel || "依据"}` : n.name)
           : (isLiveMode && !knowledgeSources ? `${n.name} (${n.id})` : n.name);
         const label = knowledgeSources && labelText.length > 14 ? labelText.slice(0, 14) + "…" : labelText;
-        ctx.fillText(label, item.x, item.y + r + 14);
+        fillOutlinedText(ctx, label, item.x, item.y + r + 14);
       }
     }
     ctx.globalAlpha = 1;
@@ -2242,7 +2262,7 @@ export function createGalaxy({
   function worldRadius(n) {
     if (n.isMainStar) return primaryRadius;
     const weight = clamp(Number(n.sources?.weight) || 1, 1, 10);
-    // 同一星域内保持体积关系；迷雾星域点亮主星之前仍可独立观测行星。
+    // 同一星域内保持体积关系；无主星时仍可独立观测行星。
     return primaryRadius ? Math.max(1.5, primaryRadius * (.032 + .012 * Math.sqrt(weight))) : 5 + Math.sqrt(weight);
   }
 
@@ -2447,7 +2467,7 @@ export function createGalaxy({
       ctx.shadowBlur = 5;
       ctx.fillStyle = "#eee5d5";
       const name = Array.from(n.name);
-      ctx.fillText(name.slice(0, 18).join("") + (name.length > 18 ? "…" : ""), 0, ring + 18);
+      fillOutlinedText(ctx, name.slice(0, 18).join("") + (name.length > 18 ? "…" : ""), 0, ring + 18);
     }
     ctx.restore();
   }

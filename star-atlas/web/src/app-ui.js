@@ -1,18 +1,18 @@
 // Star Atlas 封面与星图控制器：
 // - 封面进入分层渲染的知识星图，共用相机处理星体取景、选中和复位。
 // - 数据桥接：将星图写入 Agent 生成的 star-map.json 按当前子星图（subMaps）映射为原版 galaxy.js 节点
-// - 支持「星球探索」两大子模块：跃迁（Warp + 站内一体化阅读器）与开拓（Frontier 热点/自选/新领域触发 + 黑暗迷雾驱散 + 缩略图子星图切换器）
+// - 支持「星球探索」两大子模块：跃迁（Warp + 站内一体化阅读器）与开拓（Frontier 热点/自选/新领域触发 + 缩略图子星图切换器）
 import { createAtlasOrbits } from './atlas-orbits.js?v=6';
 import { createStellarRenderer, getStarModelProfile } from './stellar-surface.js?v=13';
-import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=45';
+import { createGalaxy, layoutAtlasPreview } from './galaxy.js?v=46';
+import { createAdaptiveContrast } from './adaptive-contrast.js?v=2';
 import { createLiquidPlanet } from './planet-liquid.js?v=7';
 import { applyLiquidGlass } from './liquid-glass.js?v=2';
 import { createNodeCardFx } from './node-card-fx.js?v=35';
-import { createFogOverlay } from './fog-overlay.js?v=6';
-import { cosmicTransition } from './cosmic-transition.js?v=6';
-import { pickCosmicCopy } from './cosmic-copy.js?v=4';
-import { createPioneerController } from './pioneer-ui.js?v=6';
-import { createReaderChatStore, createReaderChatPanel } from './reader-chat.js?v=3';
+import { cosmicTransition } from './cosmic-transition.js?v=12';
+import { pickCosmicCopy } from './cosmic-copy.js?v=5';
+import { createPioneerController } from './pioneer-ui.js?v=16';
+import { createReaderChatStore, createReaderChatPanel } from './reader-chat.js?v=6';
 import { createSelectionAskPopover } from './reader-selection.js?v=1';
 
 const $ = (id) => document.getElementById(id);
@@ -29,7 +29,6 @@ const toastEl = $('toast');
 const blackHole = $('blackHole');
 const galaxy = $('galaxy');
 const galaxyCanvas = $('galaxyCanvas');
-const fogCanvas = $('fogCanvas');
 const galaxyBack = $('galaxyBack');
 const galaxyEmptyBack = $('galaxyEmptyBack');
 const galaxyHint = $('galaxyHint');
@@ -58,7 +57,6 @@ const state = {
   currentReaderSource: null,
   currentReaderPlanetMeta: null,
   readerChatOpen: false,
-  readerQrTimer: null,
   newlyWarpedPlanetId: null,
   frontierSuggestions: [],
   frontierBatchIndex: 0,
@@ -73,7 +71,6 @@ const state = {
 };
 
 let galaxyScene = null;
-const fogOverlay = createFogOverlay(fogCanvas, () => galaxyScene?.getProjectedNodes() || [], () => galaxyScene?.getSceneTime() || 0);
 const chatStore = createReaderChatStore();
 let selectionPopover = null;
 let provenanceChat = null;
@@ -207,7 +204,7 @@ function toOriginalGalaxyNodes(slice) {
     };
   });
 
-  // 星域一经创建即拥有中心恒星主星（无论常规星域还是迷雾开拓星域，均作为光源与行星公转中心）
+  // 星域一经创建即拥有中心恒星主星（无论常规星域还是开拓星域，均作为光源与行星公转中心）
   const mainStar = slice.subMap?.mainStar;
   if (mainStar) {
     planetNodes.unshift({
@@ -466,7 +463,7 @@ function renderPlanetProvenance(meta) {
   warpBtn.type = 'button';
   warpBtn.className = 'node-card-collapse ks-warp-btn';
   warpBtn.textContent =
-    meta.subMapMode === 'exploration' ? '✦ 跃迁点亮新星 · 驱散迷雾' : '✦ 星球探索 · 跃迁';
+    meta.subMapMode === 'exploration' ? '✦ 跃迁点亮新星' : '✦ 星球探索 · 跃迁';
   warpBtn.addEventListener('click', () => openWarpModal(meta));
   exploreBar.appendChild(warpBtn);
 
@@ -502,13 +499,6 @@ function ensureGalaxy() {
     });
   }
   return galaxyScene;
-}
-
-function computeFogDispelPercent(litCount) {
-  const n = Math.max(0, Number(litCount) || 0);
-  if (n === 0) return 0;
-  if (n >= 8) return 100;
-  return Math.min(99, Math.round(14 + (n - 1) * 12));
 }
 
 function getActiveFoldProposals() {
@@ -552,7 +542,6 @@ function pushStarMapToOriginalGalaxy({ resetCamera = false } = {}) {
   $('galaxyCount').textContent = slice.galaxies.length + ' 个星系　/　' + slice.planets.length + ' 颗知识星球';
   const eyebrow = $('galaxyEyebrow');
   const renameBtn = $('galaxyRenameBtn');
-  const fogBadge = $('galaxyFogBadge');
   const switchBtn = $('galaxySwitchMapBtn');
 
   if (switchBtn) {
@@ -560,30 +549,15 @@ function pushStarMapToOriginalGalaxy({ resetCamera = false } = {}) {
   }
 
   if (slice.subMap) {
-    const isExplore = Boolean(slice.subMap.fogEnabled);
     if (eyebrow) {
       eyebrow.textContent = slice.subMap.name || '可知星域';
     }
     if (renameBtn) {
       renameBtn.hidden = false;
     }
-    if (fogBadge) {
-      if (isExplore) {
-        const pct = computeFogDispelPercent(slice.planets.length);
-        fogBadge.textContent = `未知暗域 · 暗雾驱散 ${pct}%`;
-        fogBadge.hidden = false;
-      } else {
-        fogBadge.hidden = true;
-      }
-    }
-    const shouldFog = Boolean(isExplore && galaxy.classList.contains('on'));
-    fogOverlay.setEnabled(shouldFog, slice.planets.length);
-    if (shouldFog) fogOverlay.setLitCount(slice.planets.length);
   } else {
     if (eyebrow) eyebrow.textContent = '可知星域';
     if (renameBtn) renameBtn.hidden = true;
-    if (fogBadge) fogBadge.hidden = true;
-    fogOverlay.setEnabled(false, 0);
   }
 
   renderFoldNotice();
@@ -607,7 +581,6 @@ function drawSubMapThumbnail(canvas, slice) {
   const w = canvas.width, h = canvas.height;
   const subMap = slice.subMap;
   const id = subMap?.id || 'atlas';
-  const foggy = subMap?.fogEnabled ?? (subMap?.mode === 'exploration' && !subMap.mainStar);
   const star = subMap?.mainStar;
   const planets = slice.planets;
   const cx = w * .48, cy = h * .56;
@@ -625,11 +598,11 @@ function drawSubMapThumbnail(canvas, slice) {
     return image;
   }
 
-  // 星空、空态文字和雾团纹理只绘制一次；逐帧复用画布与节点轨道。
+  // 星空和空态文字只绘制一次；逐帧复用画布与节点轨道。
   const background = layer(w, h);
   const bg = background.getContext('2d');
   const sky = bg.createRadialGradient(cx, cy, 2, cx, cy, w * .59);
-  sky.addColorStop(0, foggy ? '#172333' : '#101a2a');
+  sky.addColorStop(0, '#101a2a');
   sky.addColorStop(1, '#04070e');
   bg.fillStyle = sky;
   bg.fillRect(0, 0, w, h);
@@ -678,19 +651,6 @@ function drawSubMapThumbnail(canvas, slice) {
   const links = slice.links.map(link => [byId.get(link.from),byId.get(link.to),link.crossBranch])
     .filter(([a,b]) => a && b);
 
-  let fog;
-  if (foggy) {
-    fog = layer(150, 96);
-    const f = fog.getContext('2d');
-    for (let i=0; i<22; i++) {
-      const x=18+random()*114, y=28+random()*40, r=12+random()*24;
-      const haze = f.createRadialGradient(x,y,0,x,y,r);
-      haze.addColorStop(0, 'rgba(85,116,147,.24)');
-      haze.addColorStop(1, 'rgba(53,75,113,0)');
-      f.fillStyle=haze;
-      f.fillRect(x-r,y-r,r*2,r*2);
-    }
-  }
   let empty;
   if (!bodies.length && !main) {
     empty = layer(w,h);
@@ -700,7 +660,6 @@ function drawSubMapThumbnail(canvas, slice) {
     g.font = '12px sans-serif';
     g.fillText('暂无星球', w/2, cy);
   }
-  const phase = random()*Math.PI*2;
   // 缩略图的太阳使用主舞台同一日面；小半径避免为每张卡片建立大型日珥纹理。
   if (main && !thumbnailSun) thumbnailSun = createStellarRenderer(() => { thumbnailTick = -1; });
 
@@ -723,13 +682,6 @@ function drawSubMapThumbnail(canvas, slice) {
     for (let step=0; step<5; step++) {
       const t = seconds - (4-step)*.95;
       for (const trail of trails) project(trail.body,t,trail.dots[step]);
-    }
-    if (fog) {
-      const drift = Math.sin(phase+seconds*.25);
-      ctx.globalAlpha = Math.max(.25,1-bodies.length*.08);
-      ctx.drawImage(fog,-36+15*drift,12,h*1.25,h*.79);
-      ctx.drawImage(fog,w*.51-19*drift,cy-42+11*Math.sin(phase+seconds*.18),w*.67,h*.77);
-      ctx.globalAlpha = 1;
     }
     for (const [a,b,cross] of links) {
       ctx.strokeStyle = cross ? 'rgba(243,198,127,.23)' : 'rgba(143,187,217,.19)';
@@ -982,7 +934,7 @@ function openMovePlanetModal(planetMeta) {
         const domains = (sm.filterDomains || []).length
           ? sm.filterDomains.join(' · ')
           : slice.galaxies.map((g) => g.name).join(' · ') || sm.topic || '动态星域';
-        const isExplore = sm.mode === 'exploration' || Boolean(sm.fogEnabled);
+        const isExplore = sm.mode === 'exploration';
         const item = document.createElement('button');
         item.type = 'button';
         item.className = 'move-target-item';
@@ -990,7 +942,7 @@ function openMovePlanetModal(planetMeta) {
           <div class="move-target-info">
             <div class="move-target-head">
               <strong>${escapeHtml(sm.name)}</strong>
-              <span class="submap-mode-badge ${isExplore ? 'explore' : 'atlas'}">${isExplore ? '迷雾开拓' : '动态星域'} · ${slice.planets.length} 颗星</span>
+              <span class="submap-mode-badge ${isExplore ? 'explore' : 'atlas'}">${isExplore ? '开拓星域' : '动态星域'} · ${slice.planets.length} 颗星</span>
             </div>
             <p class="move-target-meta">涵盖领域：${escapeHtml(domains)}</p>
           </div>
@@ -1081,8 +1033,7 @@ function renderSubMapSwitcher() {
     idx += 1;
     const slice = getScopedSubMapSlice(state.starMap, sm.id);
     const isActive = sm.id === activeId;
-    const isExplore = sm.mode === 'exploration' || Boolean(sm.fogEnabled);
-    const pct = isExplore ? computeFogDispelPercent(slice.planets.length) : null;
+    const isExplore = sm.mode === 'exploration';
     const code = `${isExplore ? 'FRONTIER' : 'SECTOR'} ${String(idx).padStart(2, '0')}`;
 
     const card = document.createElement('div');
@@ -1100,7 +1051,7 @@ function renderSubMapSwitcher() {
       <div class="submap-thumb-wrap">
         <canvas class="submap-thumb" width="320" height="168"></canvas>
         <div class="submap-thumb-badges">
-          <span class="submap-mode-badge ${isExplore ? 'explore' : 'atlas'}">${isExplore ? `迷雾开拓 · 驱散 ${pct}%` : '动态星域'}</span>
+          <span class="submap-mode-badge ${isExplore ? 'explore' : 'atlas'}">${isExplore ? '开拓星域' : '动态星域'}</span>
           ${isActive ? '<span class="submap-active-badge">当前所在</span>' : ''}
         </div>
         <button type="button" class="submap-rename-btn" title="自定义星域名称">✎ 改名</button>
@@ -1154,7 +1105,7 @@ function closeSubMapModal() {
 
 async function switchToSubMap(subMapId) {
   const targetMeta = (state.starMap?.subMaps || []).find((m) => m.id === subMapId);
-  const isExplore = Boolean(targetMeta?.fogEnabled);
+  const isExplore = targetMeta?.mode === 'exploration';
   closeSubMapModal();
   closeStoryNoticeModal?.();
   if (typeof story !== 'undefined' && story.active) storyClose();
@@ -1204,7 +1155,7 @@ function renderFrontierSuggestionBanner() {
   $('frontierSuggestDomain').textContent = top.domain || '待探索领域';
   const srcTitle = top.sourceRecord?.title || top.knowledgePoint;
   const extra = list.length > 1 ? `（另有 ${list.length - 1} 个新领域待开拓）` : '';
-  textEl.textContent = `最新同步中出现了全新领域「${top.domain}」（源自《${srcTitle}》）${extra}，是否以该记录为源数据开启迷雾星图？`;
+  textEl.textContent = `最新同步中出现了全新领域「${top.domain}」（源自《${srcTitle}》）${extra}，是否以该记录为源数据开启新星图？`;
   banner.hidden = false;
 }
 
@@ -1251,6 +1202,11 @@ async function loadFrontierHotTopics({ nextBatch = false, openModalAfter = false
         mode: 'frontier',
         ...pickCosmicCopy('frontier'),
         minDurationMs: 720,
+        hyperWarp: true,
+        hyperWarpParallel: true,
+        hyperWarpKicker: 'HYPERDRIVE ENGAGED // FRONTIER SCAN',
+        hyperWarpTarget: 'TARGET: UNCHARTED FRONTIER',
+        hyperWarpCaption: '正在突破曲率航道 · 探测未知星域热点',
       },
       async () =>
         api('/api/exploration/frontier/hot-topics', {
@@ -1322,7 +1278,7 @@ function renderFrontierHotTopics(topics) {
         <span class="warp-block-label">代表性源数据帖子</span>
         <p class="warp-block-text">${escapeHtml(rep.title || '')}</p>
       </div>
-      <button type="button" class="node-card-collapse warp-select-btn">以此话题开启迷雾星图 →</button>
+      <button type="button" class="node-card-collapse warp-select-btn">以此话题开启新星图 →</button>
     `;
     const btn = card.querySelector('.warp-select-btn');
     btn.addEventListener('click', () => startFrontierHotTopic(t, btn));
@@ -1351,7 +1307,7 @@ async function enterNewlyCreatedFrontier(result) {
   }
 
   const seed = result?.seedPlanet;
-  toast(`已进入「${result?.subMap?.name || '开拓迷雾星图'}」：第一颗种子星球已点亮，点击它发起「跃迁」可继续驱散迷雾！`);
+  toast(`已进入「${result?.subMap?.name || '开拓新星图'}」：第一颗种子星球已点亮，点击它发起「跃迁」可继续扩展星图！`);
   if (seed?.id && galaxyScene) {
     setTimeout(() => {
       try {
@@ -1749,40 +1705,9 @@ function introStartCanvas() {
   introRaf = requestAnimationFrame(frame);
 }
 function playIntroIfNeeded() {
-  const force = new URLSearchParams(location.search).get('intro') === '1';
-  let seen = false;
-  try { seen = sessionStorage.getItem('star_atlas_intro_seen') === '1'; } catch { /* ignore */ }
-  if (seen && !force) return Promise.resolve();
-  const film = $('introFilm');
-  if (!film) return Promise.resolve();
-  introStartCanvas();
-  return new Promise((resolve) => {
-    film.hidden = false;
-    requestAnimationFrame(() => film.classList.add('on'));
-    let finished = false;
-    const finish = () => {
-      if (finished) return;
-      finished = true;
-      introStopCanvas();
-      clearTimeout(timer);
-      film.classList.remove('on');
-      setTimeout(() => {
-        film.hidden = true;
-        try { sessionStorage.setItem('star_atlas_intro_seen', '1'); } catch { /* ignore */ }
-        resolve();
-      }, 700);
-    };
-    const timer = setTimeout(finish, 5600);
-    $('introSkip')?.addEventListener('click', finish, { once: true });
-  });
+  return Promise.resolve();
 }
-const authUI = {
-  polling: null,
-  busy: false,
-  verifyMode: false,
-  resendTimer: null,
-  resendRemaining: 0,
-};
+const authUI = { busy: false };
 const apiGateUI = { open: false, busy: false, resolver: null };
 
 function isLoopbackApiUrl(raw) {
@@ -1979,39 +1904,23 @@ function authSetStatus(message, tone = '') {
 }
 function authSetBusy(busy) {
   authUI.busy = Boolean(busy);
-  const qrBtn = $('authQrStart');
-  const submit = $('authPanePassword')?.querySelector('button[type="submit"]');
-  if (qrBtn) qrBtn.disabled = busy;
-  if (submit) submit.disabled = busy;
-}
-function authRenderQr(url) {
-  const box = $('authQrBox');
-  if (!box) return;
-  if (!url) { box.innerHTML = '<span>二维码加载失败，请点击下方按钮重试。</span>'; return; }
-  box.innerHTML = `<img src="${url}" alt="知乎登录二维码"><span>请用知乎 App 扫码，并在手机上确认登录</span>`;
+  if (planet) planet.disabled = authUI.busy;
+  const topBtn = $('topLogoutBtn');
+  if (topBtn) topBtn.disabled = authUI.busy;
 }
 function showAuthGate() {
-  const gate = $('authGate');
-  if (!gate) return;
-  gate.hidden = false;
-  document.body.classList.add('auth-locked');
-  authSetStatus('');
+  document.body.classList.remove('auth-locked');
+  updateAuthChrome();
 }
 function hideAuthGate() {
-  authExitVerifyMode();
-  const gate = $('authGate');
-  if (gate) gate.hidden = true;
   document.body.classList.remove('auth-locked');
-}
-function stopAuthPolling() {
-  if (authUI.polling) { clearInterval(authUI.polling); authUI.polling = null; }
+  updateAuthChrome();
 }
 function authHumanError(error, fallback = '操作失败，请稍后重试。') {
   let text = String(error?.message || error || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
   if (!text) return fallback;
   if (/Failed to fetch|NetworkError|fetch failed|ECONNREFUSED/i.test(text)) return '无法连接本地服务，请确认服务已启动。';
-  if (/timeout|timed out|超时/i.test(text)) return '请求超时，请重试或改用扫码登录。';
-  if (/验证码|短信|captcha|verify|verification/i.test(text)) return '知乎要求验证码或短信验证，请改用扫码登录。';
+  if (/timeout|timed out|超时/i.test(text)) return '请求超时，请稍后重试。';
   if (/browser|浏览器|Edge|Chrome/i.test(text)) return '无法启动本机浏览器，请检查 Edge/Chrome 是否安装。';
   if (/401|unauthorized|未登录|登录态/i.test(text)) return '登录状态未建立，请重新登录。';
   if (/^[\[{]/.test(text) || /at\s+\S+\s+\(/.test(text) || text.length > 160) return fallback;
@@ -2019,7 +1928,6 @@ function authHumanError(error, fallback = '操作失败，请稍后重试。') {
 }
 async function authDemoLogin() {
   if (authUI.busy) return;
-  stopAuthPolling();
   authSetBusy(true);
   authSetStatus('正在检查大模型 API 配置…');
   try {
@@ -2046,265 +1954,33 @@ async function authDemoLogin() {
     authSetBusy(false);
   }
 }
-async function authAfterLogin(account) {
-  stopAuthPolling();
-  authSetBusy(true);
-  authSetStatus(`已登录${account?.nickname ? `（${account.nickname}）` : ''}，正在检查大模型 API 配置…`, 'ok');
-  try {
-    const apiOk = await ensureApiConfiguredBeforeContinue({ account });
-    if (!apiOk) return;
-    authSetStatus(`API 已就绪，正在同步${account?.nickname ? ` ${account.nickname} 的` : ''}浏览记录…`, 'ok');
-    await api('/api/collection/sync', { method: 'POST' });
-    authSetStatus('同步完成，正在生成画像与星图…');
-    for (let i = 0; i < 30; i += 1) {
-      const status = await api('/api/status');
-      if (Number(status?.counts?.starMapPlanets) > 0) break;
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-    }
-    await refreshStarMap();
-    updateAuthChrome();
-    authSetStatus('星图已生成。', 'ok');
-    hideAuthGate();
-    toast('登录完成，星图已生成。点击封面星球进入。');
-  } catch (error) {
-    authSetStatus(`登录后流程失败：${authHumanError(error)}`, 'error');
-  } finally {
-    authSetBusy(false);
-  }
-}
-async function authStartQr() {
-  if (authUI.busy) return;
-  stopAuthPolling();
-  authSetBusy(true);
-  authSetStatus('正在打开知乎登录页…');
-  try {
-    const result = await api('/api/collection/qr-login', { method: 'POST' });
-    if (result.loggedIn) { await authAfterLogin(result.account); return; }
-    if (!result.qrDataUrl) {
-      authSetStatus(authHumanError(result.error, '知乎登录页没有返回二维码，请改用账号密码或稍后重试。'), 'error');
-      return;
-    }
-    authRenderQr(result.qrDataUrl);
-    authSetStatus('二维码已加载，请用知乎 App 扫码。');
-    authUI.polling = setInterval(async () => {
-      try {
-        const snap = await api('/api/collection/qr-state');
-        if (snap.loggedIn) {
-          stopAuthPolling();
-          await authAfterLogin(snap.account);
-          return;
-        }
-        if (snap.qrDataUrl) authRenderQr(snap.qrDataUrl);
-      } catch {
-        // 继续轮询
-      }
-    }, 2200);
-  } catch (error) {
-    authSetStatus(`获取二维码失败：${authHumanError(error)}`, 'error');
-  } finally {
-    authSetBusy(false);
-  }
-}
-function authStopResendTimer() {
-  if (authUI.resendTimer) {
-    clearInterval(authUI.resendTimer);
-    authUI.resendTimer = null;
-  }
-  authUI.resendRemaining = 0;
-}
-
-function authSyncResendButton() {
-  const btn = $('authResendBtn');
-  if (!btn) return;
-  if (authUI.resendRemaining > 0) {
-    btn.disabled = true;
-    btn.textContent = `重新发送 (${authUI.resendRemaining}s)`;
-  } else {
-    btn.disabled = Boolean(authUI.busy);
-    btn.textContent = '重新发送';
-  }
-}
-
-function authStartResendCountdown(seconds = 60) {
-  authStopResendTimer();
-  const initial = Math.max(0, Math.ceil(Number(seconds) || 0));
-  authUI.resendRemaining = initial;
-  authSyncResendButton();
-  if (initial <= 0) return;
-  authUI.resendTimer = setInterval(() => {
-    authUI.resendRemaining = Math.max(0, authUI.resendRemaining - 1);
-    authSyncResendButton();
-    if (authUI.resendRemaining <= 0) {
-      authStopResendTimer();
-      authSyncResendButton();
-    }
-  }, 1000);
-}
-
-function authEnterVerifyMode({ hint = '', resendCooldownSeconds = 60 } = {}) {
-  authUI.verifyMode = true;
-  if ($('authCredFields')) $('authCredFields').hidden = true;
-  if ($('authVerifyBox')) $('authVerifyBox').hidden = false;
-  if ($('authVerifyHint')) {
-    $('authVerifyHint').textContent = hint || '知乎需要安全验证码，请查看短信或邮箱并输入验证码。';
-  }
-  if ($('authVerifyCode')) {
-    $('authVerifyCode').value = '';
-    requestAnimationFrame(() => $('authVerifyCode')?.focus?.());
-  }
-  const submitBtn = $('authPasswordSubmit') || $('authPanePassword')?.querySelector('button[type="submit"]');
-  if (submitBtn) submitBtn.textContent = '验证并登录';
-  authStartResendCountdown(resendCooldownSeconds);
-}
-
-function authExitVerifyMode({ clearStatus = false } = {}) {
-  authUI.verifyMode = false;
-  authStopResendTimer();
-  if ($('authCredFields')) $('authCredFields').hidden = false;
-  if ($('authVerifyBox')) $('authVerifyBox').hidden = true;
-  if ($('authVerifyCode')) $('authVerifyCode').value = '';
-  const submitBtn = $('authPasswordSubmit') || $('authPanePassword')?.querySelector('button[type="submit"]');
-  if (submitBtn) submitBtn.textContent = '登录';
-  authSyncResendButton();
-  if (clearStatus) authSetStatus('');
-}
-
-async function authResendCode() {
-  if (authUI.busy || authUI.resendRemaining > 0) return;
-  authSetBusy(true);
-  authSyncResendButton();
-  authSetStatus('正在重新发送验证码…');
-  try {
-    const result = await api('/api/collection/password-resend', { method: 'POST' });
-    const cooldown = Number(result?.resendCooldownSeconds || 0);
-    if (cooldown > 0) authStartResendCountdown(cooldown);
-    if (result?.resent) {
-      if (result.verificationHint && $('authVerifyHint')) {
-        $('authVerifyHint').textContent = result.verificationHint;
-      }
-      authSetStatus('验证码已重新发送，请注意查收。', 'ok');
-    } else {
-      authSetStatus(authHumanError(result?.error, cooldown > 0 ? `请 ${cooldown} 秒后再重新发送。` : '暂时无法重新发送验证码。'), 'error');
-    }
-  } catch (error) {
-    authSetStatus(`重发失败：${authHumanError(error)}`, 'error');
-  } finally {
-    authSetBusy(false);
-    authSyncResendButton();
-  }
-}
-
-async function authSubmitPassword(event) {
-  event.preventDefault();
-  if (authUI.busy) return;
-
-  if (authUI.verifyMode) {
-    const code = String($('authVerifyCode')?.value || '').trim();
-    if (!code) {
-      authSetStatus('请输入收到的验证码。', 'error');
-      $('authVerifyCode')?.focus?.();
-      return;
-    }
-    stopAuthPolling();
-    authSetBusy(true);
-    authSyncResendButton();
-    authSetStatus('正在验证登录…');
-    try {
-      const result = await api('/api/collection/password-verify', {
-        method: 'POST',
-        body: { code },
-      });
-      if (result.loggedIn) {
-        authExitVerifyMode();
-        await authAfterLogin(result.account);
-        return;
-      }
-      if (Number(result?.resendCooldownSeconds) > 0) {
-        authStartResendCountdown(result.resendCooldownSeconds);
-      }
-      if (result?.needsVerification === false) {
-        authExitVerifyMode();
-      }
-      authSetStatus(authHumanError(result.error, '验证码校验未通过，请重新核对。'), 'error');
-    } catch (error) {
-      authSetStatus(`验证失败：${authHumanError(error)}`, 'error');
-    } finally {
-      authSetBusy(false);
-      authSyncResendButton();
-    }
-    return;
-  }
-
-  const account = String($('authAccount')?.value || '').trim();
-  const password = String($('authPassword')?.value || '');
-  if (!account || !password) { authSetStatus('请填写知乎账号和密码。', 'error'); return; }
-  stopAuthPolling();
-  authSetBusy(true);
-  authSetStatus('正在登录知乎…');
-  try {
-    const result = await api('/api/collection/password-login', {
-      method: 'POST',
-      body: { account, password },
-    });
-    if (result.loggedIn) {
-      authExitVerifyMode();
-      await authAfterLogin(result.account);
-      return;
-    }
-    if (result.needsVerification) {
-      authEnterVerifyMode({
-        hint: result.verificationHint,
-        resendCooldownSeconds: result.resendCooldownSeconds,
-      });
-      authSetStatus(result.error || '请输入收到的验证码以完成登录。', result.error ? 'error' : 'ok');
-      return;
-    }
-    authSetStatus(authHumanError(result.error, '账号密码登录未完成，请核对或改用扫码登录。'), 'error');
-  } catch (error) {
-    authSetStatus(`登录失败：${authHumanError(error)}`, 'error');
-  } finally {
-    authSetBusy(false);
-    authSyncResendButton();
-  }
-}
 function updateAuthChrome() {
   const btn = $('topLogoutBtn');
-  if (btn) btn.hidden = !state.authenticated;
+  if (btn) {
+    btn.hidden = false;
+    btn.textContent = state.authenticated ? '退出登录' : '使用知乎登录';
+  }
+  const stageEl = $('stageLabel');
+  if (stageEl && !authUI.busy) {
+    stageEl.textContent = state.authenticated
+      ? (stageEl.dataset.defaultText || '轻触星核，步入星海')
+      : '轻点星核，使用知乎账号登录';
+  }
 }
 function bindAuthGate() {
   $('topLogoutBtn')?.addEventListener('click', async () => {
+    if (authUI.busy) return;
+    if (!state.authenticated) {
+      location.assign('/auth/zhihu/start');
+      return;
+    }
     try {
-      await api('/api/collection/logout', { method: 'POST' });
+      const route = state.activeAccount?.provider === 'oauth' ? '/auth/zhihu/logout' : '/api/collection/logout';
+      await api(route, { method: 'POST' });
     } finally {
       location.reload();
     }
   });
-  $('authTabQr')?.addEventListener('click', () => {
-    authExitVerifyMode({ clearStatus: true });
-    $('authTabQr')?.classList.add('on');
-    $('authTabQr')?.setAttribute('aria-selected', 'true');
-    $('authTabPassword')?.classList.remove('on');
-    $('authTabPassword')?.setAttribute('aria-selected', 'false');
-    if ($('authPaneQr')) $('authPaneQr').hidden = false;
-    if ($('authPanePassword')) $('authPanePassword').hidden = true;
-  });
-  $('authTabPassword')?.addEventListener('click', () => {
-    stopAuthPolling();
-    $('authTabPassword')?.classList.add('on');
-    $('authTabPassword')?.setAttribute('aria-selected', 'true');
-    $('authTabQr')?.classList.remove('on');
-    $('authTabQr')?.setAttribute('aria-selected', 'false');
-    if ($('authPanePassword')) $('authPanePassword').hidden = false;
-    if ($('authPaneQr')) $('authPaneQr').hidden = true;
-  });
-  $('authQrStart')?.addEventListener('click', authStartQr);
-  $('authDemo')?.addEventListener('click', authDemoLogin);
-  $('authResendBtn')?.addEventListener('click', authResendCode);
-  $('authVerifyBack')?.addEventListener('click', () => {
-    authExitVerifyMode({ clearStatus: true });
-    $('authAccount')?.focus?.();
-  });
-  $('authPanePassword')?.addEventListener('submit', authSubmitPassword);
 }
 
 function requireAuthenticatedForGalaxy({ redirect = true } = {}) {
@@ -2316,10 +1992,26 @@ function requireAuthenticatedForGalaxy({ redirect = true } = {}) {
   return false;
 }
 
+async function checkNeedsOnboardingRedirect(source = 'cover') {
+  if (!state.authenticated) return false;
+  if ((state.starMap?.planets || []).length > 0) return false;
+  try {
+    const obState = await api('/api/onboarding/state');
+    if (obState?.needsOnboarding) {
+      location.assign(source === 'oauth' ? '/onboarding?from=oauth' : '/onboarding');
+      return true;
+    }
+  } catch {
+    // 非阻断：状态查询失败时回退原流程
+  }
+  return false;
+}
+
 async function openGalaxy({ skipBlackHole = false } = {}) {
   if (!requireAuthenticatedForGalaxy({ redirect: true })) return;
   const apiReady = await ensureApiConfiguredBeforeContinue({ account: state.activeAccount });
   if (!apiReady) return;
+  if (await checkNeedsOnboardingRedirect('cover')) return;
   if (switching || bhActive || galaxy.classList.contains('on')) return;
   setAbout(false);
   galaxyOpener = document.activeElement;
@@ -2333,7 +2025,7 @@ async function openGalaxy({ skipBlackHole = false } = {}) {
 
   if (!skipBlackHole && !reduceMotion.matches) {
     const activeMap = getActiveSubMap(state.starMap);
-    const isExplore = Boolean(activeMap?.fogEnabled);
+    const isExplore = activeMap?.mode === 'exploration';
     bhActive = true;
     try {
       await cosmicTransition.run(
@@ -2360,7 +2052,11 @@ async function openGalaxy({ skipBlackHole = false } = {}) {
     }
   } else {
     beginGalaxyReveal({ noClip: false, autoStart: false });
-    await ensureGalaxy().warmup?.();
+    try {
+      await ensureGalaxy().warmup?.();
+    } catch (e) {
+      console.warn('[galaxy warmup]', e);
+    }
     ensureGalaxy().start();
   }
 }
@@ -2373,7 +2069,6 @@ async function closeGalaxy() {
   }
   if (!galaxy.classList.contains('on') || galaxyClosing) return;
   galaxyClosing = true;
-  fogOverlay.stop();
   pioneerController?.close();
   closeFoldConfirmModal();
   closeReaderModal();
@@ -2418,12 +2113,6 @@ function closeWarpModal() {
   $('warpModal').hidden = true;
 }
 
-function stopReaderQrPoll() {
-  if (state.readerQrTimer) {
-    clearInterval(state.readerQrTimer);
-    state.readerQrTimer = null;
-  }
-}
 
 function isNarrowReaderViewport() {
   return window.innerWidth <= 960;
@@ -2485,7 +2174,6 @@ function handleProvenanceSelectionAction({ action, text, beforeContext = '', aft
 }
 
 function closeReaderModal() {
-  stopReaderQrPoll();
   provenanceChat?.abort?.();
   selectionPopover?.hide?.();
   const contentEl = $('readerContent');
@@ -2494,17 +2182,16 @@ function closeReaderModal() {
   state.currentReaderSource = null;
   state.currentReaderPlanetMeta = null;
   setReaderChatOpen(false);
-  $('readerQrBar').hidden = true;
   $('readerBackdrop').hidden = true;
   $('readerModal').hidden = true;
 }
 
 async function openWarpModal(planetMeta) {
   const activeMap = getActiveSubMap(state.starMap);
-  const isExplore = activeMap?.mode === 'exploration' || Boolean(activeMap?.fogEnabled);
+  const isExplore = activeMap?.mode === 'exploration';
   const pointName = cardName.textContent || planetMeta.id;
   $('warpModalTitle').textContent = isExplore
-    ? `在「${activeMap.name}」跃迁 · 驱散迷雾`
+    ? `在「${activeMap.name}」跃迁探索`
     : `从「${planetMeta.domain}」跃迁探索`;
   $('warpModalSub').textContent = `起点知识点：${pointName}`;
 
@@ -2514,6 +2201,10 @@ async function openWarpModal(planetMeta) {
         mode: 'warp',
         ...pickCosmicCopy('warp'),
         minDurationMs: 760,
+        hyperWarp: true,
+        hyperWarpParallel: true,
+        hyperWarpTarget: `ORIGIN: ${pointName}`,
+        hyperWarpCaption: '正在扫描关联引力场 · 跃迁穿梭中',
       },
       async () =>
         api('/api/exploration/warp/propose', {
@@ -2584,17 +2275,12 @@ function renderReaderArticle(payload) {
   state.currentReaderArticle = article;
 
   const accChip = $('readerAccountChip');
-  const loginBtn = $('readerInlineLoginBtn');
   if (viewer?.loggedIn) {
     accChip.textContent = `已用你的知乎账号「${viewer.nickname || '已认证'}」阅读`;
     accChip.className = 'reader-account-chip ok';
-    loginBtn.hidden = true;
-    $('readerQrBar').hidden = true;
-    stopReaderQrPoll();
   } else {
-    accChip.textContent = '当前为未登录预览态（登录与采集模块一体化）';
+    accChip.textContent = '知乎内容预览';
     accChip.className = 'reader-account-chip warn';
-    loginBtn.hidden = false;
   }
 
   $('readerArticleMeta').textContent = `${CONTENT_TYPE_LABELS[article.contentType] || '知乎内容'} · ${formatMetrics(article)}`;
@@ -2620,8 +2306,13 @@ function renderReaderArticle(payload) {
   $('readerArticleBody').innerHTML = article.contentHtml || `<p>${escapeHtml(article.briefSummary || '暂无正文')}</p>`;
 
   const topicsText = (article.topics || []).length ? `话题：${article.topics.join(' · ')}` : '';
-  const statusNote = fullContentLoaded ? '已加载站内完整正文' : requiresLogin ? '扫码登录后可自动加载你的知乎账号完整正文' : '已展示帖子节选';
+  const statusNote = fullContentLoaded ? '已加载站内完整正文' : requiresLogin ? '可在知乎原文查看完整内容' : '已展示帖子节选';
   const webUrl = normalizeZhihuWebUrl(article.url, article.contentType, article.key);
+  const originLink = $('readerOriginLink');
+  if (originLink) {
+    if (webUrl) { originLink.href = webUrl; originLink.hidden = false; }
+    else { originLink.removeAttribute('href'); originLink.hidden = true; }
+  }
   $('readerArticleFoot').innerHTML = `
     <span>${escapeHtml([statusNote, topicsText].filter(Boolean).join(' · '))}</span>
     ${webUrl ? `<a href="${escapeHtml(webUrl)}" target="_blank" rel="noopener noreferrer">原帖地址 ↗</a>` : ''}
@@ -2702,51 +2393,6 @@ async function selectWarpTarget(warpId, target, triggerBtn) {
   }
 }
 
-async function startInlineReaderQrLogin() {
-  const qrBar = $('readerQrBar');
-  const qrBox = $('readerQrBox');
-  qrBar.hidden = false;
-  qrBox.innerHTML = '<p class="ks-empty">正在提取知乎实时扫码二维码...</p>';
-
-  const renderQr = (url) => {
-    qrBox.innerHTML = `
-      <img src="${url}" alt="知乎登录二维码" class="reader-qr-img">
-      <div>
-        <p style="margin:0 0 6px;font-size:13px;color:#ffd27a">请用手机知乎 App 扫码登录</p>
-        <p class="ks-empty">登录成功后自动以你的知乎账号重载完整正文，且与工作台采集共享登录态。</p>
-      </div>
-    `;
-  };
-
-  try {
-    const res = await api('/api/collection/qr-login', { method: 'POST' });
-    if (res.loggedIn) {
-      qrBar.hidden = true;
-      await reloadCurrentReaderArticle();
-      return;
-    }
-    if (res.qrDataUrl) renderQr(res.qrDataUrl);
-    stopReaderQrPoll();
-    state.readerQrTimer = setInterval(async () => {
-      try {
-        const snap = await api('/api/collection/qr-state');
-        if (snap.loggedIn) {
-          stopReaderQrPoll();
-          qrBar.hidden = true;
-          toast(`已登录知乎（${snap.account?.nickname || '已认证'}），正在加载完整正文...`);
-          await reloadCurrentReaderArticle();
-          return;
-        }
-        if (snap.qrDataUrl) renderQr(snap.qrDataUrl);
-      } catch {
-        // ignore
-      }
-    }, 2200);
-  } catch (err) {
-    qrBox.innerHTML = `<p class="ks-empty" style="color:#ff8f8f">${escapeHtml(err.message)}</p>`;
-  }
-}
-
 async function reloadCurrentReaderArticle() {
   if (!state.currentReaderArticle) return;
   try {
@@ -2783,8 +2429,13 @@ async function refreshStarMap() {
   renderFrontierSuggestionBanner();
 }
 
+let syncProgressHandler = null;
+
 function connectSse() {
   const es = new EventSource('/api/events');
+  es.addEventListener('sync.progress', (ev) => {
+    try { syncProgressHandler?.(JSON.parse(ev.data)); } catch {}
+  });
   es.addEventListener('account.changed', async (ev) => {
     const payload = JSON.parse(ev.data || '{}');
     if (!payload.authenticated) {
@@ -2856,13 +2507,13 @@ function connectSse() {
     const pipeChip = $('readerPipelineChip');
     if (pipeChip && !$('readerModal').hidden) {
       const activeMap = getActiveSubMap(state.starMap);
-      const isExplore = activeMap?.mode === 'exploration' || Boolean(activeMap?.fogEnabled);
+      const isExplore = activeMap?.mode === 'exploration';
       if (created.length > 0) {
         state.newlyWarpedPlanetId = created[0].id;
         pipeChip.disabled = false;
         pipeChip.className = 'reader-pipeline-chip ready';
         pipeChip.textContent = isExplore
-          ? `✦ 已点亮新星「${created[0].knowledgePoint}」并驱散迷雾（前往定位 →）`
+          ? `✦ 已点亮新星「${created[0].knowledgePoint}」（前往定位 →）`
           : `✦ 已生成新星球「${created[0].knowledgePoint}」（前往定位 →）`;
       } else {
         pipeChip.disabled = false;
@@ -2875,8 +2526,6 @@ function connectSse() {
   es.addEventListener('collection.logged_in', () => {
     pioneerController?.handleLoggedInEvent();
     if (!$('readerModal').hidden && state.currentReaderArticle) {
-      stopReaderQrPoll();
-      $('readerQrBar').hidden = true;
       reloadCurrentReaderArticle();
     }
   });
@@ -2999,7 +2648,14 @@ function bindGalaxyGlide() {
 }
 
 function bindEvents() {
-  planet.addEventListener('click', () => openGalaxy());
+  planet.addEventListener('click', () => {
+    if (authUI.busy) return;
+    if (!state.authenticated) {
+      location.assign('/auth/zhihu/start');
+      return;
+    }
+    openGalaxy();
+  });
 
   galaxyBack.addEventListener('click', () => closeGalaxy());
   galaxyEmptyBack?.addEventListener('click', () => closeGalaxy());
@@ -3092,7 +2748,6 @@ function bindEvents() {
       $('warpModal').hidden = false;
     }
   });
-  $('readerInlineLoginBtn')?.addEventListener('click', startInlineReaderQrLogin);
   $('readerPipelineChip')?.addEventListener('click', () => {
     const targetId = state.newlyWarpedPlanetId;
     closeReaderModal();
@@ -3171,7 +2826,10 @@ function applyRotatingCoverCopy() {
   const stageEl = $('stageLabel');
   if (titleEl && hero.titleHtml) titleEl.innerHTML = hero.titleHtml;
   if (ledeEl && hero.lede) ledeEl.textContent = hero.lede;
-  if (stageEl && hero.stage) stageEl.textContent = hero.stage;
+  if (stageEl && hero.stage) {
+    stageEl.dataset.defaultText = hero.stage;
+    if (state.authenticated && !authUI.busy) stageEl.textContent = hero.stage;
+  }
 }
 
 /* ---------- 星史：深空科幻叙事（卡片式章节 + 自动播放） ----------
@@ -4235,7 +3893,7 @@ async function bootstrap() {
       const lit = result?.litPlanet;
       toast(
         result.sourceMode === 'frontier'
-          ? `拓星开拓成功！「${result?.subMap?.name || '新迷雾星图'}」第一颗星球已点亮`
+          ? `拓星开拓成功！「${result?.subMap?.name || '新探索星图'}」第一颗星球已点亮`
           : `拓星开拓成功！已在星图中点亮「${lit?.knowledgePoint || '新知识星球'}」`,
       );
       if (lit?.id && galaxyScene) {
@@ -4261,23 +3919,134 @@ async function bootstrap() {
   bindEvents();
   bindGalaxyGlide();
   createNodeCardFx(nodeCard);
+  const adaptiveContrast = createAdaptiveContrast({
+    root: galaxy,
+    canvas: galaxyCanvas,
+    regions: [
+      { key: 'card', el: nodeCard, varName: '--ac-card', brightClass: 'ac-card-bright' },
+      { key: 'hud', getEl: () => galaxy?.querySelector('.galaxy-hud') || null, varName: '--ac-hud', brightClass: 'ac-hud-bright' },
+      {
+        key: 'bottom',
+        fallbackRect: () => ({
+          left: 0,
+          top: Math.max(0, window.innerHeight - 68),
+          width: window.innerWidth,
+          height: 68,
+        }),
+        varName: '--ac-bottom',
+        brightClass: 'ac-bottom-bright',
+      },
+    ],
+  });
+  const syncCardOpenClass = () => {
+    if (galaxy && nodeCard) {
+      galaxy.classList.toggle('has-open-card', !nodeCard.hidden);
+    }
+    adaptiveContrast.sampleNow(true);
+  };
+  if (nodeCard && typeof MutationObserver !== 'undefined') {
+    new MutationObserver(syncCardOpenClass).observe(nodeCard, {
+      attributes: true,
+      attributeFilter: ['hidden'],
+    });
+  }
+  if (galaxy && typeof MutationObserver !== 'undefined') {
+    let wasGalaxyOn = galaxy.classList.contains('on');
+    new MutationObserver(() => {
+      const isGalaxyOn = galaxy.classList.contains('on');
+      if (isGalaxyOn === wasGalaxyOn) return;
+      wasGalaxyOn = isGalaxyOn;
+      if (isGalaxyOn) adaptiveContrast.sampleNow(true);
+    }).observe(galaxy, {
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+  }
+  syncCardOpenClass();
   bindAuthGate();
   bindApiGate();
   connectSse();
   const initialHash = location.hash;
+  const urlParams = new URLSearchParams(location.search);
+  const oauthResult = urlParams.get('oauth');
+  const oauthError = urlParams.get('oauth_error');
+  if (urlParams.has('oauth') || urlParams.has('oauth_error')) {
+    history.replaceState(null, '', initialHash ? `/${initialHash}` : '/');
+  }
   await refreshStarMap();
-  await playIntroIfNeeded();
   updateAuthChrome();
-  if (!state.authenticated) {
-    showAuthGate();
+  if (oauthError) {
+    const oauthErrMsgs = {
+      cancelled: '已取消知乎授权。',
+      not_configured: '知乎授权暂未开放。',
+      missing_state: '知乎回调缺少会话校验信息，请联系项目维护者。',
+      expired: '授权会话已过期，请点击星核重新登录。',
+      provider_error: '知乎授权服务返回异常，请稍后重试。',
+      failed: '授权处理失败，请重新登录。',
+    };
+    toast(oauthErrMsgs[oauthError] || '授权未完成，请重新登录。');
+  } else if (oauthResult === 'ok' && state.authenticated) {
+    const apiOk = await ensureApiConfiguredBeforeContinue({
+      account: state.activeAccount,
+      subtitle: '请先确认大模型 API 配置，保存后将进入初始星域探索意向调查并生成你的星图。',
+    });
+    if (apiOk) {
+      if (await checkNeedsOnboardingRedirect('oauth')) {
+        return;
+      }
+      authSetBusy(true);
+      try {
+        let syncRes = null;
+        await cosmicTransition.run(
+          { mode: 'sync', hatch: 'open', manualProgress: true, minDurationMs: 1200 },
+          async ({ setProgress }) => {
+            syncProgressHandler = (p) => setProgress(p?.pct, p?.sub || null);
+            setProgress(2, '正在连接知乎官方接口');
+            try {
+              syncRes = await api('/api/collection/sync-oauth', { method: 'POST' });
+            } finally {
+              syncProgressHandler = null;
+            }
+            setProgress(96, syncRes?.empty ? '未发现可同步的公开内容' : '星图已就绪');
+            await refreshStarMap();
+            if (!syncRes?.empty) {
+              try {
+                await openGalaxy({ skipBlackHole: true });
+              } catch (openErr) {
+                console.warn('[openGalaxy after sync]', openErr);
+              }
+            }
+          },
+        );
+        authSetBusy(false);
+        updateAuthChrome();
+        scheduleIdleGalaxyAssetPrefetch();
+        if (syncRes?.empty) {
+          toast('当前知乎账号暂无公开创作、收藏或关注记录，点击星核进入星图后可「开拓新域」点亮第一颗星。');
+        } else {
+          const s = syncRes?.summary || {};
+          toast(`已同步创作 ${s.creationsCount ?? 0} 条、收藏 ${s.collectionsCount ?? 0} 条（${s.favlistsFetched ?? 0} 个公开收藏夹），星图已生成`);
+        }
+        return;
+      } catch (err) {
+        console.error('[sync-oauth]', err);
+        syncProgressHandler = null;
+        authSetBusy(false);
+        updateAuthChrome();
+        toast(`同步失败：${authHumanError(err)}`);
+      }
+    }
+  } else if (!state.authenticated) {
+    if (oauthResult === 'ok') {
+      toast('授权会话已失效，请点击星核重新登录。');
+    }
+    updateAuthChrome();
   } else {
     const initialApiCfg = await fetchApiConfigSafe();
     if (!isApiConfigComplete(initialApiCfg)) {
-      showAuthGate();
-      authSetStatus('已检测到登录状态，请先完成大模型 API 配置后继续进入。');
       await ensureApiConfiguredBeforeContinue({ account: state.activeAccount });
     }
-    hideAuthGate();
+    updateAuthChrome();
     scheduleIdleGalaxyAssetPrefetch();
   }
   if (initialHash === '#galaxy') {

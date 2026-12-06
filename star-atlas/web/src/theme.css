@@ -4,10 +4,12 @@
    两套只换表面材质，版式、字号、间距共用。 */
 
 :root {
-  --font-display: "Michroma", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif;
-  --font-serif: var(--font-sans);
-  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* 全站唯一默认字体规范：Michroma 宽体英文/数字 + 思源黑体细体（Noto Sans SC 300） */
+  --font-default: "Michroma", "Noto Sans SC", "Source Han Sans SC", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-display: var(--font-default);
+  --font-sans: var(--font-default);
+  --font-serif: var(--font-default);
+  --font-mono: var(--font-default);
 
   --radius-s: 0px;
   --radius-m: 0px;
@@ -95,10 +97,21 @@ body {
   background:
     radial-gradient(120% 90% at 50% 16%, var(--bg-deep), var(--bg) 54%, var(--bg) 100%);
   color: var(--text);
-  font-family: var(--font-sans);
+  font-family: var(--font-default);
+  font-weight: 300;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   overflow-x: hidden;
+}
+
+button,
+input,
+select,
+textarea,
+code,
+pre {
+  font-family: var(--font-default);
+  font-weight: 300;
 }
 
 /* 细颗粒，打散纯渐变的塑料感 */

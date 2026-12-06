@@ -140,7 +140,13 @@ export function extractStructuredText(contentHtml = '', questionDetailHtml = '',
   };
 }
 
-export function createInAppReaderService({ collector, getActiveAccountKey = null, cacheMaxPerAccount = 24, cacheTtlMs = 60 * 60_000 } = {}) {
+export function createInAppReaderService({
+  collector,
+  getActiveAccountKey = null,
+  getActiveAccount = null,
+  cacheMaxPerAccount = 24,
+  cacheTtlMs = 60 * 60_000,
+} = {}) {
   // 纯内存账号隔离 LRU+TTL 原文缓存：key = `${accountKey}::${articleKey}`
   const cache = new Map();
 
@@ -220,20 +226,26 @@ export function createInAppReaderService({ collector, getActiveAccountKey = null
     const { contentType, contentId } = parseIdsFromUrl(target.url, target.contentType, target.contentId, target.key);
     const canonicalUrl = contentUrl(target.url, contentType, contentId);
 
-    // 复用采集模块的一体化知乎账号登录会话
-    const sess = collector?.ensureAuthenticatedSession
-      ? await collector.ensureAuthenticatedSession({ autoOpenHeadless: true })
-      : { authenticated: false, account: null, gateway: null };
+    const activeAccount = typeof getActiveAccount === 'function' ? getActiveAccount() : null;
+    const isOAuthAccount = activeAccount?.provider === 'oauth';
+
+    // OAuth 模式不触发本地浏览器探测；仅非 OAuth 模式复用采集模块的一体化知乎账号登录会话
+    const sess = isOAuthAccount
+      ? { authenticated: false, account: activeAccount, gateway: null }
+      : collector?.ensureAuthenticatedSession
+        ? await collector.ensureAuthenticatedSession({ autoOpenHeadless: true })
+        : { authenticated: false, account: null, gateway: null };
 
     const viewer = {
-      loggedIn: Boolean(sess.authenticated),
-      nickname: sess.account?.nickname || '',
+      loggedIn: Boolean(isOAuthAccount || sess.authenticated),
+      nickname: (isOAuthAccount ? activeAccount?.nickname : sess.account?.nickname) || '',
+      ...(isOAuthAccount ? { provider: 'oauth' } : {}),
     };
 
     let detail = null;
     let questionDetailHtml = '';
     let contentHtml = '';
-    let bodyText = target.rawExcerpt || target.briefSummary || '';
+    let bodyText = target.rawExcerpt || target.excerpt || target.summary || target.briefSummary || '';
     let topics = [];
     let voteCount = target.voteCount ?? null;
     let commentCount = target.commentCount ?? null;

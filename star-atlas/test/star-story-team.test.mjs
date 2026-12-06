@@ -208,6 +208,7 @@ test('端到端 HTTP：子星图独立缓存、少星拦截、星图变动自动
       dataDir,
       secretsDir: path.join(dir, '.data'),
       getModelOverride: async () => ({ model: mockModel, modelName: 'mock-story-v4', config: null }),
+      minPlanetsPerSector: 1,
     });
 
     await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
@@ -408,6 +409,7 @@ test('端到端 HTTP：缺失最新星史时在后台静默预生成，用户点
       dataDir,
       secretsDir: path.join(dir, '.data'),
       getModelOverride: async () => ({ model: mockModel, modelName: 'mock-story-v4', config: null }),
+      minPlanetsPerSector: 1,
     });
 
     await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));

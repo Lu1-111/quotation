@@ -1,10 +1,10 @@
 // 星球探索 · 开拓子模块（Frontier Agent）：
 // 支持三种开拓发起路径：
 // 1. [主动发起 - 热点知识话题] 调用知乎搜索工具挖掘近期有知识启发意义的热点话题（坚决排除八卦/娱乐/网文，支持「换一批」），
-//    用户选中后以该话题下的代表性帖子作为源数据，开辟新的迷雾探索子星图并点亮第一颗种子星球；
+//    用户选中后以该话题下的代表性帖子作为源数据，开辟新的探索子星图并点亮第一颗种子星球；
 // 2. [主动发起 - 自定义兴趣主题] 用户输入感兴趣的主题，调用知乎搜索工具查找代表性高互动知识帖作为源数据开启新星图；
 // 3. [同步后系统触发] 每次数据采集同步后，若用户最新浏览中出现了不属于当前已有任一领域的新领域内容，
-//    自动生成开拓建议，用户一键即可基于该记录进入全新迷雾星图开始开拓。
+//    自动生成开拓建议，用户一键即可基于该记录进入全新探索星图开始开拓。
 import { randomUUID } from 'node:crypto';
 import { generateStructuredJson } from '../agents/llm.mjs';
 import { canonicalizeDomainName, findSemanticMatchingGalaxy } from '../agents/star-writer-agent.mjs';
@@ -226,7 +226,7 @@ export function createFrontierAgent({ searchTool, starMapStore, planetsDb, userD
     };
   }
 
-  // 根据源帖子提炼第一颗种子星球，创建全新迷雾探索子星图并立即落图
+  // 根据源帖子提炼第一颗种子星球，创建全新探索子星图并立即落图
   async function launchExplorationFromSource({ mode, topicTitle, domainHint, sourcePost, sourceRecord = null, preDistilled = null }) {
     const post = sourcePost || {
       key: sourceRecord?.key || `custom:${Date.now()}`,
@@ -269,7 +269,7 @@ export function createFrontierAgent({ searchTool, starMapStore, planetsDb, userD
               `【代表性帖子标题】${post.title}`,
               post.excerpt ? `【帖子摘要】${post.excerpt.slice(0, 360)}` : '',
               '',
-              '请提炼出用于开启这片未知迷雾星图的第一颗核心种子知识点。',
+              '请提炼出用于开启这片新探索星图的第一颗核心种子知识点。',
             ]
               .filter(Boolean)
               .join('\n'),
@@ -290,12 +290,12 @@ export function createFrontierAgent({ searchTool, starMapStore, planetsDb, userD
       }
     }
 
-    // 1. 创建全新「开拓」迷雾探索子星图（fogEnabled: true）
+    // 1. 创建全新「开拓」探索子星图
     const { subMap } = await starMapStore.createExplorationSubMap({
       name: distilled.subMapName,
       topic: topicTitle || distilled.knowledgePoint,
       domain: distilled.domain,
-      description: `通过「${mode === 'hot_topic' ? '热点话题' : mode === 'custom_topic' ? '自选主题' : '新领域发现'}」开启的未知迷雾星图，初始仅点亮第一颗种子星球，持续跃迁可逐步驱散迷雾。`,
+      description: `通过「${mode === 'hot_topic' ? '热点话题' : mode === 'custom_topic' ? '自选主题' : '新领域发现'}」开启的新探索星图，初始点亮第一颗种子星球，持续跃迁可不断扩展星图。`,
     });
 
     // 2. 将源帖子写入用户数据库（标记为已转换避免重复生成到主星图）
@@ -415,7 +415,7 @@ export function createFrontierAgent({ searchTool, starMapStore, planetsDb, userD
     for (const p of newlyCreatedPlanets || []) {
       const existed = findSemanticMatchingGalaxy(existingGalaxiesBeforeSync, p.rawDomain || p.domain, p.knowledgePoint);
       if (existed) continue;
-      const canon = canonicalizeDomainName(p.domain);
+      const canon = canonicalizeDomainName(p.rawDomain || p.domain);
       if (seenDomains.has(canon)) continue;
       seenDomains.add(canon);
 

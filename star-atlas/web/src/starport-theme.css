@@ -87,8 +87,20 @@
 }
 
 /* =========================================================
-   1. 字体体系：Michroma 宽体英文/数字 + 思源黑体轻字重中文
+   1. 字体体系：全站唯一默认字体 —— Michroma 宽体英文/数字 + 思源黑体细体 (300)
    ========================================================= */
+html,
+body,
+button,
+input,
+select,
+textarea,
+code,
+pre {
+  font-family: var(--font-default) !important;
+  font-weight: 300;
+}
+
 .brand-en,
 .galaxy-label,
 .intro-kicker,
@@ -267,11 +279,40 @@
   z-index: 5;
 }
 
-/* 卡片悬停提亮 + 瞬时闪烁 */
+/* 卡片悬停提亮 + 对角 L 形角标 + 瞬时闪烁（严格对齐方案 A 第 4.2 节） */
 .warp-card,
 .frontier-topic-card,
 .submap-card {
+  position: relative;
   transition: background .12s step-end, border-color .12s step-end !important;
+}
+
+.warp-card::before,
+.frontier-topic-card::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  width: 7px;
+  height: 7px;
+  border-top: 1px solid rgba(255, 255, 255, .28);
+  border-left: 1px solid rgba(255, 255, 255, .28);
+  pointer-events: none;
+  transition: border-color .12s step-end;
+}
+
+.warp-card::after,
+.frontier-topic-card::after {
+  content: "";
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 7px;
+  height: 7px;
+  border-right: 1px solid rgba(255, 255, 255, .28);
+  border-bottom: 1px solid rgba(255, 255, 255, .28);
+  pointer-events: none;
+  transition: border-color .12s step-end;
 }
 
 .warp-card:hover,
@@ -281,6 +322,13 @@
   background: rgba(255, 255, 255, .06) !important;
   border-color: var(--line-hi) !important;
   animation: starport-blink .12s step-end;
+}
+
+.warp-card:hover::before,
+.warp-card:hover::after,
+.frontier-topic-card:hover::before,
+.frontier-topic-card:hover::after {
+  border-color: var(--accent) !important;
 }
 
 /* =========================================================
@@ -571,7 +619,6 @@
 }
 
 .auth-tab.on,
-.frontier-tab.active,
 .drawer-tab.active,
 .rc-side-tab.active {
   background: var(--starport-fill-hi) !important;
@@ -579,11 +626,505 @@
 }
 
 .auth-tab.on::before,
-.frontier-tab.active::before,
 .drawer-tab.active::before,
 .rc-side-tab.active::before {
   background: var(--accent);
   border-color: var(--accent);
+}
+
+/* =========================================================
+   4.5 HUXLEY / 星港档案重构：跃迁 (#warpModal) 与 开拓 (#frontierModal) 选择终端
+       纯黑曜石虚空底 + 1px 建筑发丝线网格 + 无嵌套灰框的编排栏 + 定制极细暗色滚动条
+       注意：星图内始终为深空画布，强制锁定暗色文字与边框变量，绝不受封面日间主题污染
+   ========================================================= */
+#warpModal,
+#frontierModal {
+  --hx-bg: #04050a;
+  --hx-surface: rgba(255, 255, 255, 0.018);
+  --hx-surface-hi: rgba(255, 255, 255, 0.048);
+  --hx-line: rgba(255, 255, 255, 0.11);
+  --hx-line-hi: rgba(255, 255, 255, 0.30);
+  --hx-ink: #f2f4f8;
+  --hx-ink-2: rgba(232, 236, 244, 0.72);
+  --hx-ink-3: rgba(232, 236, 244, 0.44);
+  --hx-gold: #ffd27a;
+
+  color-scheme: dark;
+  width: min(1080px, calc(100vw - 36px)) !important;
+  max-height: calc(100svh - 44px) !important;
+  border-radius: 0 !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  background:
+    linear-gradient(180deg, rgba(8, 10, 16, 0.97) 0%, rgba(3, 4, 8, 0.99) 100%) !important;
+  box-shadow: 0 36px 110px rgba(0, 0, 0, 0.88) !important;
+  -webkit-backdrop-filter: blur(22px) !important;
+  backdrop-filter: blur(22px) !important;
+  color: var(--hx-ink) !important;
+}
+
+#warpModal::before,
+#frontierModal::before {
+  width: 14px !important;
+  height: 14px !important;
+  border-color: #ffffff !important;
+}
+
+#warpModal::after,
+#frontierModal::after {
+  width: 14px !important;
+  height: 14px !important;
+  border-color: var(--hx-gold) !important;
+}
+
+#warpModal .explore-head,
+#frontierModal .explore-head {
+  position: relative;
+  padding: 24px 30px 20px !important;
+  border-bottom: 1px solid var(--hx-line) !important;
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.018) 0 1px,
+      transparent 1px 120px
+    ),
+    rgba(255, 255, 255, 0.012) !important;
+}
+
+#warpModal .explore-kicker,
+#frontierModal .explore-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px !important;
+  font-size: 9.5px !important;
+  letter-spacing: 0.34em !important;
+  color: rgba(255, 210, 122, 0.86) !important;
+}
+
+#warpModal .explore-kicker::before,
+#frontierModal .explore-kicker::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  background: var(--hx-gold);
+  box-shadow: 0 0 8px rgba(255, 210, 122, 0.72);
+  flex-shrink: 0;
+}
+
+#warpModal .explore-title,
+#frontierModal .explore-title {
+  margin: 0 0 8px !important;
+  font-size: clamp(20px, 2.3vw, 26px) !important;
+  font-weight: 300 !important;
+  letter-spacing: 0.14em !important;
+  color: #ffffff !important;
+}
+
+#warpModal .explore-sub,
+#frontierModal .explore-sub {
+  margin: 0 !important;
+  font-size: 12px !important;
+  line-height: 1.65 !important;
+  letter-spacing: 0.06em !important;
+  color: var(--hx-ink-3) !important;
+}
+
+#warpModal .explore-close,
+#frontierModal .explore-close {
+  width: 38px !important;
+  height: 38px !important;
+  background: rgba(255, 255, 255, 0.02) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  color: rgba(255, 255, 255, 0.72) !important;
+}
+
+#warpModal .explore-close:hover,
+#frontierModal .explore-close:hover {
+  border-color: var(--hx-gold) !important;
+  background: rgba(255, 210, 122, 0.10) !important;
+  color: var(--hx-gold) !important;
+}
+
+/* 极细深色定制滚动条（彻底告别刺眼的系统白滚动条） */
+#warpModal .explore-body,
+#frontierModal .explore-body {
+  padding: 24px 30px 28px !important;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) rgba(255, 255, 255, 0.02);
+}
+
+#warpModal .explore-body::-webkit-scrollbar,
+#frontierModal .explore-body::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+#warpModal .explore-body::-webkit-scrollbar-track,
+#frontierModal .explore-body::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+#warpModal .explore-body::-webkit-scrollbar-thumb,
+#frontierModal .explore-body::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+#warpModal .explore-body::-webkit-scrollbar-thumb:hover,
+#frontierModal .explore-body::-webkit-scrollbar-thumb:hover {
+  background: var(--hx-gold);
+}
+
+/* 开拓弹窗顶部命令条与选项卡（高对比度纯白/恒星金指示，彻底修复日间变量污染导致的暗字问题） */
+#frontierModal .frontier-tabs-bar {
+  display: flex !important;
+  align-items: stretch !important;
+  gap: 0 !important;
+  padding: 0 30px !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--hx-line) !important;
+  background: rgba(255, 255, 255, 0.014) !important;
+}
+
+#frontierModal .frontier-tab {
+  position: relative;
+  padding: 13px 20px !important;
+  font-size: 12px !important;
+  letter-spacing: 0.16em !important;
+  color: rgba(232, 236, 244, 0.56) !important;
+  border-right: 1px solid var(--hx-line) !important;
+  background: transparent !important;
+  transition: color 0.12s step-end, background 0.12s step-end !important;
+}
+
+#frontierModal .frontier-tab:first-child {
+  border-left: 1px solid var(--hx-line) !important;
+}
+
+#frontierModal .frontier-tab::before {
+  border-color: rgba(232, 236, 244, 0.38) !important;
+  background: transparent !important;
+}
+
+#frontierModal .frontier-tab:hover {
+  color: #ffffff !important;
+  background: rgba(255, 255, 255, 0.035) !important;
+}
+
+#frontierModal .frontier-tab.active {
+  color: #ffffff !important;
+  background: rgba(255, 210, 122, 0.07) !important;
+}
+
+#frontierModal .frontier-tab.active::before {
+  background: var(--hx-gold) !important;
+  border-color: var(--hx-gold) !important;
+  box-shadow: 0 0 8px rgba(255, 210, 122, 0.8);
+}
+
+#frontierModal .frontier-tab.active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--hx-gold);
+}
+
+#frontierModal .frontier-refresh-btn {
+  margin: 6px 0 6px auto !important;
+  min-height: 32px !important;
+  padding: 6px 14px !important;
+  font-size: 11px !important;
+  letter-spacing: 0.14em !important;
+  color: rgba(232, 236, 244, 0.82) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  background: rgba(255, 255, 255, 0.02) !important;
+}
+
+#frontierModal .frontier-refresh-btn:hover {
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.34) !important;
+}
+
+/* 跃迁联想检索条：单行发丝线元数据条 */
+#warpModal .warp-queries-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin: 0 0 22px !important;
+  padding-bottom: 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+#warpModal .warp-queries-label {
+  font-size: 10px !important;
+  letter-spacing: 0.24em !important;
+  color: var(--hx-ink-3) !important;
+  text-transform: uppercase;
+}
+
+#warpModal .warp-query-chip:not(button) {
+  padding: 4px 10px !important;
+  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+  background: rgba(255, 255, 255, 0.02) !important;
+  color: rgba(232, 236, 244, 0.72) !important;
+  font-size: 11px !important;
+  letter-spacing: 0.04em !important;
+}
+
+/* 建筑感无冗余嵌套的档案矩阵卡片（Huxley Dossier Plates） */
+#warpModal .warp-grid {
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 18px !important;
+}
+
+#frontierModal .frontier-hot-grid {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 18px !important;
+}
+
+#warpModal .warp-card,
+#frontierModal .frontier-topic-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px !important;
+  padding: 20px 22px 20px !important;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.022) 0%, rgba(255, 255, 255, 0.006) 100%) !important;
+  border: 1px solid var(--hx-line) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04) !important;
+  overflow: visible !important;
+  transition: background 0.12s step-end, border-color 0.12s step-end !important;
+}
+
+#warpModal .warp-card::before,
+#frontierModal .frontier-topic-card::before {
+  width: 9px !important;
+  height: 9px !important;
+  border-color: rgba(255, 255, 255, 0.34) !important;
+}
+
+#warpModal .warp-card::after,
+#frontierModal .frontier-topic-card::after {
+  width: 9px !important;
+  height: 9px !important;
+  border-color: rgba(255, 255, 255, 0.24) !important;
+}
+
+#warpModal .warp-card:hover,
+#frontierModal .frontier-topic-card:hover {
+  background: linear-gradient(180deg, rgba(255, 210, 122, 0.045) 0%, rgba(255, 255, 255, 0.016) 100%) !important;
+  border-color: rgba(255, 210, 122, 0.42) !important;
+  animation: starport-blink 0.12s step-end;
+}
+
+#warpModal .warp-card:hover::before,
+#warpModal .warp-card:hover::after,
+#frontierModal .frontier-topic-card:hover::before,
+#frontierModal .frontier-topic-card:hover::after {
+  border-color: var(--hx-gold) !important;
+}
+
+/* 卡片顶部编号与指标栏（宽体 Michroma 序号 + 细线分隔） */
+#warpModal .warp-card-top,
+#frontierModal .warp-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+#warpModal .warp-card-top > span:first-child,
+#frontierModal .warp-card-top > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+#warpModal .warp-order-index,
+#frontierModal .warp-order-index {
+  margin-right: 0 !important;
+  font-family: var(--font-display) !important;
+  font-size: 16px !important;
+  line-height: 1 !important;
+  letter-spacing: 0.1em !important;
+  color: rgba(255, 255, 255, 0.34) !important;
+  transition: color 0.12s step-end;
+}
+
+#warpModal .warp-card:hover .warp-order-index,
+#frontierModal .frontier-topic-card:hover .warp-order-index {
+  color: var(--hx-gold) !important;
+}
+
+#warpModal .warp-angle-badge,
+#frontierModal .warp-angle-badge {
+  padding: 3px 8px !important;
+  border: 1px solid rgba(255, 210, 122, 0.28) !important;
+  background: rgba(255, 210, 122, 0.05) !important;
+  color: var(--hx-gold) !important;
+  font-size: 10px !important;
+  letter-spacing: 0.14em !important;
+}
+
+#warpModal .warp-metrics,
+#frontierModal .warp-metrics {
+  font-size: 10px !important;
+  letter-spacing: 0.08em !important;
+  color: var(--hx-ink-3) !important;
+  text-transform: none !important;
+}
+
+/* 卡片标题：极简高可读纯白细体 */
+#warpModal .warp-card-title,
+#frontierModal .warp-card-title {
+  margin: 0 !important;
+  font-size: 16px !important;
+  line-height: 1.55 !important;
+  letter-spacing: 0.06em !important;
+  color: #ffffff !important;
+}
+
+/* 彻底取消旧版笨重的双层灰色矩形内框，改为 Huxley 编辑级左侧发丝线竖栏 */
+#warpModal .warp-block,
+#frontierModal .warp-block {
+  padding: 2px 0 2px 13px !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-left: 1px solid rgba(255, 255, 255, 0.18) !important;
+  background: transparent !important;
+}
+
+#warpModal .warp-block.gain,
+#frontierModal .warp-block.gain {
+  border-left: 2px solid rgba(255, 210, 122, 0.68) !important;
+  background: transparent !important;
+}
+
+#warpModal .warp-block-label,
+#frontierModal .warp-block-label {
+  display: block;
+  margin: 0 0 5px !important;
+  font-size: 9.5px !important;
+  letter-spacing: 0.22em !important;
+  color: var(--hx-ink-3) !important;
+}
+
+#warpModal .warp-block.gain .warp-block-label,
+#frontierModal .warp-block.gain .warp-block-label {
+  color: rgba(255, 210, 122, 0.86) !important;
+}
+
+#warpModal .warp-block-text,
+#frontierModal .warp-block-text {
+  margin: 0 !important;
+  font-size: 12.5px !important;
+  line-height: 1.72 !important;
+  letter-spacing: 0.03em !important;
+  color: var(--hx-ink-2) !important;
+}
+
+/* 卡片底部操作按钮：锐利星港档案主按钮（强制深空高对比度，不受封面日间主题覆盖） */
+#warpModal .warp-select-btn.sp-opt,
+#frontierModal .warp-select-btn.sp-opt {
+  margin-top: auto !important;
+  min-height: 40px !important;
+  padding: 10px 14px !important;
+  border-color: rgba(255, 210, 122, 0.34) !important;
+  background: rgba(255, 210, 122, 0.04) !important;
+  color: var(--hx-gold) !important;
+  font-size: 11.5px !important;
+  letter-spacing: 0.18em !important;
+}
+
+#warpModal .sp-opt.sp-opt--primary .sp-dot,
+#frontierModal .sp-opt.sp-opt--primary .sp-dot {
+  background: #ffd27a !important;
+  box-shadow: 0 0 8px #ffd27a !important;
+}
+
+#warpModal .sp-opt.sp-opt--primary .sp-corners > i,
+#frontierModal .sp-opt.sp-opt--primary .sp-corners > i {
+  border-color: #ffd27a !important;
+}
+
+#warpModal .sp-opt:not(.sp-opt--primary) .sp-corners > i,
+#frontierModal .sp-opt:not(.sp-opt--primary) .sp-corners > i {
+  border-color: #ffffff !important;
+}
+
+#warpModal .warp-card:hover .warp-select-btn.sp-opt,
+#frontierModal .frontier-topic-card:hover .warp-select-btn.sp-opt {
+  border-color: rgba(255, 210, 122, 0.68) !important;
+  background: rgba(255, 210, 122, 0.11) !important;
+  color: #fff2d4 !important;
+}
+
+/* 开拓弹窗自定义兴趣主题面板同步 Huxley 纯黑档案风格 */
+#frontierModal .frontier-custom-form {
+  padding: 8px 0 4px !important;
+  gap: 18px !important;
+}
+
+#frontierModal .frontier-input-label {
+  font-size: 15px !important;
+  letter-spacing: 0.12em !important;
+  color: #ffffff !important;
+}
+
+#frontierModal .frontier-input {
+  min-height: 44px;
+  padding: 10px 14px !important;
+  background: rgba(255, 255, 255, 0.024) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  color: #ffffff !important;
+  font-size: 13px !important;
+}
+
+#frontierModal .frontier-input:focus {
+  border-color: var(--hx-gold) !important;
+  background: rgba(255, 210, 122, 0.04) !important;
+}
+
+#frontierModal .frontier-custom-hint {
+  font-size: 12px !important;
+  color: var(--hx-ink-3) !important;
+}
+
+#frontierModal .frontier-chip-btn.sp-opt {
+  color: rgba(232, 236, 244, 0.78) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  background: rgba(255, 255, 255, 0.02) !important;
+}
+
+#frontierModal .frontier-chip-btn.sp-opt:hover {
+  color: var(--hx-gold) !important;
+  border-color: rgba(255, 210, 122, 0.56) !important;
+}
+
+@media (max-width: 900px) {
+  #warpModal .warp-grid {
+    grid-template-columns: 1fr !important;
+  }
+  #frontierModal .frontier-hot-grid {
+    grid-template-columns: 1fr !important;
+  }
+  #warpModal .explore-head,
+  #frontierModal .explore-head,
+  #warpModal .explore-body,
+  #frontierModal .explore-body {
+    padding-left: 18px !important;
+    padding-right: 18px !important;
+  }
+  #frontierModal .frontier-tabs-bar {
+    padding: 0 18px !important;
+  }
 }
 
 /* 静态展示小标签（# 联想检索、角度徽章、状态徽章） */
@@ -593,7 +1134,6 @@
 .submap-active-badge,
 .submap-domain-chip,
 .submap-tag,
-.galaxy-fog-badge,
 .reader-account-chip,
 .reader-pipeline-chip,
 .pioneer-read-stage-pill,

@@ -285,7 +285,7 @@ export function createDetailCache(filePath, { ttlMs = DETAIL_CACHE_TTL_MS } = {}
     if (!dirty) return;
     dirty = false;
     await mkdir(path.dirname(filePath), { recursive: true });
-    const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+    const tmp = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
     await writeFile(tmp, JSON.stringify({ entries: Object.fromEntries(entries) }), 'utf8');
     await rename(tmp, filePath);
   }

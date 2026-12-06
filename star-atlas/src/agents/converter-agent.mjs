@@ -6,16 +6,16 @@ import { resolveReadDateInfo } from '../collector/history-data.mjs';
 import { generateStructuredJson } from './llm.mjs';
 
 export const CONVERTER_CONCURRENCY = 100;
-export const CONVERTER_TOTAL_BUDGET_MS = 10_000;
+export const CONVERTER_TOTAL_BUDGET_MS = 35_000;
 export const CONVERTER_PRIMARY_THINKING = Object.freeze({
   name: 'medium_thinking',
   reasoningEffort: 'medium',
-  softSwitchMs: 3_600,
+  softSwitchMs: 16_000,
 });
 export const CONVERTER_FAST_THINKING = Object.freeze({
   name: 'fast_no_thinking',
   reasoningEffort: 'none',
-  timeoutMs: 2_400,
+  timeoutMs: 10_000,
 });
 export const CONVERTER_REASONING_EFFORT = CONVERTER_PRIMARY_THINKING.reasoningEffort;
 
@@ -37,6 +37,19 @@ export const CONVERTER_AGENT_INSTRUCTIONS = [
   '- 若判定具备知识价值应保留：{"keep":true,"domain":"规范中文学科领域","knowledgePoint":"4-18字知识图谱概念词条(禁问句/禁搬运原帖标题)","summary":"35-130字结构化知识要点(直述原理或结论，禁用这篇回答讲了/作者认为等搬运口吻)","weight":1到100整数}',
 ].join('\n');
 
+const CURATED_CONVERTER_INSTRUCTIONS = [
+  '你是「用户精选知识提炼与领域分类 Agent」。该条记录来自用户主动「收藏 / 点赞 / 创作」，代表用户明确偏好的内容，请务必全部保留，不得丢弃。',
+  '',
+  '【处理要求】',
+  '- 一律保留（"keep" 必须为 true），禁止返回 "keep": false。',
+  '- 从标题、话题与摘要中提炼一个清晰的知识点或核心主题词条，并归入最贴切的规范中文领域名（涵盖科技、AI、社科、历史、人文、影视、游戏、生活方法等任意恰当领域）。',
+  '- 若提示中给出了当前动态星图已有领域参考，同属该体系请优先复用一致领域名。',
+  '',
+  '【输出要求】',
+  '只输出一个合法 JSON 对象，不要 Markdown 代码块，不要任何多余解释：',
+  '{"keep":true,"domain":"规范中文领域名","knowledgePoint":"4-18字概念词条","summary":"35-130字结构化要点","weight":1到100整数}',
+].join('\n');
+
 const NOISE_PATTERNS = [
   /穿越|重生|系统绑定|爽文|网文|修仙|霸道总裁|镇国公/,
   /晒.*日常|今天心情|午饭日常|吃瓜|明星.*翻车|真恶心|太离谱|气不气|娱乐八卦/,
@@ -44,7 +57,17 @@ const NOISE_PATTERNS = [
 
 const SHORT_NOISE_RE = /^(?:哈哈哈|笑死我了|牛逼|绝了|你就说它牛不牛逼吧)[!！。\s]*$/;
 
+function isCuratedUserSignal(record) {
+  const kinds = Array.isArray(record?.kinds)
+    ? record.kinds
+    : record?.kind
+      ? [record.kind]
+      : [];
+  return kinds.some((k) => k === 'collections' || k === 'likes' || k === 'creations');
+}
+
 function isObviouslyNoise(record) {
+  if (isCuratedUserSignal(record)) return false;
   if (record?.analysis?.decision === 'exclude') return true;
   const title = String(record?.title || '').trim();
   const summary = String(record?.summary || '').trim();
@@ -262,10 +285,10 @@ export function createConverterAgent({ userDb, planetsDb, starMapStore = null, g
       let fastModeCount = 0;
       let fallbackCount = 0;
 
-      // 计算本次转换阶段的硬截止时间（若上游传入全链路 10s 截止时间，预留给后续星图写入）
+      // 计算本次转换阶段的硬截止时间（放宽预算以优先确保云端大模型准确分类，不因过短超时回退规则）
       const hardDeadlineAt = Number.isFinite(deadlineAt)
-        ? Math.max(startedAt + 2_200, deadlineAt)
-        : startedAt + 7_200;
+        ? Math.max(startedAt + 12_000, deadlineAt)
+        : startedAt + CONVERTER_TOTAL_BUDGET_MS;
 
       onProgress?.({
         stage: 'converting',
@@ -295,6 +318,8 @@ export function createConverterAgent({ userDb, planetsDb, starMapStore = null, g
 
         let completed = pendingRecords.length - llmCandidates.length;
         const itemResults = await runWithConcurrency(llmCandidates, CONVERTER_CONCURRENCY, async (rec) => {
+          const curated = isCuratedUserSignal(rec);
+          const instructions = curated ? CURATED_CONVERTER_INSTRUCTIONS : CONVERTER_AGENT_INSTRUCTIONS;
           const prompt = buildSingleRecordPrompt(rec, existingDomains);
           const remainingMs = hardDeadlineAt - Date.now();
           let json = null;
@@ -311,7 +336,7 @@ export function createConverterAgent({ userDb, planetsDb, starMapStore = null, g
             try {
               json = await generateStructuredJson({
                 model,
-                instructions: CONVERTER_AGENT_INSTRUCTIONS,
+                instructions,
                 prompt,
                 temperature: 0.15,
                 timeoutMs: primaryTimeoutMs,
@@ -333,7 +358,7 @@ export function createConverterAgent({ userDb, planetsDb, starMapStore = null, g
               try {
                 json = await generateStructuredJson({
                   model,
-                  instructions: CONVERTER_AGENT_INSTRUCTIONS,
+                  instructions,
                   prompt,
                   temperature: 0.15,
                   timeoutMs: Math.min(CONVERTER_FAST_THINKING.timeoutMs, Math.max(1_200, fastRemaining)),
@@ -363,13 +388,15 @@ export function createConverterAgent({ userDb, planetsDb, starMapStore = null, g
               const planet = normalizeSingleConvertedPlanet(json, rec);
               if (planet) return { planet, discarded: null };
             }
-            return {
-              planet: null,
-              discarded: {
-                sourceRecordKey: rec.key,
-                reason: String(json?.reason || '经语义审查判定不具备独立知识价值').slice(0, 48),
-              },
-            };
+            if (!curated) {
+              return {
+                planet: null,
+                discarded: {
+                  sourceRecordKey: rec.key,
+                  reason: String(json?.reason || '经语义审查判定不具备独立知识价值').slice(0, 48),
+                },
+              };
+            }
           }
 
           // 极端网络抖动兜底，保证不丢失记录且严格不超时

@@ -9,7 +9,7 @@ export const COMPANION_PERSONA = Object.freeze({
   callsign: 'ARIADNE-09',
   subtitle: 'CORONA NAV-UNIT',
   role: '观测舱首席引航与文献解译机',
-  lore: '取意古希腊阿里阿德涅织就金线引渡迷宫的北冕座，以及《尚书》校准七政的璇玑浑天仪。驻守 NOOSPHERE 观测舱，在陌生文献的暗域迷雾中为你牵引清晰脉络。',
+  lore: '取意古希腊阿里阿德涅织就金线引渡迷宫的北冕座，以及《尚书》校准七政的璇玑浑天仪。驻守 NOOSPHERE 观测舱，在陌生文献的浩瀚星海中为你牵引清晰脉络。',
 });
 
 const POOLS = {
@@ -26,12 +26,12 @@ const POOLS = {
     },
     {
       titleHtml: '以阅历为轨<br>织就无垠星穹',
-      lede: '拨开未知暗雾，寻访属于你的真理群星。',
+      lede: '穿越无垠深空，寻访属于你的真理群星。',
       stage: '轻点星核，推开星门',
     },
     {
       titleHtml: '群星无声<br>映照思想疆域',
-      lede: '跨越光年与迷雾，让散落的洞见聚成永恒星系。',
+      lede: '跨越光年与星海，让散落的洞见聚成永恒星系。',
       stage: '触碰中心星球，步入深空',
     },
   ],
@@ -44,10 +44,10 @@ const POOLS = {
   ],
 
   frontier: [
-    { kicker: 'FRONTIER · 远征', title: '启航未知星域…', sub: '拨开混沌暗雾，寻觅未曾涉足的星海' },
-    { kicker: 'FRONTIER · 远征', title: '破雾寻星…', sub: '向无名深空投出一束探寻之光' },
+    { kicker: 'FRONTIER · 远征', title: '启航未知星域…', sub: '驶向未知深空，寻觅未曾涉足的星海' },
+    { kicker: 'FRONTIER · 远征', title: '启程寻星…', sub: '向无名深空投出一束探寻之光' },
     { kicker: 'FRONTIER · 远征', title: '远征深空边疆…', sub: '在地图之外的漆黑星幕中测绘新境' },
-    { kicker: 'FRONTIER · 远征', title: '涉足未竟之境…', sub: '于寂静暗域尽头，倾听新世界的初啼' },
+    { kicker: 'FRONTIER · 远征', title: '涉足未竟之境…', sub: '于寂静深空尽头，倾听新世界的初啼' },
   ],
 
   pioneer: [
@@ -71,7 +71,7 @@ const POOLS = {
   ],
 
   ignite: [
-    { kicker: 'IGNITION · 点亮', title: '点亮新星…', sub: '星核苏醒，暗雾自此退散' },
+    { kicker: 'IGNITION · 点亮', title: '点亮新星…', sub: '星核苏醒，新星自此闪耀' },
     { kicker: 'IGNITION · 点亮', title: '星火初燃…', sub: '一座全新的思想坐标已镌刻入星海' },
     { kicker: 'IGNITION · 点亮', title: '群星归位…', sub: '微光汇聚成炬，照亮这片无垠疆域' },
     { kicker: 'IGNITION · 点亮', title: '新星永驻…', sub: '从此在你的可知星域里熠熠生辉' },

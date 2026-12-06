@@ -5,6 +5,9 @@
 import * as cosmicCopy from './cosmic-copy.js?v=3';
 import { escapeHtml, renderSafeMarkdown, sanitizeExternalUrl } from './reader-markdown.js?v=2';
 import { streamSsePost } from './reader-stream.js?v=2';
+import { buildBotCoreSvgHtml } from './bot-core-svg.js?v=4';
+
+export { buildBotCoreSvgHtml };
 
 const CHAT_ENDPOINT = '/api/exploration/reader/chat';
 const MAX_STORE_SESSIONS = 30;
@@ -608,81 +611,7 @@ export function createBreathStreamRenderer({
   };
 }
 
-let botCoreSvgUid = 0;
-
-/**
- * 构建 56×56 璇玑光学核心纯矢量 SVG（含刻度星冕环、-13° 北冕倾斜环与伴星点、雷达双弧、琥珀/星海蓝双瞳核与 5 根微声纹光栅）
- * 使用实例唯一渐变 ID，避免双阅读器并行挂载且其一 hidden 时 SVG url(#id) 解析失效
- */
-function buildBotCoreSvgHtml() {
-  const uid = ++botCoreSvgUid;
-  const amberId = `rcPupilAmber_${uid}`;
-  const blueId = `rcPupilBlue_${uid}`;
-  const lensId = `rcLensBg_${uid}`;
-  return `
-    <svg class="bot-core-svg" viewBox="0 0 56 56" width="56" height="56" aria-hidden="true" focusable="false">
-      <defs>
-        <radialGradient id="${amberId}" cx="45%" cy="42%" r="58%">
-          <stop offset="0%" stop-color="#fff4d2"/>
-          <stop offset="52%" stop-color="#ffd27a"/>
-          <stop offset="100%" stop-color="#a86e18" stop-opacity="0.2"/>
-        </radialGradient>
-        <radialGradient id="${blueId}" cx="50%" cy="48%" r="55%">
-          <stop offset="0%" stop-color="#e3f3ff"/>
-          <stop offset="56%" stop-color="#8ccaff"/>
-          <stop offset="100%" stop-color="#2a6ca8" stop-opacity="0.22"/>
-        </radialGradient>
-        <radialGradient id="${lensId}" cx="50%" cy="42%" r="56%">
-          <stop offset="0%" stop-color="#19233a"/>
-          <stop offset="100%" stop-color="#070b14"/>
-        </radialGradient>
-      </defs>
-
-      <!-- 雷达扩散波纹（检索态激活） -->
-      <circle class="bot-radar-wave w1" cx="28" cy="28" r="15" fill="none"/>
-      <circle class="bot-radar-wave w2" cx="28" cy="28" r="15" fill="none"/>
-
-      <!-- 外刻度星冕环 -->
-      <g class="bot-ring-outer">
-        <circle cx="28" cy="28" r="24.5" fill="none" stroke="rgba(255,210,122,0.34)" stroke-width="0.9" stroke-dasharray="2.4 3.4"/>
-        <circle cx="28" cy="28" r="21.5" fill="none" stroke="rgba(140,202,255,0.2)" stroke-width="0.7"/>
-        <path d="M28 2.2v3M28 50.8v3M2.2 28h3M50.8 28h3" stroke="rgba(255,230,184,0.58)" stroke-width="1" stroke-linecap="round"/>
-      </g>
-
-      <!-- -13deg 北冕倾斜环与伴行光点 -->
-      <g class="bot-ring-corona" transform="rotate(-13 28 28)">
-        <ellipse cx="28" cy="28" rx="23.5" ry="9.2" fill="none" stroke="rgba(255,210,122,0.44)" stroke-width="0.95"/>
-        <circle class="bot-orbit-dot" cx="51.2" cy="28" r="2.1" fill="#ffe6b8"/>
-      </g>
-
-      <!-- 雷达扫频双弧 -->
-      <g class="bot-radar-arcs">
-        <path class="bot-radar-arc-a" d="M 14 14 A 19.8 19.8 0 0 1 42 14" fill="none" stroke="#8ccaff" stroke-width="1.35" stroke-linecap="round"/>
-        <path class="bot-radar-arc-b" d="M 42 42 A 19.8 19.8 0 0 1 14 42" fill="none" stroke="#ffd27a" stroke-width="1.15" stroke-linecap="round"/>
-      </g>
-
-      <!-- 光学镜筒与双瞳核 -->
-      <circle cx="28" cy="28" r="13.5" fill="url(#${lensId})" stroke="rgba(255,255,255,0.18)" stroke-width="1"/>
-      <circle cx="28" cy="28" r="10.4" fill="none" stroke="rgba(255,210,122,0.32)" stroke-width="0.75" stroke-dasharray="5 3"/>
-
-      <g class="bot-pupil-group">
-        <circle class="bot-pupil-amber" cx="28" cy="28" r="7.2" fill="url(#${amberId})"/>
-        <circle class="bot-pupil-blue" cx="28" cy="28" r="4.1" fill="url(#${blueId})"/>
-        <circle class="bot-pupil-core" cx="28" cy="28" r="2.0" fill="#fff9ea"/>
-        <circle class="bot-pupil-glint" cx="25.6" cy="25.5" r="1.1" fill="#ffffff" opacity="0.9"/>
-      </g>
-
-      <!-- 5 根微声纹光栅 -->
-      <g class="bot-voice-bars" aria-hidden="true">
-        <rect class="bot-vbar b1" x="20.5" y="43.5" width="2" height="4" rx="1"/>
-        <rect class="bot-vbar b2" x="23.8" y="42.5" width="2" height="5" rx="1"/>
-        <rect class="bot-vbar b3" x="27.1" y="41.5" width="2" height="6" rx="1"/>
-        <rect class="bot-vbar b4" x="30.4" y="42.5" width="2" height="5" rx="1"/>
-        <rect class="bot-vbar b5" x="33.7" y="43.5" width="2" height="4" rx="1"/>
-      </g>
-    </svg>
-  `;
-}
+// 光学核心图标由 ./bot-core-svg.js?v=2 统一提供高精度贴图实现
 
 function copyTextToClipboard(text) {
   const value = String(text ?? '');

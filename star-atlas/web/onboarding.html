@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>远地点计划 2091 · 初始星域校准 / NOOSPHERE</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#07080f">
+<meta name="description" content="远地点计划 2091 —— 由 AI 星冕引导完成首次登录的初始探索意向调查与星图构筑。">
+<link rel="stylesheet" href="https://fonts.googleapis.cn/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap">
+<link rel="stylesheet" href="./src/fonts.css?v=2">
+<link rel="stylesheet" href="./src/theme.css?v=16">
+<link rel="stylesheet" href="./src/atlas.css?v=18">
+<link rel="stylesheet" href="./src/companion.css?v=6">
+<link rel="stylesheet" href="./src/starport-theme.css?v=12">
+<link rel="stylesheet" href="./src/onboarding.css?v=10">
+</head>
+<body class="page-onboarding">
+
+  <!-- 克制深空微尘背景画布 -->
+  <canvas class="ob-bg-canvas" id="obBgCanvas" aria-hidden="true"></canvas>
+
+  <!-- 顶部星港档案遥测栏 -->
+  <header class="ob-topbar">
+    <div class="ob-brand">
+      <span class="ob-brand-dot" aria-hidden="true"></span>
+      <div class="ob-brand-copy">
+        <span class="ob-brand-kicker">PROJECT APOGEE // 2091</span>
+        <strong class="ob-brand-title">远地点计划 · 初始星域校准</strong>
+      </div>
+    </div>
+
+    <div class="ob-topbar-right">
+      <div class="ob-telemetry-pill" id="obSyncPill" data-state="pending">
+        <span class="ob-pill-dot" aria-hidden="true"></span>
+        <span id="obSyncPillText">星港链路初始化中…</span>
+      </div>
+      <div class="ob-pilot-badge" id="obPilotBadge" hidden>
+        <span class="ob-pilot-kicker">PILOT</span>
+        <strong id="obPilotName">领航员</strong>
+      </div>
+    </div>
+  </header>
+
+  <!-- 主内容舞台 -->
+  <main class="ob-main" id="obMain">
+
+    <!-- 阶段 A & C：星港档案风格剧情舞台（冷静克制直角细框 + 对角 L 标 + 离散方块步进条） -->
+    <section class="ob-stage ob-stage-story rc-bridge-shell" id="obStageStory" data-bot-state="idle" aria-live="polite">
+      <div class="ob-story-holo">
+        <div class="ob-holo-rings" aria-hidden="true">
+          <span class="ob-holo-ring r1"></span>
+          <span class="ob-holo-ring r2"></span>
+        </div>
+        <div class="ob-avatar-pedestal" id="obStoryAvatar" aria-hidden="true"></div>
+        <div class="ob-ai-identity">
+          <span class="ob-ai-callsign">ARIADNE-09 // 璇玑 · 星冕</span>
+          <span class="ob-ai-status" id="obStoryAiStatus">NEURAL LINK ONLINE · 语音链路已建立</span>
+        </div>
+      </div>
+
+      <article class="ob-dialogue-box" id="obDialogueBox" tabindex="0" role="button" aria-label="点击继续下一句剧情">
+        <div class="ob-dialogue-head">
+          <div class="ob-dialogue-speaker">
+            <span class="ob-speaker-dot" aria-hidden="true"></span>
+            <span class="ob-speaker-name">CORONA AI · 星冕</span>
+            <span class="ob-dialogue-seq" id="obDialogueSeq">01 / 07</span>
+          </div>
+          <button type="button" class="sp-opt ob-skip-btn" id="obSkipStoryBtn">
+            <span class="sp-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <span class="sp-dot" aria-hidden="true"></span>
+            跳过剧情
+          </button>
+        </div>
+
+        <p class="ob-dialogue-text" id="obDialogueText"></p>
+
+        <div class="ob-dialogue-foot">
+          <div class="ob-story-blocks" id="obStoryBlocks" aria-hidden="true"></div>
+          <div class="ob-auto-track" aria-hidden="true">
+            <span class="ob-auto-fill" id="obAutoFill"></span>
+          </div>
+          <div class="ob-dialogue-hint-row">
+            <span class="ob-dialogue-hint" id="obDialogueHint">轻触任意位置或按空格继续 · 自动推进中</span>
+            <span class="ob-next-chevron" aria-hidden="true">NEXT ▸</span>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <!-- 阶段 B：三轮兴趣选择舞台（严格遵循方案 A：0px 直角细框 + 5px 方点 + 外置 -3px 四角 L 标，仅留领域名称且完整折行不截断） -->
+    <section class="ob-stage ob-stage-select rc-bridge-shell" id="obStageSelect" data-bot-state="idle" hidden>
+      <div class="ob-select-header">
+        <div class="ob-select-ai-left">
+          <div class="ob-mini-avatar" id="obSelectAvatar" aria-hidden="true"></div>
+          <div class="ob-select-ai-copy">
+            <div class="ob-select-meta-row">
+              <span class="ob-round-kicker" id="obRoundKicker">SURVEY ROUND 01 / 03</span>
+              <span class="ob-round-subtag" id="obRoundSubtag">宏观广域 · 12 大类</span>
+            </div>
+            <p class="ob-select-prompt" id="obSelectPrompt">请选择你感兴趣的宏观大类，或直接在下方输入自定义领域。</p>
+          </div>
+        </div>
+
+        <div class="ob-round-stepper" id="obRoundStepper" aria-label="调查进度">
+          <span class="ob-step active" data-step="1"><i>01</i><em>大类</em></span>
+          <span class="ob-step-line" aria-hidden="true"></span>
+          <span class="ob-step" data-step="2"><i>02</i><em>细分</em></span>
+          <span class="ob-step-line" aria-hidden="true"></span>
+          <span class="ob-step" data-step="3"><i>03</i><em>热榜</em></span>
+        </div>
+      </div>
+
+      <!-- 12 枚星港档案风格选项（无说明，仅名称，允许完整换行不截断） -->
+      <div class="ob-domain-grid" id="obDomainGrid" role="group" aria-label="待选知识领域列表"></div>
+
+      <!-- 底部直角细框操控面板 -->
+      <div class="ob-command-dock">
+        <div class="ob-custom-panel">
+          <div class="ob-custom-row">
+            <input
+              type="text"
+              id="obCustomInput"
+              class="ob-custom-input"
+              maxlength="40"
+              autocomplete="off"
+              placeholder="输入自定义领域（如：量子纠错、宋代商业史…），提交后由星冕实时搜索构建"
+            >
+            <button type="button" class="sp-opt ob-custom-add-btn" id="obCustomAddBtn">
+              <span class="sp-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+              <span class="sp-dot" aria-hidden="true"></span>
+              添加领域
+            </button>
+          </div>
+          <div class="ob-custom-chips" id="obCustomChips" hidden></div>
+        </div>
+
+        <div class="ob-select-footer">
+          <div class="ob-selection-status">
+            <span class="ob-selection-count" id="obSelectionSummary">本轮已选 0 个星域</span>
+            <span class="ob-selection-feedback" id="obSelectionFeedback" aria-live="polite"></span>
+          </div>
+          <button type="button" class="sp-opt sp-opt--primary ob-submit-btn" id="obRoundSubmitBtn">
+            <span class="sp-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <span class="sp-dot" aria-hidden="true"></span>
+            <span class="ob-submit-label" id="obRoundSubmitLabel">锁定第 1 轮并构建数据 →</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 异常 / 重试提示卡片 -->
+    <section class="ob-stage ob-stage-error" id="obStageError" hidden>
+      <div class="ob-error-card">
+        <span class="ob-error-kicker">TELEMETRY INTERRUPT // 链路异常</span>
+        <h2 class="ob-error-title" id="obErrorTitle">星港连接中断</h2>
+        <p class="ob-error-desc" id="obErrorDesc">未能连接到星港档案，请重试或返回首页重新授权。</p>
+        <div class="ob-error-actions">
+          <button type="button" class="sp-opt sp-opt--primary ob-submit-btn" id="obErrorPrimaryBtn">
+            <span class="sp-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <span class="sp-dot" aria-hidden="true"></span>
+            重试构建
+          </button>
+          <a href="/" class="sp-opt ob-ghost-btn" id="obErrorHomeBtn">
+            <span class="sp-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <span class="sp-dot" aria-hidden="true"></span>
+            返回星港首页
+          </a>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- 全屏高速星际穿梭动画层 -->
+  <div class="ob-warp-layer" id="obWarpLayer" hidden aria-hidden="true">
+    <canvas class="ob-warp-canvas" id="obWarpCanvas"></canvas>
+    <div class="ob-warp-hud">
+      <div class="ob-warp-hud-top">
+        <span class="ob-warp-tag">HYPERDRIVE ENGAGED // APOGEE-2091</span>
+        <span class="ob-warp-tag" id="obWarpSectorTag">TARGET: NOOSPHERE CORE</span>
+      </div>
+      <div class="ob-warp-center-reticle">
+        <span class="ob-warp-velocity" id="obWarpVelocity">0.00c</span>
+        <span class="ob-warp-caption">正在突破曲率航道 · 驶向千星</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 穿梭终末纯白闪光过渡层 -->
+  <div class="ob-white-flash" id="obWhiteFlash" hidden aria-hidden="true"></div>
+
+  <!-- 轻提示 -->
+  <div class="ob-toast" id="obToast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="./src/onboarding-ui.js?v=15"></script>
+</body>
+</html>

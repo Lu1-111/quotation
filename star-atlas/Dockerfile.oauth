@@ -1,0 +1,29 @@
+# Star Atlas 公网 OAuth 轻量化容器镜像（纯 Node 24，无 Playwright / Chromium 依赖）
+FROM node:24-bookworm-slim
+
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts
+
+COPY src/ ./src/
+COPY web/ ./web/
+COPY .env.example ./
+
+ENV STAR_ATLAS_HOST=0.0.0.0 \
+    STAR_ATLAS_PORT=3300 \
+    STAR_ATLAS_DATA_DIR=/app/data \
+    STAR_ATLAS_SECRETS_DIR=/app/.data
+
+RUN mkdir -p /app/data /app/.data \
+    && chown -R node:node /app
+
+VOLUME ["/app/data", "/app/.data"]
+EXPOSE 3300
+
+USER node
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.STAR_ATLAS_PORT||3300)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+
+CMD ["node", "--env-file-if-exists=.env", "src/server.mjs"]

@@ -15,15 +15,16 @@
       p === "dark" || (!p && saved === "dark") ? "dark" : "light";
   } catch (e) {}
 </script>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap">
-<link rel="stylesheet" href="./src/fonts.css?v=1">
-<link rel="stylesheet" href="./src/theme.css?v=15">
+<link rel="stylesheet" href="https://fonts.googleapis.cn/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap">
+<link rel="stylesheet" href="./src/fonts.css?v=2">
+<link rel="stylesheet" href="./src/theme.css?v=16">
 <link rel="stylesheet" href="./src/cover.css?v=75">
-<link rel="stylesheet" href="./src/atlas.css?v=16">
-<link rel="stylesheet" href="./src/companion.css?v=2">
+<link rel="stylesheet" href="./src/atlas.css?v=18">
+<link rel="stylesheet" href="./src/companion.css?v=6">
 <link rel="stylesheet" href="./src/glass.css?v=29">
 <link rel="stylesheet" href="./src/node-card-fx.css?v=17">
-<link rel="stylesheet" href="./src/starport-theme.css?v=9">
+<link rel="stylesheet" href="./src/starport-theme.css?v=12">
+<link rel="stylesheet" href="./src/mobile.css?v=1">
 </head>
 <body class="page-cover" data-view="cover">
 <svg class="lg-defs" aria-hidden="true" focusable="false">
@@ -38,65 +39,6 @@
     <feDisplacementMap in="SourceGraphic" in2="soft" scale="18" xChannelSelector="R" yChannelSelector="G"/>
   </filter>
 </svg>
-<section class="intro-film" id="introFilm" hidden aria-label="可知星域介绍">
-  <div class="intro-bg" aria-hidden="true"></div>
-  <div class="intro-planet" aria-hidden="true"></div>
-  <div class="intro-bars" aria-hidden="true"></div>
-  <canvas class="intro-canvas" id="introCanvas" aria-hidden="true"></canvas>
-  <div class="intro-stage">
-    <p class="intro-kicker">NOOSPHERE · KNOWLEDGE ATLAS</p>
-    <h1 class="intro-brand">可知星域</h1>
-    <p class="intro-tagline">你读过的一切，正在形成一片星域</p>
-    <div class="intro-steps">
-      <div class="intro-step"><b>01</b><span>连接知乎</span><em>自动同步你的阅读记录</em></div>
-      <div class="intro-step"><b>02</b><span>生成画像</span><em>AI 看见你的知识偏好</em></div>
-      <div class="intro-step"><b>03</b><span>点亮星图</span><em>每篇文章，一颗星</em></div>
-    </div>
-    <p class="intro-foot">登录，开始你的星域</p>
-  </div>
-  <button class="intro-skip" id="introSkip" type="button">跳过开屏 →</button>
-</section>
-
-<section class="auth-gate" id="authGate" hidden>
-  <div class="auth-ambient-orbit" aria-hidden="true"></div>
-  <div class="auth-panel lg lg--panel">
-    <header class="auth-head">
-      <p class="auth-panel-kicker">NOOSPHERE · SIGN IN</p>
-      <h2 class="auth-title">连接知乎</h2>
-      <p class="auth-sub">同步阅读足迹，生成你的专属知识星图</p>
-    </header>
-    <div class="auth-tabs" role="tablist" aria-label="登录方式">
-      <button class="auth-tab on" id="authTabQr" type="button" role="tab" aria-selected="true">扫码登录</button>
-      <button class="auth-tab" id="authTabPassword" type="button" role="tab" aria-selected="false">账号密码</button>
-    </div>
-    <div class="auth-pane" id="authPaneQr">
-      <div class="auth-qr-box" id="authQrBox"><span>点击下方获取知乎二维码</span></div>
-      <button class="auth-primary lg" id="authQrStart" type="button">获取二维码</button>
-    </div>
-    <form class="auth-pane" id="authPanePassword" hidden novalidate>
-      <div class="auth-cred-fields" id="authCredFields">
-        <label class="auth-field"><span>知乎账号</span><input id="authAccount" autocomplete="username" placeholder="手机号 / 邮箱"></label>
-        <label class="auth-field"><span>密码</span><input id="authPassword" type="password" autocomplete="current-password" placeholder="知乎登录密码"></label>
-      </div>
-      <div class="auth-verify-box" id="authVerifyBox" hidden>
-        <p class="auth-verify-hint" id="authVerifyHint">知乎需要安全验证码，请查看短信或邮箱并输入验证码。</p>
-        <label class="auth-field">
-          <span>验证码</span>
-          <div class="auth-verify-row">
-            <input id="authVerifyCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="请输入验证码">
-            <button class="auth-resend-btn" id="authResendBtn" type="button">重新发送</button>
-          </div>
-        </label>
-        <button class="auth-back-link" id="authVerifyBack" type="button">← 返回修改账号密码</button>
-      </div>
-      <button class="auth-primary lg" id="authPasswordSubmit" type="submit">登录</button>
-    </form>
-    <p class="auth-status" id="authStatus" role="status" aria-live="polite"></p>
-    <div class="auth-foot">
-      <button class="auth-temp" id="authDemo" type="button">暂不登录，使用演示数据体验</button>
-    </div>
-  </div>
-</section>
 
 <!-- 登录后首次进入未配置 API 时的原页液态玻璃配置弹窗 -->
 <div class="api-gate-backdrop" id="apiGateBackdrop" hidden></div>
@@ -142,7 +84,7 @@
   </div>
 
   <div class="topbar-right">
-    <button class="topbar-workbench-btn lg" id="topLogoutBtn" type="button" hidden>退出登录</button>
+    <button class="topbar-workbench-btn lg" id="topLogoutBtn" type="button">使用知乎登录</button>
     <button class="theme-toggle info-btn lg" id="aboutBtn" type="button"
             aria-label="说明" aria-expanded="false" aria-controls="about">
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -204,8 +146,6 @@
   <canvas id="deepSky" aria-hidden="true" hidden></canvas>
   <canvas class="galaxy-canvas" id="galaxyCanvas" role="img"
           aria-label="可拖动旋转的知识星图"></canvas>
-  <!-- 「开拓」探索模式黑暗迷雾覆盖层（独立叠加，不改动原版 galaxy.js） -->
-  <canvas class="fog-canvas" id="fogCanvas" aria-hidden="true" hidden></canvas>
 
   <!-- 星史：全屏点击捕获层（阻断底层星图交互）与叙事聚焦层 -->
   <div class="story-catcher" id="storyCatcher" hidden></div>
@@ -217,7 +157,6 @@
       <button class="galaxy-rename-btn" id="galaxyRenameBtn" type="button" title="自定义星域名称" aria-label="自定义星域名称" hidden>✎</button>
     </div>
     <div class="galaxy-status"><p class="galaxy-count" id="galaxyCount"></p><button class="galaxy-motion" id="galaxyMotion" type="button">暂停动态</button></div>
-    <div class="galaxy-fog-badge" id="galaxyFogBadge" hidden></div>
     <div class="galaxy-hud-actions" role="group" aria-label="星图操作">
       <button class="galaxy-reset" id="galaxyReset" type="button">↺ 复位星图</button>
       <button class="galaxy-reset" id="galaxySwitchMapBtn" type="button">✦ 切换星图</button>
@@ -238,7 +177,7 @@
         <p class="frontier-suggest-text" id="frontierSuggestText"></p>
       </div>
       <div class="frontier-suggest-actions">
-        <button class="reader-pill-btn accent" id="frontierSuggestAccept" type="button">开启迷雾星图开拓 →</button>
+        <button class="reader-pill-btn accent" id="frontierSuggestAccept" type="button">开启新星域开拓 →</button>
         <button class="reader-pill-btn" id="frontierSuggestDismiss" type="button">暂不探索</button>
       </div>
     </details>
@@ -316,7 +255,7 @@
       <div>
         <p class="explore-kicker">STAR MAP ATLAS · 子星图总览与切换</p>
         <h2 class="explore-title">选择要进入的知识子星图</h2>
-        <p class="explore-sub">联系密切的领域自动划入同一张子星图，每张「开拓」星图拥有独立的迷雾探索空间，点击卡片即可切换。</p>
+        <p class="explore-sub">联系密切的领域自动划入同一张子星图，每张「开拓」星图拥有独立的探索空间，点击卡片即可切换。</p>
       </div>
       <div class="submap-head-right">
         <button class="reader-pill-btn accent" id="subMapOpenFrontierBtn" type="button">+ 开拓新域星图</button>
@@ -395,7 +334,7 @@
       <div>
         <p class="explore-kicker">PLANET EXPLORATION · FRONTIER</p>
         <h2 class="explore-title">开拓未知知识星图</h2>
-        <p class="explore-sub">创建一片被黑暗迷雾笼罩的新探索星图：先由代表性知识帖点亮第一颗种子星球，随后不断通过「跃迁」点亮更多星球、逐步驱散未知迷雾。</p>
+        <p class="explore-sub">创建一片新的探索星图：先由代表性知识帖点亮第一颗种子星球，随后可继续通过「跃迁」不断扩展更多星球。</p>
       </div>
       <button class="explore-close" id="frontierModalClose" type="button" aria-label="关闭开拓面板">×</button>
     </header>
@@ -417,7 +356,7 @@
           <div class="frontier-input-row">
             <input type="text" id="frontierCustomInput" class="frontier-input"
                    placeholder="例如：可控核聚变、量子纠错、博弈论机制设计、脑机接口、合成生物学..." required minlength="2" maxlength="60">
-            <button type="submit" class="node-card-collapse frontier-submit-btn" id="frontierCustomSubmit">搜索知乎并开启迷雾星图 →</button>
+            <button type="submit" class="node-card-collapse frontier-submit-btn" id="frontierCustomSubmit">搜索知乎并开启新星图 →</button>
           </div>
           <p class="frontier-custom-hint">系统将调用知乎搜索工具查找该主题下高互动、高知识含量的代表帖子作为源数据，自动提炼并点亮第一颗种子星球。</p>
           <div class="frontier-quick-chips" id="frontierQuickChips">
@@ -457,7 +396,7 @@
       <div class="reader-topbar-left">
         <button class="reader-pill-btn" id="readerBackToWarp" type="button">← 返回跃迁选项</button>
         <span class="reader-account-chip" id="readerAccountChip">检测知乎登录态...</span>
-        <button class="reader-pill-btn accent" id="readerInlineLoginBtn" type="button" hidden>扫码登录知乎看全文</button>
+        <a class="reader-pill-btn accent" id="readerOriginLink" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none" hidden>知乎原文 ↗</a>
       </div>
       <div class="reader-topbar-right">
         <button class="reader-pipeline-chip" id="readerPipelineChip" type="button" disabled>✦ 正在写入用户库并生成新星球...</button>
@@ -465,13 +404,6 @@
         <button class="explore-close" id="readerModalClose" type="button" aria-label="关闭阅读器">×</button>
       </div>
     </header>
-
-    <!-- 一体化内嵌扫码登录条（未登录时点击“扫码登录知乎看全文”展开，扫码后自动刷新全文） -->
-    <div class="reader-qr-bar" id="readerQrBar" hidden>
-      <div class="reader-qr-box" id="readerQrBox">
-        <p class="ks-empty">正在加载知乎登录二维码（与工作台采集共享同一账号登录态）...</p>
-      </div>
-    </div>
 
     <div class="reader-body-grid" id="readerBodyGrid">
       <article class="reader-content" id="readerContent">
@@ -526,7 +458,7 @@
         <div class="reader-topbar-left">
           <button class="reader-pill-btn" id="pioneerReadBackInspectBtn" type="button">← 返回星球检视</button>
           <span class="reader-account-chip" id="pioneerReadAccChip">检测知乎登录态...</span>
-          <button class="reader-pill-btn accent" id="pioneerReadLoginBtn" type="button" hidden>扫码登录知乎看全文</button>
+          <a class="reader-pill-btn accent" id="pioneerReadOriginLink" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none" hidden>知乎原文 ↗</a>
         </div>
         <div class="reader-topbar-right">
           <button class="reader-pill-btn accent pread-side-toggle-btn" id="pioneerReadSideToggleBtn" type="button">✦ 卫星 / 璇玑</button>
@@ -534,10 +466,6 @@
           <button class="reader-pill-btn accent" id="pioneerFinishReadBtn" type="button">完成阅读 · 返回检视并开拓 →</button>
         </div>
       </header>
-
-      <div class="reader-qr-bar" id="pioneerReadQrBar" hidden>
-        <div class="reader-qr-box" id="pioneerReadQrBox"></div>
-      </div>
 
       <div class="pioneer-read-body-grid">
         <article class="reader-content pioneer-read-article" id="pioneerReadScroll">
@@ -557,10 +485,10 @@
         <!-- 右侧「卫星检视与璇玑伴航」页签栏 -->
         <aside class="pioneer-read-sidebar" id="pioneerReadSidebar" aria-label="卫星检视与璇玑伴航">
           <div class="rc-side-tabs" role="tablist" aria-label="伴读侧栏切换">
-            <button type="button" class="rc-side-tab active" role="tab" aria-selected="true" data-pread-tab="satellites" id="pioneerTabSatellites">卫星检视 <span class="rc-tab-count" id="pioneerSatTabCount">0</span></button>
-            <button type="button" class="rc-side-tab" role="tab" aria-selected="false" data-pread-tab="chat" id="pioneerTabChat"><span class="rc-tab-live-dot" id="pioneerChatLiveDot" aria-hidden="true"></span>✦ 璇玑伴航</button>
+            <button type="button" class="rc-side-tab active" role="tab" aria-selected="true" data-pread-tab="chat" id="pioneerTabChat"><span class="rc-tab-live-dot" id="pioneerChatLiveDot" aria-hidden="true"></span>✦ 璇玑伴航</button>
+            <button type="button" class="rc-side-tab" role="tab" aria-selected="false" data-pread-tab="satellites" id="pioneerTabSatellites">卫星检视 <span class="rc-tab-count" id="pioneerSatTabCount">0</span></button>
           </div>
-          <div class="rc-side-pane active" id="pioneerReadSatPane" role="tabpanel">
+          <div class="rc-side-pane" id="pioneerReadSatPane" role="tabpanel" hidden>
             <div class="pread-side-head">
               <span class="explore-kicker">SATELLITE INSPECTOR</span>
               <h3>卫星检视</h3>
@@ -568,7 +496,7 @@
             </div>
             <div class="pread-sat-list" id="pioneerReadSatList"></div>
           </div>
-          <div class="rc-side-pane rc-side-pane-chat" id="pioneerReadChatPane" role="tabpanel" hidden></div>
+          <div class="rc-side-pane rc-side-pane-chat active" id="pioneerReadChatPane" role="tabpanel"></div>
         </aside>
 
         <!-- 阅读页内点击卫星展开的知识小窗 -->
@@ -580,6 +508,6 @@
 </section>
 
 <script type="module" src="./src/starport-ui.js?v=1"></script>
-<script type="module" src="./src/app-ui.js?v=152"></script>
+<script type="module" src="./src/app-ui.js?v=170"></script>
 </body>
 </html>
